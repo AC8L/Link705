@@ -99,8 +99,9 @@ There are three ways to get a Link705 card. The first is the easiest.
 2. **Flash** it with [Raspberry Pi Imager](https://www.raspberrypi.com/software/):
    *Choose device → Raspberry Pi Zero 2 W*, *Choose OS → Use custom*, pick the
    downloaded file, then your SD card. Imager's OS customisation is optional:
-   it adds a user and SSH key (for SSH access), your home Wi-Fi network,
-   your Wi-Fi country and a host name.
+   it can set your home Wi-Fi network, your Wi-Fi country, a host name, and
+   a user of your own instead of the default login (see
+   [Logging in](#logging-in-ssh)).
 3. **Boot** the Pi with the radio plugged into its USB port. The first boot
    takes a few minutes: the card grows to fill the SD card, applies Imager's
    settings, makes itself read-only and **restarts once by itself**.
@@ -109,9 +110,8 @@ There are three ways to get a Link705 card. The first is the easiest.
 ### B. Install on your own Raspberry Pi OS card
 
 1. Flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager. In its
-   OS customisation set a user, your Wi-Fi network and **SSH**, and give it
-   the host name `link705`.
-2. Boot the Pi, log in over SSH (`ssh <user>@link705.local`), and run this
+   OS customisation set a user, your Wi-Fi network, **SSH** and a host name.
+2. Boot the Pi, log in over SSH (`ssh <user>@<host name>.local`), and run this
    one line:
 
    ```sh
@@ -169,7 +169,8 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 
 1. **Join the card's Wi-Fi** on your phone: network **`Link-705`**, password
    **`abcdefgh`**. (If the card knows a Wi-Fi network that is in range, it
-   joins that instead: use `http://link705.local`.)
+   joins that instead. Find it there by its address in your router, or, once
+   you have seen it, by the name on its Main page.)
 2. **Open `http://10.42.0.1`**, the card's pages.
    - On the **Wi-Fi** page, change the card's network password first: the
      shipped one is public.
@@ -179,6 +180,37 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 3. **In qFT8 on the phone:** *Settings → Device configuration → Radio
    connection → qFT8 bridge*, pick the bridge by its name, enter its password,
    then choose your radio's type, its port and its sound device. 73 and enjoy!
+
+### Logging in (SSH)
+
+You never need to log in to use the card: everything is on its web pages.
+For tinkering, a card flashed from the image (way A or C) has SSH on, with
+this login:
+
+| User | Password |
+|---|---|
+| `pi` | `raspberry` |
+
+```sh
+ssh pi@10.42.0.1            # on the card's own network, Link-705
+ssh pi@<card's name>.local  # on another network: the address shown on the Main page
+```
+
+> [!CAUTION]
+> **This password is public. Change it** before the card joins any network
+> other than its own, since anyone on that network could log in otherwise.
+> The card is read-only, so make it writable first:
+>
+> ```sh
+> sudo remount      # writable until the next reboot
+> passwd            # choose a new password for pi
+> sudo reboot       # read-only again
+> ```
+
+The default login is only set up when you leave the user alone in Raspberry
+Pi Imager. If you set a user in Imager's OS customisation, that user and its
+password (or SSH key) are the card's login instead, and `pi` stays locked.
+`pi` can use `sudo`. A factory reset keeps the login as it is.
 
 > [!WARNING]
 > **Lab599 TX-500MP owners:** select **DIG** on the radio by hand, choose radio
@@ -195,8 +227,9 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 | **Sound** | Transmit and receive levels of every USB sound device, kept across reboots. |
 | **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
 
-Every page answers at `http://10.42.0.1` on the card's own network and at
-`http://link705.local` on yours. [`docs/pi-setup.md`](docs/pi-setup.md)
+Every page answers at `http://10.42.0.1` on the card's own network. On
+another network, use the address the Main page shows for the card (its
+bridge name, for example `http://qFT8-bridge-1234.local`). [`docs/pi-setup.md`](docs/pi-setup.md)
 describes them in full.
 
 ## Tested with

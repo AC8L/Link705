@@ -45,7 +45,7 @@ export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705
 base='# Settings for qft8-bridge.service.
 QFT8_TX_VOLUME=70
 
-# Name the phone sees.
+# Name qFT8 sees.
 QFT8_BRIDGE_NAME=TX-500MP
 QFT8_CAT_DEVICE=/dev/serial/by-id/usb-Radio
 QFT8_RX_COMMAND=RX;
@@ -64,7 +64,7 @@ run() {
   (cd "$tmp" && printf -- "$input" | bash "$script" "$@" > "$tmp/out" 2> "$tmp/err"); rc=$?
 }
 same() { cmp -s "$envfile" <(printf '%s' "$1"); }
-rule='bridge-name: a name is 1 to 32 letters, digits, - _ or . and starts with a letter or a digit'
+rule='bridge-name: a name is 1 to 32 letters, digits or - and starts and ends with a letter or a digit'
 closed() { [ "$(cat "$tmp/opts")" = ro ] || fail "$1: the card was left writable"; }
 
 # --- a change ---
@@ -141,8 +141,20 @@ run 'No-final-line-break' set
 [ "$rc" -eq 0 ] && same "${base/QFT8_BRIDGE_NAME=TX-500MP/QFT8_BRIDGE_NAME=No-final-line-break}" || fail "input without a line break: exit $rc: $(cat "$tmp/err")"
 ok "set: a name without a line break after it is taken"
 
+long32=$(printf 'B%.0s' {1..32})
+for n in a A-1 9 a--b qFT8-bridge-0001 "$long32"; do
+  reset
+  run "$n\\n" set
+  [ "$rc" -eq 0 ] && [ "$(cat "$tmp/out")" = changed ] || fail "accepted $n: exit $rc: $(cat "$tmp/err")"
+  same "${base/QFT8_BRIDGE_NAME=TX-500MP/QFT8_BRIDGE_NAME=$n}" || fail "accepted $n: the file is $(cat "$envfile")"
+done
+reset; printf 'QFT8_BRIDGE_NAME=old_name.1\n' > "$envfile"
+run 'TX-500MP\n' set
+[ "$rc" -eq 0 ] && [ "$(cat "$envfile")" = QFT8_BRIDGE_NAME=TX-500MP ] || fail "old name with _: exit $rc: $(cat "$envfile")"
+ok "set: a, A-1, 9, a--b, qFT8-bridge-0001 and 32 letters are taken; a name set earlier outside the rule (old_name.1) is simply replaced"
+
 # --- refusals ---
-for input in "$(printf 'a%.0s' {1..33})\\n" '-start\n' '.start\n' '_start\n' 'Shack radio\n' 'name!\n' 'tx/500\n' \
+for input in "$(printf 'a%.0s' {1..33})\\n" '-start\n' '.start\n' '_start\n' 'a_b\n' 'a.b\n' '-ab\n' 'ab-\n' 'end.\n' 'Shack radio\n' 'name!\n' 'tx/500\n' \
     '\303\251t\303\251\n' 'abc\200\n' 'two\nlines\n' 'one\n\n' 'tab\there\n' ' lead\n' 'trail \n' 'cr\r\n' 'nul\000x\n' \
     "$(printf 'a%.0s' {1..80})" 'x=y\n' '$(id)\n'; do
   reset
@@ -153,7 +165,7 @@ for input in "$(printf 'a%.0s' {1..33})\\n" '-start\n' '.start\n' '_start\n' 'Sh
   same "$base" || fail "refused $input: the file changed"
   [ ! -s "$tmp/calls" ] || fail "refused $input: did something: $(calls)"
 done
-ok "set: 33 characters, a first character that is not a letter or digit, a space, other characters, bytes that are not ASCII, two lines, a NUL: exit 2 with the rule, the file byte for byte, nothing locked, opened or restarted"
+ok "set: 33 characters, a first or last character that is not a letter or digit, _ or ., a space, other characters, bytes that are not ASCII, two lines, a NUL: exit 2 with the rule, the file byte for byte, nothing locked, opened or restarted"
 
 for args in '' 'show' 'set extra' 'set TX-500MP'; do
   reset

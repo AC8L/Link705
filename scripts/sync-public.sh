@@ -69,6 +69,15 @@ if [ "$ref" = HEAD ] && [ -n "$(git -C "$priv" status --porcelain -- $PUBLIC)" ]
   echo "sync-public: note: uncommitted changes in the public part are NOT synced (only $sha is)" >&2
 fi
 
+# main there is protected and wants a pull request's branch up to date with
+# it: take in what main has (the merge commits of earlier pull requests).
+git -C "$pub" fetch -q origin || die "could not fetch from $pub's origin"
+if git -C "$pub" rev-parse -q --verify origin/main >/dev/null &&
+  ! git -C "$pub" merge-base --is-ancestor origin/main HEAD; then
+  git -C "$pub" merge -q --no-edit origin/main || die "could not merge origin/main into $BRANCH in $pub; resolve it there first"
+  echo "sync-public: merged origin/main into $BRANCH"
+fi
+
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 # shellcheck disable=SC2086
 git -C "$priv" archive --format=tar "$sha" -- $PUBLIC | tar -x -C "$tmp"

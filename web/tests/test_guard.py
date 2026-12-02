@@ -42,7 +42,7 @@ def test_foreign_host_is_refused(client, card):
     r = client.get("/", headers=h)
     assert r.status_code == 403
     # nothing from the state reaches a page under a foreign name
-    assert b"TX-500MP" not in r.data and b"card read-only" not in r.data
+    assert b"TX-500MP" not in r.data and b"SD card is read-only" not in r.data
     r = client.post("/mode", data={"mode": "bridge"}, headers=h)
     assert r.status_code == 403
     assert card.named("set_mode") == []

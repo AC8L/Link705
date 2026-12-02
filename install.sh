@@ -106,4 +106,5 @@ bash "$stage/scripts/install-card.sh"
 rm -rf "$work"
 echo
 echo "Done. Reboot to make the card read-only: sudo reboot"
-echo "Then open http://link705.local (or join the Wi-Fi network Link-705 and open http://10.42.0.1)."
+echo "Then open the card's pages: on its own Wi-Fi network Link-705 at http://10.42.0.1;"
+echo "on this network at this card's address (its Main page shows the name to use)."

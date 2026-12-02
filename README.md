@@ -140,11 +140,14 @@ There are three ways to get a Link705 card. The first is the easiest.
    sudo ./install.sh
    ```
 
-   The installer takes the compiled programs from the newest release
-   (checked against their SHA-256), or builds them if Go is installed, and
-   then sets up the card: packages, users, the web pages, the card's own
+   The installer uses only this git repository: the clone it is run from,
+   or a fresh clone of `main`. It builds Link705's programs on the Pi (if Go
+   is missing or too old, it first installs Go from go.dev, checked against
+   its SHA-256), which takes a few minutes on a Pi Zero 2 W the first time.
+   Then it sets up the card: packages, users, the web pages, the card's own
    network and the read-only file system. It is safe to run again: the same
-   one line **updates** a Link705 card and keeps its settings.
+   one line **updates** a Link705 card and keeps its settings; a card that
+   is already read-only is writable for the run and read-only again after.
 3. `sudo reboot`. The card comes back read-only. Carry on with
    [First use](#first-use).
 
@@ -272,8 +275,8 @@ Reports are welcome.
 ## How the image is built
 
 Every merge to `main` builds the image on GitHub Actions and publishes it as
-a [release](https://github.com/AC8L/Link705/releases), together with the
-compiled programs that `install.sh` uses. Every pull request builds it too
+a [release](https://github.com/AC8L/Link705/releases): one file, the image,
+with its SHA-256 in the release notes. Every pull request builds it too
 and attaches it to the run. The workflow uses the same
 [`image/build-image.sh`](image/build-image.sh) as way C.
 

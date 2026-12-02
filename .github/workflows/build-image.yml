@@ -6,10 +6,10 @@
 #
 # The image is built natively on an arm64 runner: image/build-image.sh
 # downloads the pinned Raspberry Pi OS Lite (64-bit) image, checks its SHA-256
-# and runs scripts/install-card.sh inside it. The programs are also released
-# on their own (…-programs-linux-arm64.tar.gz), for install.sh on a running
-# card. A release holds three files: the image, the programs and SHA256SUMS.
-# The stock Raspberry Pi OS image is only kept in the workflow's cache.
+# and runs scripts/install-card.sh inside it. A release holds one file, the
+# image; its SHA-256 is in the release notes. install.sh needs no release: it
+# builds from the git repository. The stock Raspberry Pi OS image is only kept
+# in the workflow's cache.
 #
 # This file is kept in the maintainer's private working tree and synced to
 # github.com/AC8L/Link705 (scripts/sync-public.sh). The jobs run only there.
@@ -89,12 +89,6 @@ jobs:
           sudo bash image/build-image.sh --out dist --work .image-work --wifi-country "$WIFI_COUNTRY"
           sudo rm -f .image-work/*.img
           sudo chown -R "$(id -u):$(id -g)" dist .image-work
-      - name: Pack the programs for install.sh
-        run: |
-          name="link705-$(tr -d '[:space:]' < VERSION)-programs-linux-arm64.tar.gz"
-          tar -C bin/linux-arm64 -czf "dist/$name" .
-          (cd dist && sha256sum "$name" >> SHA256SUMS)
-          ls -l dist
       - name: Attach the image to this run
         uses: actions/upload-artifact@v4
         with:
@@ -127,17 +121,10 @@ jobs:
           tag="v${version}-build.${GITHUB_RUN_NUMBER}"
           image=$(cd dist && ls *.img.xz)
           sha=$(grep " $image\$" dist/SHA256SUMS | cut -d' ' -f1)
-          programs=$(cd dist && ls *-programs-linux-arm64.tar.gz)
           prerelease=''
           case "$version" in *[Aa]lpha*|*[Bb]eta*|*[Rr][Cc]*) prerelease=--prerelease ;; esac
           cat > notes.md <<EOF
           Link705 **${version}**, built from ${GITHUB_SHA::12}. Raspberry Pi OS Lite (64-bit) ${RPIOS_RELEASE} is inside the image: there is nothing else to download.
-
-          | File | What it is |
-          |---|---|
-          | \`${image}\` | **The SD card image. This is the one to flash.** |
-          | \`${programs}\` | Link705's programs, used by \`install.sh\` on a card that already runs Raspberry Pi OS. Not for flashing. |
-          | \`SHA256SUMS\` | Checksums of both. |
 
           ### Install
           1. Download \`${image}\` below.
@@ -150,7 +137,7 @@ jobs:
 
           Already running Raspberry Pi OS Lite (64-bit)? Install or update over SSH instead:
           \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sudo bash\`
-          (it uses \`${programs}\` from this release).
+          (it builds from the git repository and needs nothing from this release).
 
           Full instructions: [README](https://github.com/${GITHUB_REPOSITORY}#quick-start).
 
@@ -159,6 +146,6 @@ jobs:
           qFT8 is not included in the image: it is © Luis Quesada Torres (https://qft8.com), and the card downloads it when you press Install.
           EOF
           sed -i 's/^          //' notes.md
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" \
+          gh release create "$tag" "dist/$image" --target "$GITHUB_SHA" \
             --title "Link705 ${version} (build ${GITHUB_RUN_NUMBER})" \
             --notes-file notes.md $prerelease

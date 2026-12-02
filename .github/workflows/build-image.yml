@@ -68,7 +68,13 @@ jobs:
         run: make build
       - name: Install the image tools
         run: |
-          sudo apt-get update -qq
+          # Ubuntu's mirror is sometimes caught mid-update ("Mirror sync in
+          # progress?"): try again for up to five minutes before failing.
+          for try in 1 2 3 4 5 6; do
+            sudo apt-get update -qq && break
+            [ "$try" -lt 6 ] || exit 1
+            echo "apt-get update failed (try $try); again in 60 s"; sleep 60
+          done
           sudo apt-get install -y -qq --no-install-recommends parted xz-utils e2fsprogs fdisk util-linux
       - name: Cache the stock Raspberry Pi OS image
         uses: actions/cache@v4

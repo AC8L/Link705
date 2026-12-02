@@ -3,9 +3,9 @@
 The card in detail, for people working on it: what each part does, the repository layout and the `make` targets. The project's front page is the [README](../README.md).
 
 
-A Raspberry Pi Zero 2 W that puts the Lab599 TX-500MP on Wi-Fi for apps on an iPhone. The Pi does two jobs, one at a time:
+A Raspberry Pi Zero 2 W that puts the Lab599 TX-500MP on Wi-Fi for apps on a phone, tablet or computer. The Pi does two jobs, one at a time:
 
-- **qFT8's own bridge**, for qFT8 on the phone. This is qFT8's Linux build run with `--bridge`; nothing of it is in this repository. It needs no radio settings: it passes every radio plugged into the card through to the phone, and qFT8 on the phone chooses the radio's type, port and sound device. With a TX-500MP: select DIG on the radio by hand, and **never select a CW mode in qFT8**, in which the radio transmits continuously (`docs/pi-setup.md`, "Phone settings").
+- **qFT8's own bridge**, for qFT8 on the client. This is qFT8's Linux build run with `--bridge`; nothing of it is in this repository. It needs no radio settings: it passes every radio plugged into the card through to the client, and qFT8 on the client chooses the radio's type, port and sound device. With a TX-500MP: select DIG on the radio by hand, and **never select a CW mode in qFT8**, in which the radio transmits continuously (`docs/pi-setup.md`, "Client settings").
 - **`link705d`, an IC-705 network emulator**, for RadioMail 2. So far a skeleton, with the harness, bench bring-up and captures around it.
 
 Only one of the two holds the radio: `make use-bridge` and `make use-link705d` switch.
@@ -56,7 +56,7 @@ qFT8 bridge:
 - `make use-bridge` - stop `link705d`, then start (or restart) the bridge and make it the one that starts at boot, as the Main page's switch does
 - `make use-link705d` - the reverse
 - `make bridge-logs` - follow the bridge's journal on the Pi
-- `make bridge-password` - print the bridge's password in force, to type into qFT8 on the phone: a password of one's own if one is set on the Main page, otherwise the one qFT8 made itself
+- `make bridge-password` - print the bridge's password in force, to type into qFT8 on the client: a password of one's own if one is set on the Main page, otherwise the one qFT8 made itself
 - `make bridge-cat` - show live every CAT command qFT8 sends to the radio, and the replies
 
 See `docs/pi-setup.md` for the Pi, the card's pages, the read-only card, the bench session and the qFT8 bridge.

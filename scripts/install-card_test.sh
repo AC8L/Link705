@@ -148,16 +148,16 @@ done || exit 1
 for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name; do
   want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
 done
-# The address's unit runs again whenever avahi starts, however avahi ended
-# (BindsTo: it stops with avahi, crash or not; WantedBy: started with it),
-# and never retries by itself.
+# The address's unit runs again whenever avahi starts (WantedBy: started with
+# it). BindsTo: once the unit has finished it is stopped when avahi stops or
+# dies, and started again with avahi's next start. It never retries by itself.
 mu="$repo/deploy/link705-mdns-name.service"
 for l in 'BindsTo=avahi-daemon.service' 'After=avahi-daemon.service' 'WantedBy=avahi-daemon.service' \
   'Type=oneshot' 'RemainAfterExit=yes' 'TimeoutStartSec=120' 'ExecStart=/usr/local/lib/link705/mdns-name'; do
   grep -q -x "$l" "$mu" || fail "mdns unit: no line $l"
 done
 grep -q -E '^(Restart|PartOf)=' "$mu" && fail "mdns unit: a Restart= or PartOf= line"
-ok "the address's unit: bound to avahi (stops with it however it ends), started with it, oneshot, 120 s, no Restart="
+ok "the address's unit: bound to avahi (stopped when avahi stops or dies once it has finished, started with it), oneshot, 120 s, no Restart="
 # The sudo rule waits under a name sudo ignores until visudo has passed it
 # (the system part); a files-only run never makes the live name.
 want etc/sudoers.d/link705-web.unchecked 440 "$repo/deploy/link705-web.sudoers"

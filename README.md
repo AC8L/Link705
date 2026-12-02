@@ -35,9 +35,9 @@ power bank:
 ```
 
 - **Lightweight and field-ready.** No laptop, no monitor, no keyboard, no
-  internet. Power it up and it is a network of its own, ready for your phone.
+  internet. Power it up and it is a network of its own, ready for your device.
 - **Made for qFT8 on iOS.** The card runs qFT8's own bridge, headless. qFT8
-  on the iPhone or iPad sees the radio as if it were plugged into the phone:
+  on the iPhone or iPad sees the radio as if it were plugged straight into it:
   CAT control, receive audio and transmit audio, all over Wi-Fi.
 - **Not only for iOS.** iPhone and iPad users gain the most, since their
   devices have no other way to reach a radio. But the bridge works with qFT8
@@ -51,9 +51,9 @@ power bank:
   internet, within your licence's rules for remote operation. This is not
   in the image yet.
 - **Nothing to configure on the card.** Your radio's type, port and sound
-  device are chosen in qFT8 on the phone, as usual. The card passes every
+  device are chosen in qFT8 on your device, as usual. The card passes every
   radio plugged into it straight through.
-- **Managed from your phone.** A small web interface handles Wi-Fi, sound
+- **Managed from a browser.** A small web interface handles Wi-Fi, sound
   levels, the bridge's password, installing and updating qFT8, reboot,
   shutdown and factory reset.
 
@@ -66,7 +66,7 @@ written a remarkable piece of software: a free FT8/FT4/JS8 station with no
 ads and no account, its decoders and encoders written from scratch, plug and
 play with well over a hundred radios, running on Android, iOS, Windows, macOS
 and Linux. Its **bridge mode** is what makes Link705 possible: one copy of
-qFT8 runs headless next to the radio, and another, on the phone, operates it
+qFT8 runs headless next to the radio, and another, on your device, operates it
 over the network. Link705 only wraps that bridge in an appliance that is
 easy to carry and look after.
 
@@ -88,12 +88,12 @@ philosophy:
 |---|---|
 | **Read-only file system** | After its first boot the card runs read-only, with logs and working files in memory. Pulling the power is safe, and the SD card is not worn out by constant writes. `sudo remount` makes it writable until the next reboot. |
 | **Its own Wi-Fi network out of the box** | On a fresh start with no known network nearby, the card becomes the access point **`Link-705`**, so it works in a field with no infrastructure at all. |
-| **Web UI for management** | Everything is done from a browser on your phone: no SSH, no Mac, no command line needed. |
+| **Web UI for management** | Everything is done from a browser on any phone, tablet or computer: no SSH, no Mac, no command line needed. |
 
 ## Quick start
 
 **You need:** a Raspberry Pi Zero 2 W, a microSD card (8 GB or more), a
-USB OTG adapter, the radio's USB cable, and qFT8 on your iPhone or iPad.
+USB OTG adapter, the radio's USB cable, and qFT8 on your iPhone, iPad or other device.
 
 There are three ways to get a Link705 card. The first is the easiest.
 
@@ -179,7 +179,7 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 
 ### First use
 
-1. **Join the card's Wi-Fi** on your phone: network **`Link-705`**, password
+1. **Join the card's Wi-Fi** on your device: network **`Link-705`**, password
    **`abcdefgh`**. (If the card knows a Wi-Fi network that is in range, it
    joins that instead. Find it there by its address in your router, or, once
    you have seen it, by the name on its Main page.)
@@ -189,7 +189,7 @@ the top of [`image/build-image.sh`](image/build-image.sh).
    - On the **qFT8** page, press **Install**.
    - On the **Main** page, switch the **qFT8 Bridge** on. The page shows the
      bridge's name and password.
-3. **In qFT8 on the phone:** *Settings → Device configuration → Radio
+3. **In qFT8 on your device:** *Settings → Device configuration → Radio
    connection → qFT8 bridge*, pick the bridge by its name, enter its password,
    then choose your radio's type, its port and its sound device. 73 and enjoy!
 
@@ -230,7 +230,7 @@ password (or SSH key) are the card's login instead, and `pi` stays locked.
 > **Lab599 TX-500MP owners:** select **DIG** on the radio by hand, choose radio
 > type **TX-500** in qFT8, and **never select a CW mode in qFT8**: with this
 > setup the radio then transmits continuously. See
-> [`docs/pi-setup.md`](docs/pi-setup.md), "Phone settings".
+> [`docs/pi-setup.md`](docs/pi-setup.md), "Client settings".
 
 ## The web pages
 
@@ -250,7 +250,7 @@ describes them in full.
 
 - Raspberry Pi Zero 2 W, Raspberry Pi OS Lite (64-bit, Debian 13 "trixie")
 - Lab599 TX-500MP with the LiNK500MP MK3 interface (CAT, GPS and audio on one USB cable)
-- qFT8 3.39, as the bridge on the card and as the app on the phone
+- qFT8 3.39, as the bridge on the card and as the app on an iPhone
 
 Other radios that qFT8 supports over USB should work the same way, since the
 card passes them through untouched. Reports of what works with your radio are

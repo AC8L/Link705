@@ -1,0 +1,37 @@
+# Build outputs
+bin/
+dist/
+.image-work/
+*.img
+*.img.xz
+
+# qFT8 is never committed: the card downloads it itself
+downloads/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Captures and recordings (may hold other traffic or a location)
+captures/
+*.pcap
+*.pcapng
+*.wav
+
+# Secrets and local settings
+*.env
+!deploy/*.env.example
+*.nmconnection
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# The maintainer's tools
+.superpowers/
+.remember/
+.claude/

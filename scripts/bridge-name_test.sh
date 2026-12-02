@@ -157,7 +157,7 @@ run 'No-final-line-break' set
 ok "set: a name without a line break after it is taken"
 
 long32=$(printf 'B%.0s' {1..32})
-for n in a A-1 9 a--b qFT8-bridge-0001 "$long32"; do
+for n in a A-1 9 a--b link705-2 "$long32"; do
   reset
   run "$n\\n" set
   [ "$rc" -eq 0 ] && [ "$(cat "$tmp/out")" = changed ] || fail "accepted $n: exit $rc: $(cat "$tmp/err")"
@@ -166,7 +166,7 @@ done
 reset; printf 'QFT8_BRIDGE_NAME=old_name.1\n' > "$envfile"
 run 'TX-500MP\n' set
 [ "$rc" -eq 0 ] && [ "$(cat "$envfile")" = QFT8_BRIDGE_NAME=TX-500MP ] || fail "old name with _: exit $rc: $(cat "$envfile")"
-ok "set: a, A-1, 9, a--b, qFT8-bridge-0001 and 32 letters are taken; a name set earlier outside the rule (old_name.1) is simply replaced"
+ok "set: a, A-1, 9, a--b, link705-2 and 32 letters are taken; a name set earlier outside the rule (old_name.1) is simply replaced"
 
 # --- refusals ---
 for input in "$(printf 'a%.0s' {1..33})\\n" '-start\n' '.start\n' '_start\n' 'a_b\n' 'a.b\n' '-ab\n' 'ab-\n' 'end.\n' 'Shack radio\n' 'name!\n' 'tx/500\n' \
@@ -262,3 +262,25 @@ grep -q -e hunter2 -e RX\; -e usb-Radio "$tmp/out" "$tmp/err" && fail "printed a
 grep -q -i -e tty -e serial -e benchprobe -e password "$tmp/calls" && fail "touched a port or the password: $(calls)"
 grep -q -E 'ttyUSB|/dev/serial|benchprobe|bridge-password|\.qft8-bridge' "$script" && fail "the helper names a serial port or the password"
 ok "set: no serial port, no password, no other key's value printed"
+
+# --- the card's own name: deploy/bridge-name.sh (bridge-name-default) ---
+# link705, the same on every card: it reads no serial number and no file.
+own="$repo/deploy/bridge-name.sh"
+droot="$tmp/own-root"; mkdir -p "$droot/sys/firmware/devicetree/base" "$droot/proc"
+out=$(env -i PATH="$PATH" LINK705_ROOT="$droot" bash "$own"); rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = link705 ] || fail "own name, no serial files: exit $rc, printed '$out'"
+printf '0000000012ab34cd\0' > "$droot/sys/firmware/devicetree/base/serial-number"
+printf 'processor\t: 0\nSerial\t\t: 00000000deadbeef\n' > "$droot/proc/cpuinfo"
+out=$(env -i PATH="$PATH" LINK705_ROOT="$droot" bash "$own"); rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = link705 ] || fail "own name, a made-up serial: exit $rc, printed '$out'"
+rm -f "$droot/sys/firmware/devicetree/base/serial-number"; rm -rf "$droot/proc/cpuinfo"; mkdir "$droot/proc/cpuinfo"
+out=$(env -i PATH="$PATH" LINK705_ROOT="$droot" bash "$own"); rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = link705 ] || fail "own name, an unreadable /proc/cpuinfo: exit $rc, printed '$out'"
+printf 'link705\n' > "$tmp/want-own"; bash "$own" > "$tmp/got-own"
+cmp -s "$tmp/want-own" "$tmp/got-own" || fail "own name: not exactly link705 and a line feed"
+ok "bridge-name-default prints exactly link705 and a line feed, exit 0, with no serial files, a made-up serial and an unreadable /proc/cpuinfo"
+
+# --- no numbered name is left in what is published or installed ---
+stale=$(cd "$repo" && grep -rn -I -E 'qFT8-bridge-([0-9]|N)|qft8-bridge-([0-9]|N)' deploy web/link705web scripts/install-card.sh docs/pi-setup.md docs/development.md README.md 2>/dev/null)
+[ -z "$stale" ] || fail "a numbered bridge name is still in the texts: $stale"
+ok "no file under deploy/, web/link705web/, scripts/install-card.sh, docs/pi-setup.md, docs/development.md or README.md names a numbered qFT8-bridge-NNNN"

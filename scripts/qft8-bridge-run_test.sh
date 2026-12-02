@@ -9,8 +9,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 launcher="$here/../deploy/qft8-bridge-run.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# The card's own name comes from bridge-name-default in LINK705_LIB, which
-# reads the board's serial number under LINK705_ROOT (here ...12ab00ff: 0255).
+# The card's own name comes from bridge-name-default in LINK705_LIB: link705,
+# whatever serial number the made-up root holds.
 mkdir -p "$tmp/lib" "$tmp/root/sys/firmware/devicetree/base"
 cp "$here/../deploy/bridge-name.sh" "$tmp/lib/bridge-name-default"
 chmod 0755 "$tmp/lib/bridge-name-default"
@@ -41,13 +41,13 @@ run() {
 
 setup exact
 run QFT8_TX_VOLUME=10 || fail "exact arguments: launcher failed: $(cat "$err")"
-want=$'--bridge\n--tx-volume\n10\n--name\nqFT8-bridge-0255\n--local-only'
+want=$'--bridge\n--tx-volume\n10\n--name\nlink705\n--local-only'
 [[ "$(cat "$args" 2>/dev/null)" == "$want" ]] || fail "exact arguments: got $(tr '\n' ' ' < "$args")"
-ok "starts with the exact arguments; no QFT8_BRIDGE_NAME: the card's own name, qFT8-bridge-0255"
+ok "starts with the exact arguments; no QFT8_BRIDGE_NAME: the card's own name, link705"
 
 setup empty-name
 run QFT8_TX_VOLUME=10 QFT8_BRIDGE_NAME= || fail "empty name: launcher failed: $(cat "$err")"
-[[ "$(sed -n 5p "$args")" == qFT8-bridge-0255 ]] || fail "empty name: the name is '$(sed -n 5p "$args")'"
+[[ "$(sed -n 5p "$args")" == link705 ]] || fail "empty name: the name is '$(sed -n 5p "$args")'"
 ok "an empty QFT8_BRIDGE_NAME: the card's own name"
 
 setup set-name

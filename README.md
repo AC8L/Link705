@@ -246,7 +246,7 @@ password (or SSH key) are the card's login instead, and `pi` stays locked.
 
 Every page answers at `http://10.42.0.1` on the card's own network. On
 another network, use the address the Main page shows for the card (its
-bridge name, for example `http://qFT8-bridge-1234.local`). [`docs/pi-setup.md`](docs/pi-setup.md)
+bridge name, for example `http://link705.local` on a card whose bridge has not been given a name). [`docs/pi-setup.md`](docs/pi-setup.md)
 describes them in full.
 
 ## Tested with
@@ -269,8 +269,8 @@ Winlink) use other radios. It is under construction and hidden on the card
 until it works.
 
 Not yet tried on a real card: booting the downloadable image (its first boot
-was tested only in a build container) and the Main page's factory reset.
-Reports are welcome.
+was tested only in a build container) and `install.sh`'s build of the
+programs on the Pi (tested only in an arm64 container). Reports are welcome.
 
 ## How the image is built
 

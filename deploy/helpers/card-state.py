@@ -663,38 +663,11 @@ def plain_file(path):
     return os.path.isfile(path) and not os.path.islink(path)
 
 
-HEX_SERIAL = re.compile(rb"[0-9A-Fa-f]{1,32}")
-CPUINFO_SERIAL = re.compile(r"Serial[ \t]*:[ \t]*([0-9A-Fa-f]{1,32})[ \t\r]*")
-
-
 def own_bridge_name():
-    """The card's own name for the bridge, qFT8-bridge-NNNN, made exactly as
-    deploy/bridge-name.sh (bridge-name-default) makes it: from the board's
-    serial number (the first 64 bytes of the device tree's serial-number,
-    NUL bytes and line breaks left out, when that is 1 to 32 hexadecimal
-    characters; otherwise the first "Serial : <hex>" line of /proc/cpuinfo),
-    its last four hexadecimal characters as a number modulo 10000; 0000
-    without one."""
-    serial = None
-    try:
-        with open(under_root("/sys/firmware/devicetree/base/serial-number"), "rb") as f:
-            data = f.read(64).replace(b"\0", b"").replace(b"\n", b"")
-        if HEX_SERIAL.fullmatch(data):
-            serial = data.decode("ascii")
-    except OSError:
-        pass
-    if serial is None:
-        try:
-            with open(under_root("/proc/cpuinfo"), "rb") as f:
-                text = f.read().decode("latin-1")
-        except OSError:
-            text = ""
-        for line in text.split("\n"):
-            m = CPUINFO_SERIAL.fullmatch(line)
-            if m:
-                serial = m.group(1)
-                break
-    return "qFT8-bridge-%04d" % (int(serial[-4:], 16) % 10000 if serial else 0)
+    """The card's own name for the bridge: link705, the same on every card,
+    as deploy/bridge-name.sh (bridge-name-default) prints it. A card whose
+    QFT8_BRIDGE_NAME is empty or missing goes by it."""
+    return "link705"
 
 
 def bridge():
@@ -785,7 +758,7 @@ def main():
     clear = "--clear-failed" in sys.argv[1:]
     config = safely(load_config, {})
     models = safely(load_models, [])
-    own = safely(own_bridge_name, "qFT8-bridge-0000")
+    own = safely(own_bridge_name, "link705")
     state = {
         "card": safely(card_state, "rw"),
         "hosts": safely(hosts, []),

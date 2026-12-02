@@ -132,4 +132,5 @@ else
   echo "Done. Reboot to make the card read-only: sudo reboot"
 fi
 echo "Then open the card's pages: on its own Wi-Fi network Link-705 at http://10.42.0.1;"
-echo "on this network at this card's address (its Main page shows the name to use)."
+echo "on this network at http://link705.local, or <bridge name>.local once the bridge is given a name"
+echo "(the Main page shows the address that works)."

@@ -127,10 +127,10 @@ for body in 'QFT8_TX_VOLUME=10\nQFT8_BRIDGE_NAME=\n' 'QFT8_TX_VOLUME=10\n' 'QFT8
   printf "$body" > "$envf"
   reset running OLDPASS
   run || fail "own name ($body): exit $?: $(cat "$tmp/err")"
-  grep -q -F -- '--name qFT8-bridge-3517 --local-only' "$tmp/calls" || fail "own name ($body): command was: $(grep runuser "$tmp/calls")"
+  grep -q -F -- '--name link705 --local-only' "$tmp/calls" || fail "own name ($body): command was: $(grep runuser "$tmp/calls")"
 done
 cp "$tmp/env.saved" "$envf"
-ok "an empty or missing QFT8_BRIDGE_NAME (the last line counting) is no longer refused: the card's own name, qFT8-bridge-3517"
+ok "an empty or missing QFT8_BRIDGE_NAME (the last line counting) is no longer refused: the card's own name, link705"
 
 reset exits OLDPASS
 run --new-password || fail "exits: exit $?: $(cat "$tmp/err")"

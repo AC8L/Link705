@@ -46,7 +46,7 @@ def default_state():
         ],
         "modes": {"bridge": "inactive", "emulator": "inactive",
                   "bridge_error": "", "emulator_error": ""},
-        "bridge": {"name": "TX-500MP", "name_own": "qFT8-bridge-3517", "name_set": True,
+        "bridge": {"name": "TX-500MP", "name_own": "link705", "name_set": True,
                    "has_password": True, "tx_volume": 70},
         "qft8": {"installed": True, "fetch": "done", "fetch_reason": "", "version": "3.39",
                  "previous": "", "tested": "3.39", "latest": "3.39", "latest_age": 30,

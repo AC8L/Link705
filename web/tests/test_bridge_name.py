@@ -32,25 +32,25 @@ def test_the_form_with_a_name_set(client, card):
     form, note = name_form(page(client.get("/")))
     f = field(form)
     assert 'value="TX-500MP"' in f
-    assert 'placeholder="qFT8-bridge-3517"' in f
+    assert 'placeholder="link705"' in f
     for attr in ('maxlength="32"', 'autocapitalize="off"', 'autocomplete="off"', 'spellcheck="false"'):
         assert attr in f
     assert "disabled" not in form
     assert re.search(r'<label class="field">Bridge name\s*<input', form)
     assert '<button class="btn small plain">Set name</button>' in form
     assert note == ("1 to 32 letters, digits or -. Leave it empty for the card's own name "
-                    "(qFT8-bridge-3517). The bridge restarts, and in qFT8 the bridge is then found "
+                    "(link705). The bridge restarts, and in qFT8 the bridge is then found "
                     "under its new name. The card's address changes with it: &lt;name&gt;.local.")
     assert "phone" not in note
 
 
 def test_the_form_without_a_name_set(client, card):
-    card.state_value["bridge"].update(name="qFT8-bridge-3517", name_set=False)
+    card.state_value["bridge"].update(name="link705", name_set=False)
     text = page(client.get("/"))
-    assert re.search(r'<div class="kv"><span>Bridge name</span><span>qFT8-bridge-3517</span></div>', text)
+    assert re.search(r'<div class="kv"><span>Bridge name</span><span>link705</span></div>', text)
     f = field(name_form(text)[0])
     assert 'value=""' in f
-    assert 'placeholder="qFT8-bridge-3517"' in f
+    assert 'placeholder="link705"' in f
 
 
 def test_the_form_is_there_without_qft8(client, card):
@@ -87,7 +87,7 @@ def test_typed_text_is_escaped_in_the_field(client, card):
     assert 'value="&#34;&gt;&lt;script&gt;x&lt;/script&gt;"' in field(name_form(text)[0])
 
 
-@pytest.mark.parametrize("name", ["TX-500MP", "a", "A-1", "9", "a--b", "A" * 32, "qFT8-bridge-0001"])
+@pytest.mark.parametrize("name", ["TX-500MP", "a", "A-1", "9", "a--b", "A" * 32, "link705-2"])
 def test_a_good_name_goes_to_the_helper_and_back_to_main(client, card, name):
     r = client.post("/bridge-name", data={"name": name})
     assert r.status_code == 303

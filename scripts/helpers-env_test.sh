@@ -112,7 +112,7 @@ bare 2 "$repo/deploy/qft8-bridge-radio.sh" bogus
 QFT8_BENCHPROBE="$tmp/bin/benchprobe" QFT8_AMIXER="$tmp/bin/amixer" bare 0 "$repo/deploy/qft8-bridge-radio.sh" rx
 grep -q -E '^benchprobe' "$tmp/calls" && fail "bridge-radio rx with no settings sent something: $(tr '\n' '|' < "$tmp/calls")"
 bare 0 "$repo/deploy/bridge-name.sh"
-grep -q -x -E 'qFT8-bridge-[0-9]{4}' "$tmp/out" || fail "bridge-name-default with no LINK705_* set printed: $(cat "$tmp/out")"
+grep -q -x 'link705' "$tmp/out" || fail "bridge-name-default with no LINK705_* set printed: $(cat "$tmp/out")"
 ok "bridge-levels, bridge-radio and bridge-name-default with no LINK705_* set: no unbound variable"
 
 # --- read ---

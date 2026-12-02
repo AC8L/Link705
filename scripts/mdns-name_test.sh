@@ -23,7 +23,7 @@ ok() { echo "ok - $1"; }
 root="$tmp/root"; envfile="$root/etc/link705/qft8-bridge.env"
 mkdir -p "$tmp/bin" "$tmp/lib" "$root/etc/link705" "$root/sys/firmware/devicetree/base"
 cp "$repo/deploy/bridge-name.sh" "$tmp/lib/bridge-name-default"
-printf '0000000012ab34cd\0' > "$root/sys/firmware/devicetree/base/serial-number"
+printf '0000000012ab34cd\0' > "$root/sys/firmware/devicetree/base/serial-number"  # no longer read: the own name is link705
 
 log='{ printf "%s" "$0" | sed "s|.*/||"; for a in "$@"; do printf " [%s]" "$a"; done; echo; } >> "'"$tmp"'/calls"'
 cat > "$tmp/bin/timeout" <<EOF
@@ -96,13 +96,21 @@ $want"
 [ "$(cat "$tmp/avahi-name")" = TX-500MP ] || fail "set: avahi has $(cat "$tmp/avahi-name")"
 ok "the key's name: GetState (running), GetHostName, GetState once more, then SetHostName with the name as one argument, then GetState again; GetState under timeout 5, the others under timeout 10"
 
-reset ''
+reset ''; echo other > "$tmp/avahi-name"
 run
-[ "$rc" -eq 0 ] && [ "$(cat "$tmp/avahi-name")" = qFT8-bridge-3517 ] || fail "own name: exit $rc, avahi has $(cat "$tmp/avahi-name"): $(cat "$tmp/err")"
-printf 'QFT8_TX_VOLUME=70\n' > "$envfile"; echo link705 > "$tmp/avahi-name"
+[ "$rc" -eq 0 ] && [ "$(cat "$tmp/avahi-name")" = link705 ] || fail "own name: exit $rc, avahi has $(cat "$tmp/avahi-name"): $(cat "$tmp/err")"
+printf 'QFT8_TX_VOLUME=70\n' > "$envfile"; echo other > "$tmp/avahi-name"
 run
-[ "$rc" -eq 0 ] && [ "$(cat "$tmp/avahi-name")" = qFT8-bridge-3517 ] || fail "no key: exit $rc, avahi has $(cat "$tmp/avahi-name")"
-ok "an empty or missing key: the card's own name, qFT8-bridge-3517"
+[ "$rc" -eq 0 ] && [ "$(cat "$tmp/avahi-name")" = link705 ] || fail "no key: exit $rc, avahi has $(cat "$tmp/avahi-name")"
+ok "an empty or missing key: the card's own name, link705, whatever the board's serial number"
+
+for same in link705 LINK705 Link705; do
+  reset ''; echo "$same" > "$tmp/avahi-name"
+  run
+  [ "$rc" -eq 0 ] || fail "fresh card, avahi has $same: exit $rc"
+  grep -q SetHostName "$tmp/calls" && fail "fresh card, avahi has $same: set again: $(calls)"
+done
+ok "a fresh card whose avahi already answers link705 (any case of letters): nothing asked"
 
 reset TX-500MP; echo tx-500mp > "$tmp/avahi-name"
 run

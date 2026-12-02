@@ -174,9 +174,9 @@ def test_shape(card):
                   "Never select a CW mode in qFT8. The radio transmits continuously in CW and CW-R."]}
     # The intended name (the bridge's, here the card's own) and the system's
     # name while avahi gives none.
-    assert s["hosts"] == ["qft8-bridge-0000.local", "link705.local"]
-    # No settings file and no serial number: the card's own name, from 0000.
-    assert s["bridge"] == {"name": "qFT8-bridge-0000", "name_own": "qFT8-bridge-0000", "name_set": False,
+    assert s["hosts"] == ["link705.local"]
+    # No settings file: the card's own name, link705.
+    assert s["bridge"] == {"name": "link705", "name_own": "link705", "name_set": False,
                            "has_password": False, "tx_volume": None}
 
 
@@ -197,7 +197,7 @@ def test_readonly_and_writable(card):
 
 def test_hosts(card):
     card.state("hostname-I", "10.42.0.1 192.168.1.5 \n")
-    assert card.run()["hosts"] == ["qft8-bridge-0000.local", "link705.local", "10.42.0.1", "192.168.1.5"]
+    assert card.run()["hosts"] == ["link705.local", "10.42.0.1", "192.168.1.5"]
 
 
 AVAHI_FQDN = ("busctl --system call org.freedesktop.Avahi / org.freedesktop.Avahi.Server "
@@ -206,8 +206,8 @@ AVAHI_FQDN = ("busctl --system call org.freedesktop.Avahi / org.freedesktop.Avah
 
 @pytest.mark.parametrize("answer, want, hosts", [
     ('s "TX-500MP.local"\n', "tx-500mp.local", ["tx-500mp.local", "192.168.1.5"]),
-    ('s "qft8-bridge-3517.local"\n', "qft8-bridge-3517.local",
-     ["qft8-bridge-3517.local", "tx-500mp.local", "192.168.1.5"]),
+    ('s "link705-2.local"\n', "link705-2.local",       # a second card on one network
+     ["link705-2.local", "tx-500mp.local", "192.168.1.5"]),
     ('s "TX-500MP-2.local"\n', "tx-500mp-2.local",      # avahi's answer to a name taken twice
      ["tx-500mp-2.local", "tx-500mp.local", "192.168.1.5"]),
 ])
@@ -232,14 +232,14 @@ def test_an_answer_that_is_not_a_host_name_is_none(card, answer):
     card.state("busctl.out", answer)
     s = card.run()
     assert s["network"]["mdns"] is None
-    assert s["hosts"] == ["qft8-bridge-0000.local", "link705.local"]
+    assert s["hosts"] == ["link705.local"]
 
 
 def test_no_answer_from_avahi_is_none(card):
     card.state("hostname-I", "192.168.1.5\n")
     s = card.run()  # busctl exits 1
     # No name from avahi: the system's <hostname>.local may still come from a router.
-    assert s["network"]["mdns"] is None and s["hosts"] == ["qft8-bridge-0000.local", "link705.local", "192.168.1.5"]
+    assert s["network"]["mdns"] is None and s["hosts"] == ["link705.local", "192.168.1.5"]
 
 
 def test_a_slow_answer_is_none_within_three_seconds(card):
@@ -655,7 +655,7 @@ def test_bridge_name_and_password(card):
           "QFT8_TX_VOLUME=10\nQFT8_BRIDGE_NAME=My Bridge=2\n")
     pw = write(card.root / "var/lib/qft8/.qft8-bridge/password", "hunter2-secret\n")
     s = card.run()
-    assert s["bridge"] == {"name": "My Bridge=2", "name_own": "qFT8-bridge-0000", "name_set": True,
+    assert s["bridge"] == {"name": "My Bridge=2", "name_own": "link705", "name_set": True,
                            "has_password": True, "tx_volume": 10}
     assert "hunter2-secret" not in json.dumps(s)
     pw.unlink()
@@ -870,7 +870,7 @@ def test_no_tools_at_all(card):
         (card.fakes / name).unlink()
     s = card.run(path=str(card.fakes))
     check_shape(s)
-    assert s["card"] == "rw" and s["hosts"] == ["qft8-bridge-0000.local"]
+    assert s["card"] == "rw" and s["hosts"] == ["link705.local"]
     assert s["modes"]["bridge"] == "inactive"
 
 
@@ -955,63 +955,44 @@ def test_two_entries_of_a_later_directory_for_one_device_are_listed_once(card):
 
 
 def test_empty_bridge_name_gives_the_cards_own(card):
-    write(card.root / "sys/firmware/devicetree/base/serial-number", "0000000012ab00ff\0")
     write(card.root / "etc/link705/qft8-bridge.env", "QFT8_BRIDGE_NAME=\n")
     b = card.run()["bridge"]
-    assert (b["name"], b["name_own"], b["name_set"]) == ("qFT8-bridge-0255", "qFT8-bridge-0255", False)
+    assert (b["name"], b["name_own"], b["name_set"]) == ("link705", "link705", False)
     write(card.root / "etc/link705/qft8-bridge.env", "QFT8_TX_VOLUME=70\n")
     b = card.run()["bridge"]
-    assert (b["name"], b["name_set"]) == ("qFT8-bridge-0255", False)
+    assert (b["name"], b["name_set"]) == ("link705", False)
     write(card.root / "etc/link705/qft8-bridge.env", "QFT8_BRIDGE_NAME=Shack\nQFT8_BRIDGE_NAME=\n")
-    assert card.run()["bridge"]["name"] == "qFT8-bridge-0255"
+    assert card.run()["bridge"]["name"] == "link705"
     write(card.root / "etc/link705/qft8-bridge.env", "QFT8_BRIDGE_NAME=\nQFT8_BRIDGE_NAME=TX-500MP\n")
     b = card.run()["bridge"]
-    assert (b["name"], b["name_own"], b["name_set"]) == ("TX-500MP", "qFT8-bridge-0255", True)
+    assert (b["name"], b["name_own"], b["name_set"]) == ("TX-500MP", "link705", True)
 
 
-# The card's own name, qFT8-bridge-NNNN, as card-state and the shell's
-# bridge-name-default (deploy/bridge-name.sh) make it: each case is
-# (serial-number file or None, /proc/cpuinfo or None, the name).
+# The card's own name is link705 on every card, whatever the board's serial
+# number or /proc/cpuinfo hold, from card-state and from the shell's
+# bridge-name-default (deploy/bridge-name.sh) alike.
 CPUINFO = ("processor\t: 0\nBogoMIPS\t: 38.40\n\nHardware\t: BCM2835\nRevision\t: 902120\n"
            "Serial\t\t: %s\nModel\t\t: Raspberry Pi Zero 2 W Rev 1.0\n")
-OWN_NAMES = [
-    ("0000000012ab34cd\0", None, "qFT8-bridge-3517"),       # the spare card's shape: 16 hex and a NUL
-    ("0000000012ab34cd", None, "qFT8-bridge-3517"),
-    ("ffff", None, "qFT8-bridge-5535"),
-    ("00ff", None, "qFT8-bridge-0255"),
-    ("0000000012AB34CD\0", None, "qFT8-bridge-3517"),       # upper case
-    ("0000000012ab34cd\n", None, "qFT8-bridge-3517"),       # a trailing line break
-    ("0000000012ab34cd\n\0", None, "qFT8-bridge-3517"),
-    ("7", None, "qFT8-bridge-0007"),
-    ("1" * 32, None, "qFT8-bridge-4369"),                   # 0x1111
-    ("1" * 33, None, "qFT8-bridge-0000"),                   # too long
-    ("", None, "qFT8-bridge-0000"),                         # an empty file
-    ("zzzz", None, "qFT8-bridge-0000"),
-    ("12 34", None, "qFT8-bridge-0000"),
-    ("\u00e9ab", None, "qFT8-bridge-0000"),                 # not ASCII
-    ("", CPUINFO % "00000000deadbeef", "qFT8-bridge-8879"),  # empty file: cpuinfo's Serial (0xbeef)
-    ("zzzz", CPUINFO % "00000000deadbeef", "qFT8-bridge-8879"),
-    (None, CPUINFO % "00000000deadbeef", "qFT8-bridge-8879"),  # no file, a cpuinfo Serial line
-    (None, CPUINFO % "00000000DEAD0000  ", "qFT8-bridge-0000"),
-    (None, CPUINFO % "00000000dead2710\r", "qFT8-bridge-0000"),  # 10000 modulo 10000
-    (None, CPUINFO % "xyz", "qFT8-bridge-0000"),
-    (None, "processor\t: 0\n", "qFT8-bridge-0000"),       # cpuinfo without Serial
-    (None, None, "qFT8-bridge-0000"),                       # neither
-    ("0000000012ab34cd", CPUINFO % "00000000deadbeef", "qFT8-bridge-3517"),  # the file comes first
-]
 
 
-@pytest.mark.parametrize("serial, cpuinfo, want", OWN_NAMES)
-def test_the_cards_own_name_is_the_same_from_card_state_and_the_shell(card, serial, cpuinfo, want):
+@pytest.mark.parametrize("serial, cpuinfo", [
+    (b"0000000012ab34cd\0", None),
+    (b"ffff", CPUINFO % "00000000deadbeef"),
+    (b"", None),
+    (b"zzzz", None),
+    (None, CPUINFO % "00000000deadbeef"),
+    (None, None),
+])
+def test_the_cards_own_name_is_link705_whatever_the_serial_files_hold(card, serial, cpuinfo):
     if serial is not None:
         write(card.root / "sys/firmware/devicetree/base/serial-number", "")
-        (card.root / "sys/firmware/devicetree/base/serial-number").write_bytes(serial.encode("utf-8"))
+        (card.root / "sys/firmware/devicetree/base/serial-number").write_bytes(serial)
     if cpuinfo is not None:
         write(card.root / "proc/cpuinfo", cpuinfo)
-    assert card.run()["bridge"]["name_own"] == want
+    assert card.run()["bridge"]["name_own"] == "link705"
     r = subprocess.run(["bash", str(REPO / "deploy" / "bridge-name.sh")], capture_output=True, text=True,
                        env={"PATH": "/usr/bin:/bin", "LINK705_ROOT": str(card.root)}, timeout=30)
-    assert (r.returncode, r.stdout, r.stderr) == (0, want + "\n", "")
+    assert (r.returncode, r.stdout, r.stderr) == (0, "link705\n", "")
 
 
 def test_a_password_of_ones_own_counts_as_a_password(card):
@@ -1145,8 +1126,8 @@ def test_a_huge_or_binary_marker_leaves_the_report_whole(card):
         s = run_login(card)
         check_shape(s)
         assert s["default_login"] is False
-        assert s["hosts"] == ["qft8-bridge-0000.local", "link705.local", "192.168.1.5"]
-        assert s["bridge"]["name_own"] == "qFT8-bridge-0000"
+        assert s["hosts"] == ["link705.local", "192.168.1.5"]
+        assert s["bridge"]["name_own"] == "link705"
 
 
 def test_a_huge_shadow_file_leaves_the_report_whole(card):
@@ -1166,7 +1147,7 @@ def test_a_fifo_a_directory_crlf_or_spaces_are_false_and_the_report_whole(card):
         s = run_login(card)
         check_shape(s)
         assert s["default_login"] is False and s["default_login_user"] is None
-        assert s["hosts"] == ["qft8-bridge-0000.local", "link705.local", "192.168.1.5"]
+        assert s["hosts"] == ["link705.local", "192.168.1.5"]
 
     os.mkfifo(marker)                 # nobody writes to it: an open would hang
     false_and_whole()

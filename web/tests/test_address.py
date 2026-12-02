@@ -19,7 +19,7 @@ def test_the_mdns_name_passes_the_guard_in_any_case(client, host):
     assert r.status_code == 200
 
 
-@pytest.mark.parametrize("host", ["qft8-bridge-3517.local", "other.local", "tx-500mp.local.evil.example"])
+@pytest.mark.parametrize("host", ["link705-2.local", "other.local", "tx-500mp.local.evil.example"])
 def test_another_local_name_is_refused(client, card, host):
     r = client.get("/", headers={"Host": host})
     assert r.status_code == 403

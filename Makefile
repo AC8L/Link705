@@ -1,7 +1,6 @@
-# The card's address. After this version is installed the card answers at
-# <bridge name>.local (the name on its Main page), no longer at link705.local:
-# run make PI=pi@<bridge-name>.local ... (link705.local stays the default for
-# a card not yet brought up to date).
+# The card's address: a card whose bridge has not been given a name answers at
+# link705.local; one that has, at <bridge name>.local (the name on its Main
+# page): run make PI=pi@<bridge-name>.local ...
 PI ?= pi@link705.local
 # Extra benchprobe flags for make probe, e.g. PROBE_ARGS='-dtr=true -allow-tx'
 # (a raised DTR/RTS line may key the radio while a port is open: dummy load first).

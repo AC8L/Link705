@@ -470,7 +470,7 @@ fake systemctl '[ "$*" = "is-active --quiet link705-web" ] && [ -e '"$tmp"'/web-
 [ -e '"$tmp"'/live-fails ] && case "$1" in daemon-reload|restart|try-restart) exit 1 ;; esac; exit 0'
 # busctl: avahi's answer to GetHostNameFqdn; it fails when $tmp/avahi-down exists.
 fake busctl '[ -e '"$tmp"'/avahi-down ] && { echo "Failed to connect to bus" >&2; exit 1; }
-[ "$6" = GetHostNameFqdn ] && echo "s \"qFT8-bridge-3517.local\""; exit 0'
+[ "$6" = GetHostNameFqdn ] && echo "s \"link705.local\""; exit 0'
 # timeout <limit> <command...>: runs the command.
 fake timeout 'shift; exec "$@"'
 fake systemd-tmpfiles '[ -e '"$tmp"'/live-fails ] && exit 1; exit 0'
@@ -529,7 +529,7 @@ want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d
 grep -q -x "no sound card is named in $sys/etc/link705/qft8-bridge.env: sound levels left as they are" "$tmp/out" ||
   fail "live part, no sound card named: the skip is not said plainly: $(cat "$tmp/out")"
 grep -q -i -E 'warning|empty|!!!' "$tmp/out" "$tmp/err" && fail "live part, no sound card named: an alarming line: $(cat "$tmp/out" "$tmp/err")"
-grep -q -x 'The card answers at http://qft8-bridge-3517.local (the bridge'"'"'s name with .local).' "$tmp/out" || fail "live part: the address is not said: $(tail -n 8 "$tmp/out")"
+grep -q -x 'The card answers at http://link705.local (the bridge'"'"'s name with .local).' "$tmp/out" || fail "live part: the address is not said: $(tail -n 8 "$tmp/out")"
 ok "the live part on a fresh card: daemon-reload, tmpfiles, nmcli reload, levels left alone and said plainly, restart and check the pages, try-restart the bridge, then the emulator, then avahi told the bridge's name, in that order; the closing lines say the card's address"
 
 fresh_sys; : > "$tmp/mdns-fails"; : > "$tmp/avahi-down"

@@ -13,14 +13,17 @@
 # ASCII, are refused the same way. A name already in the file that does not
 # fit is left as it is until a new one is set.
 #
-# As sound's tx-level does for its key: under qFT8's lock and then the radio
-# lock, both taken without waiting (refused while qFT8 is being installed or
-# removed, or another action runs); the card opened, the file written
+# It changes its key as sound's tx-level does its own, and in addition takes
+# qFT8's lock first and then the radio lock, both without waiting, as
+# qft8-fetch and factory-reset take them (so it is refused while qFT8 is
+# being installed or removed, or another action runs); the card opened, the file written
 # atomically with its owner and 0644, every other line byte for byte as it
 # was, the key's line replaced where it stands (added at the end, after a
 # line break if the file has none, when there is none); the card closed; then
 # a running bridge is restarted through its unit, whose stop step returns the
-# radio to receive, and one that is off stays off. Prints "changed", or
+# radio to receive, and one that is off stays off. Before that, mdns-name
+# tells avahi the new name, so the card answers at <name>.local (a failure
+# is said and changes nothing else). Prints "changed", or
 # "unchanged" (nothing written, nothing restarted) when the file holds that
 # name already. Never touches a serial port or the password, and prints no
 # other key's value.
@@ -112,6 +115,13 @@ if card_open && owner=$(owner_of "$envfile") && printf '%s' "$new" | write_atomi
 fi
 card_close || { echo "bridge-name: the card could not be made read-only again" >&2; rc=1; }
 [ "$rc" -eq 0 ] || exit 1
+# The card answers at the new name (mdns-name tells avahi; nothing is
+# written), also when the bridge is off. A failure is said and changes
+# nothing else: the unit link705-mdns-name sets it again at the next start.
+# --quick: its short waits, since a page waits 60 s for this helper, which
+# holds qFT8's lock and the radio lock meanwhile.
+"$LINK705_LIB/mdns-name" --quick </dev/null >/dev/null 7>&- 8>&- ||
+  echo "bridge-name: the name is saved, but the card's address could not be changed now; it follows at the next start" >&2
 # Once the card is closed: the bridge, if it runs, starts again under the new
 # name. try-restart leaves a stopped bridge stopped.
 systemctl try-restart qft8-bridge || { echo "bridge-name: the name is saved, but the bridge could not be restarted" >&2; exit 1; }

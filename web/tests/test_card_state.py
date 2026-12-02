@@ -43,6 +43,11 @@ FAKES = {
                   '  echo "ActiveEnterTimestampMonotonic=$(cat "$D/entered.$u" 2>/dev/null || echo 0)"\n'
                   'fi\n'),
     "journalctl": 'echo "journalctl $*" >> "$D/calls"\ncat "$D/journal" 2>/dev/null\n',
+    # avahi's name: busctl answers what busctl.out holds (exit 1 without it),
+    # after busctl.sleep seconds if that is there.
+    "busctl": ('echo "busctl $*" >> "$D/calls"\n'
+               '[ -e "$D/busctl.sleep" ] && sleep "$(cat "$D/busctl.sleep")"\n'
+               'cat "$D/busctl.out" 2>/dev/null || exit 1\n'),
     "nmcli": ('echo "nmcli $*" >> "$D/calls"\n'
               'esc() { sed -e \'s/\\\\/\\\\\\\\/g\' -e \'s/:/\\\\:/g\'; }\n'
               'case "$*" in\n'
@@ -117,6 +122,13 @@ class Card:
         return p.read_text().splitlines() if p.exists() else []
 
     def run(self, *args, path=None, timeout=60, monotonic=None):
+        r = self.run_raw(*args, path=path, timeout=timeout, monotonic=monotonic)
+        assert r.returncode == 0, r.stderr
+        assert r.stderr == ""
+        return json.loads(r.stdout)
+
+    def run_raw(self, *args, path=None, timeout=60, monotonic=None):
+        """The run itself (subprocess.CompletedProcess, text), unchecked."""
         env = {
             "PATH": path if path is not None else "%s:/usr/bin:/bin" % self.fakes,
             "LINK705_ROOT": str(self.root),
@@ -125,11 +137,8 @@ class Card:
         }
         if monotonic is not None:
             env["LINK705_MONOTONIC"] = str(monotonic)
-        r = subprocess.run([sys.executable, str(SCRIPT), *args], env=env, capture_output=True,
-                           text=True, timeout=timeout)
-        assert r.returncode == 0, r.stderr
-        assert r.stderr == ""
-        return json.loads(r.stdout)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], env=env, capture_output=True,
+                              text=True, timeout=timeout)
 
 
 @pytest.fixture
@@ -137,14 +146,15 @@ def card(tmp_path):
     return Card(tmp_path)
 
 
-TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network"}
+TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network",
+       "default_login", "default_login_user"}
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
     "modes": {"bridge", "emulator", "bridge_error", "emulator_error"},
     "bridge": {"name", "name_own", "name_set", "has_password", "tx_volume"},
     "qft8": {"installed", "fetch", "fetch_reason", "version", "previous", "tested", "latest",
              "latest_age", "unpacked", "fetch_bytes", "fetch_total", "present"},
-    "network": {"on", "name", "ap_name", "ap_password", "ap_default_password", "saved", "nearby"},
+    "network": {"on", "name", "ap_name", "ap_password", "ap_default_password", "saved", "nearby", "mdns"},
 }
 
 
@@ -162,7 +172,9 @@ def test_shape(card):
         "qft8_radio_type": "TX-500",
         "notes": ["On the radio, select DIG by hand. qFT8 never selects a mode with the TX-500 type.",
                   "Never select a CW mode in qFT8. The radio transmits continuously in CW and CW-R."]}
-    assert s["hosts"] == ["link705.local"]
+    # The intended name (the bridge's, here the card's own) and the system's
+    # name while avahi gives none.
+    assert s["hosts"] == ["qft8-bridge-0000.local", "link705.local"]
     # No settings file and no serial number: the card's own name, from 0000.
     assert s["bridge"] == {"name": "qFT8-bridge-0000", "name_own": "qFT8-bridge-0000", "name_set": False,
                            "has_password": False, "tx_volume": None}
@@ -185,7 +197,58 @@ def test_readonly_and_writable(card):
 
 def test_hosts(card):
     card.state("hostname-I", "10.42.0.1 192.168.1.5 \n")
-    assert card.run()["hosts"] == ["link705.local", "10.42.0.1", "192.168.1.5"]
+    assert card.run()["hosts"] == ["qft8-bridge-0000.local", "link705.local", "10.42.0.1", "192.168.1.5"]
+
+
+AVAHI_FQDN = ("busctl --system call org.freedesktop.Avahi / org.freedesktop.Avahi.Server "
+              "GetHostNameFqdn")
+
+
+@pytest.mark.parametrize("answer, want, hosts", [
+    ('s "TX-500MP.local"\n', "tx-500mp.local", ["tx-500mp.local", "192.168.1.5"]),
+    ('s "qft8-bridge-3517.local"\n', "qft8-bridge-3517.local",
+     ["qft8-bridge-3517.local", "tx-500mp.local", "192.168.1.5"]),
+    ('s "TX-500MP-2.local"\n', "tx-500mp-2.local",      # avahi's answer to a name taken twice
+     ["tx-500mp-2.local", "tx-500mp.local", "192.168.1.5"]),
+])
+def test_the_mdns_name_is_what_avahi_answers_in_lower_case(card, answer, want, hosts):
+    write(card.root / "etc/link705/qft8-bridge.env", "QFT8_BRIDGE_NAME=TX-500MP\n")
+    card.state("busctl.out", answer)
+    card.state("hostname-I", "192.168.1.5\n")
+    s = card.run()
+    assert s["network"]["mdns"] == want
+    # The system's <hostname>.local is not among them: avahi no longer answers
+    # it. The intended name (the bridge's) is, once, even before avahi has it.
+    assert s["hosts"] == hosts
+    assert AVAHI_FQDN in card.calls()
+
+
+@pytest.mark.parametrize("answer", [
+    's "<b>x</b>.local"\n', 's "a\nb.local"\n', 's "a b.local"\n', 's "TX-500MP"\n',
+    's "TX-500MP.example"\n', 's "-x.local"\n', 's "x..local"\n', 's ".local"\n',
+    's "TX-500MP.local" extra\n', 'TX-500MP.local\n', "", 's "%s.local"\n' % ("a" * 260),
+])
+def test_an_answer_that_is_not_a_host_name_is_none(card, answer):
+    card.state("busctl.out", answer)
+    s = card.run()
+    assert s["network"]["mdns"] is None
+    assert s["hosts"] == ["qft8-bridge-0000.local", "link705.local"]
+
+
+def test_no_answer_from_avahi_is_none(card):
+    card.state("hostname-I", "192.168.1.5\n")
+    s = card.run()  # busctl exits 1
+    # No name from avahi: the system's <hostname>.local may still come from a router.
+    assert s["network"]["mdns"] is None and s["hosts"] == ["qft8-bridge-0000.local", "link705.local", "192.168.1.5"]
+
+
+def test_a_slow_answer_is_none_within_three_seconds(card):
+    card.state("busctl.out", 's "TX-500MP.local"\n')
+    card.state("busctl.sleep", "8")
+    start = time.monotonic()
+    s = card.run()
+    assert time.monotonic() - start < 7
+    assert s["network"]["mdns"] is None
 
 
 def test_ports(card):
@@ -807,7 +870,7 @@ def test_no_tools_at_all(card):
         (card.fakes / name).unlink()
     s = card.run(path=str(card.fakes))
     check_shape(s)
-    assert s["card"] == "rw" and s["hosts"] == []
+    assert s["card"] == "rw" and s["hosts"] == ["qft8-bridge-0000.local"]
     assert s["modes"]["bridge"] == "inactive"
 
 
@@ -974,3 +1037,170 @@ def test_the_password_of_ones_own_is_never_read(card):
         assert card.run()["bridge"]["has_password"] is True
     finally:
         env.chmod(0o600)
+
+
+# --- The image's public login (default_login) ---
+# Made-up hashes only: never a real one, never the hash of a real password.
+MADE_UP_HASH = "$y$j9T$madeup$madeup"
+OTHER_HASH = "$y$j9T$madeup$changed"
+
+
+def login_files(card, marker, shadow):
+    """marker / shadow: text (or bytes) of /etc/link705/default-login and
+    /etc/shadow under the made-up root; None leaves the file out."""
+    for rel, body in (("etc/link705/default-login", marker), ("etc/shadow", shadow)):
+        if body is None:
+            continue
+        p = card.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(body if isinstance(body, bytes) else body.encode())
+
+
+SHADOW = ("root:*:19000:0:99999:7:::\n"
+          "pi:%s:19000:0:99999:7:::\n"
+          "qft8:!:19000::::::\n" % MADE_UP_HASH)
+MARKER = "user=pi\nhash=%s\n" % MADE_UP_HASH
+
+
+def run_login(card):
+    s = card.run()
+    assert set(s) == TOP
+    return s
+
+
+def test_default_login_true_while_the_hash_is_unchanged(card):
+    login_files(card, MARKER, SHADOW)
+    s = run_login(card)
+    assert s["default_login"] is True and s["default_login_user"] == "pi"
+
+
+@pytest.mark.parametrize("shadow, flag", [(SHADOW, True), (SHADOW.replace(MADE_UP_HASH, OTHER_HASH), False)])
+def test_the_report_never_holds_the_hash(card, shadow, flag):
+    login_files(card, MARKER, shadow)
+    r = card.run_raw()
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["default_login"] is flag
+    for part in (MADE_UP_HASH, OTHER_HASH, "madeup", "j9T"):
+        assert part not in r.stdout and part not in r.stderr
+
+
+@pytest.mark.parametrize("marker, shadow", [
+    (None, SHADOW),                                                     # no file
+    (MARKER, SHADOW.replace(MADE_UP_HASH, OTHER_HASH)),                 # a changed hash
+    (MARKER, SHADOW.replace("pi:", "pj:")),                             # no such user
+    (MARKER, SHADOW.replace(MADE_UP_HASH, "!" + MADE_UP_HASH)),         # locked
+    (MARKER, SHADOW.replace(MADE_UP_HASH, "")),                         # empty password field
+    ("user=pi\nhash=!\n", SHADOW.replace(MADE_UP_HASH, "!")),            # locked in both
+    ("user=pi\nhash=*\n", SHADOW.replace(MADE_UP_HASH, "*")),
+    (MARKER, None),                                                     # no shadow
+    ("hash=%s\n" % MADE_UP_HASH, SHADOW),                               # no user= line
+    ("user=pi\n", SHADOW),                                              # no hash= line
+    ("user=pi\nuser=pi\nhash=%s\n" % MADE_UP_HASH, SHADOW),             # a repeated key
+    ("user=pi\nhash=%s\nhash=%s\n" % (MADE_UP_HASH, MADE_UP_HASH), SHADOW),
+    ("user=\nhash=%s\n" % MADE_UP_HASH, SHADOW),                        # an empty value
+    ("user=pi\nhash=\n", "pi::19000:0:99999:7:::\n"),
+    ("user=pi\nhash=%s\nnote=x\n" % MADE_UP_HASH, SHADOW),              # another line
+    ("user=pi\nhash=%s\n\n" % MADE_UP_HASH, SHADOW),                    # an empty line
+    ("user=Pi\nhash=%s\n" % MADE_UP_HASH, SHADOW.replace("pi:", "Pi:")),  # not a user name
+    ("user=1pi\nhash=%s\n" % MADE_UP_HASH, SHADOW.replace("pi:", "1pi:")),
+    ("user=%s\nhash=%s\n" % ("p" * 33, MADE_UP_HASH), SHADOW.replace("pi:", "p" * 33 + ":")),
+    ("user=pi\nhash=%s x\n" % MADE_UP_HASH, SHADOW.replace(MADE_UP_HASH, MADE_UP_HASH + " x")),  # white space
+    ("user=pi\nhash=%s\n" % ("a" * 257), SHADOW.replace(MADE_UP_HASH, "a" * 257)),  # too long
+    ("user=pi\nhash=\u00e9%s\n" % MADE_UP_HASH, SHADOW.replace(MADE_UP_HASH, "\u00e9" + MADE_UP_HASH)),
+])
+def test_default_login_false(card, marker, shadow):
+    login_files(card, marker, shadow)
+    s = run_login(card)
+    assert s["default_login"] is False and s["default_login_user"] is None
+
+
+def test_default_login_false_for_a_link(card):
+    login_files(card, None, SHADOW)
+    real = card.tmp / "elsewhere"
+    real.write_text(MARKER)
+    (card.root / "etc/link705").mkdir(parents=True, exist_ok=True)
+    os.symlink(real, card.root / "etc/link705/default-login")
+    assert run_login(card)["default_login"] is False
+
+
+def test_default_login_false_for_an_unreadable_file(card):
+    if os.geteuid() == 0:
+        pytest.skip("root reads a file of mode 000")
+    login_files(card, MARKER, SHADOW)
+    for rel in ("etc/link705/default-login", "etc/shadow"):
+        p = card.root / rel
+        p.chmod(0)
+        try:
+            assert run_login(card)["default_login"] is False, rel
+        finally:
+            p.chmod(0o600)
+
+
+def test_a_huge_or_binary_marker_leaves_the_report_whole(card):
+    card.state("hostname-I", "192.168.1.5\n")
+    for marker in (b"user=pi\nhash=" + b"x" * (1024 * 1024) + b"\n",
+                   b"user=pi\0\nhash=%s\0\n" % MADE_UP_HASH.encode(),
+                   b"\xff\xfe\x00" * 1000):
+        login_files(card, marker, SHADOW)
+        s = run_login(card)
+        check_shape(s)
+        assert s["default_login"] is False
+        assert s["hosts"] == ["qft8-bridge-0000.local", "link705.local", "192.168.1.5"]
+        assert s["bridge"]["name_own"] == "qFT8-bridge-0000"
+
+
+def test_a_huge_shadow_file_leaves_the_report_whole(card):
+    login_files(card, MARKER, "x" * (2 * 1024 * 1024) + "\n" + SHADOW)
+    s = run_login(card)
+    check_shape(s)
+    assert s["default_login"] is True
+
+
+def test_a_fifo_a_directory_crlf_or_spaces_are_false_and_the_report_whole(card):
+    card.state("hostname-I", "192.168.1.5\n")
+    login_files(card, None, SHADOW)
+    marker = card.root / "etc/link705/default-login"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+
+    def false_and_whole():
+        s = run_login(card)
+        check_shape(s)
+        assert s["default_login"] is False and s["default_login_user"] is None
+        assert s["hosts"] == ["qft8-bridge-0000.local", "link705.local", "192.168.1.5"]
+
+    os.mkfifo(marker)                 # nobody writes to it: an open would hang
+    false_and_whole()
+    marker.unlink()
+    marker.mkdir()
+    false_and_whole()
+    marker.rmdir()
+    for body in ("user=pi\r\nhash=%s\r\n" % MADE_UP_HASH, "user = pi\nhash = %s\n" % MADE_UP_HASH,
+                 "user= pi\nhash=%s\n" % MADE_UP_HASH):
+        marker.write_text(body)
+        false_and_whole()
+
+
+def test_just_after_avahi_starts_both_its_name_and_the_intended_one_are_accepted(card):
+    # avahi still answers the system's name for a moment after every start.
+    write(card.root / "etc/link705/qft8-bridge.env", "QFT8_BRIDGE_NAME=TX-500MP\n")
+    card.state("busctl.out", 's "link705.local"\n')
+    card.state("hostname-I", "192.168.1.5\n")
+    s = card.run()
+    assert s["network"]["mdns"] == "link705.local"     # what avahi really answers
+    assert s["hosts"] == ["link705.local", "tx-500mp.local", "192.168.1.5"]
+
+
+@pytest.mark.parametrize("name", ["Shack radio", "old_name", "a.b", "-ab", "x" * 33, "ab-", "TX-500MP\r"])
+def test_a_bridge_name_that_is_not_a_host_name_adds_nothing(card, name):
+    write(card.root / "etc/link705/qft8-bridge.env", "QFT8_BRIDGE_NAME=%s\n" % name)
+    card.state("busctl.out", 's "link705.local"\n')
+    s = card.run()
+    assert s["hosts"] == ["link705.local"]
+
+
+def test_a_32_character_bridge_name_is_the_intended_name(card):
+    name = "A" + "b-" * 15 + "C"
+    assert len(name) == 32
+    write(card.root / "etc/link705/qft8-bridge.env", "QFT8_BRIDGE_NAME=%s\n" % name)
+    card.state("busctl.out", 's "link705.local"\n')
+    assert card.run()["hosts"] == ["link705.local", name.lower() + ".local"]

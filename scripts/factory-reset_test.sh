@@ -279,6 +279,17 @@ grep -q -E '^(rm|mv) .*'"$tmp/outside" "$tmp/calls" && fail "reset: a path outsi
 grep -q -E '^rm .*link705-ap\.nmconnection$' "$tmp/calls" && fail "reset: the card's own network file was removed: $(grep '^rm' "$tmp/calls")"
 ok "the order: qFT8's lock, standby, the card opened, qFT8, settings and sound removed, Wi-Fi last, the card's own network written, the card closed, then the restart asked for two seconds later (power's way), and nothing after it; no nmcli reload"
 
+# The image's first boot records the default login (image/link705-firstboot.sh):
+# a reset keeps users, so it keeps that file too, for the Main page's warning.
+fresh_card; dirty; reset_run
+printf 'user=pi\nhash=%s\n' '$y$j9T$madeup$madeup' > "$root/etc/link705/default-login"; chmod 600 "$root/etc/link705/default-login"
+cp -p "$root/etc/link705/default-login" "$tmp/default-login.before"
+run RESET
+[ "$rc" -eq 0 ] || fail "default-login: exit $rc: $(cat "$tmp/err")"
+cmp -s "$root/etc/link705/default-login" "$tmp/default-login.before" || fail "default-login: changed or removed by the reset"
+[ "$(mode "$root/etc/link705/default-login")" = 600 ] || fail "default-login: mode $(mode "$root/etc/link705/default-login")"
+ok "the image's record of its default login (/etc/link705/default-login) is byte for byte the same after a reset, 0600: a reset keeps users; the removal of half-written <file>.XXXXXX leftovers does not match it"
+
 # A fresh card: nothing to do, nothing changed.
 fresh_card; reset_run
 run RESET

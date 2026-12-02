@@ -1,0 +1,28 @@
+[Unit]
+Description=Link-705: the card answers at <bridge name>.local
+# At every start of avahi, at boot or later, avahi is told the bridge's name
+# (mdns-name). Only the name avahi answers to changes: the system's own host
+# name stays, and nothing is written. A failure here fails nothing else; the
+# card then answers at the name the system gave it.
+# Once this unit has finished (active, exited), it is stopped when avahi
+# stops or dies (BindsTo), and the next start of avahi starts it again (the
+# Wants= that WantedBy= below creates); systemctl restart avahi-daemon does
+# both. While mdns-name is still waiting (activating), a death of avahi does
+# not stop it: it goes on asking (its questions start avahi again through
+# D-Bus) and ends by its own deadlines or the time limit below, and nothing
+# retries it. BindsTo implies Requires=, so starting this unit also starts
+# avahi; avahi does not depend on this unit.
+BindsTo=avahi-daemon.service
+After=avahi-daemon.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# mdns-name's waits are deadlines in seconds: lock 30, ready 30, settle 15;
+# with the questions that may run past them, at most about 110 s in all
+# (see mdns-name). No Restart=: a failure is not retried, so it cannot loop.
+TimeoutStartSec=120
+ExecStart=/usr/local/lib/link705/mdns-name
+
+[Install]
+WantedBy=avahi-daemon.service

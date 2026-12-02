@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
 <div class="box">
   <h2>{{ title }}</h2>
-  <p>{{ text }}</p>
+  <p>{{ text }}{% if links %} {{ links_lead }} {% for url in links %}<a href="{{ url }}">{{ url }}</a>{{ " or " if not loop.last }}{% endfor %}{% endif %}</p>
   {% if names %}<ul>{% for name in names %}<li>{{ name }}</li>{% endfor %}</ul>{% endif %}
 </div>
 <p><a class="btn plain" href="/">Back to Main</a></p>

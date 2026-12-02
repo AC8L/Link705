@@ -1,3 +1,7 @@
+# The card's address. After this version is installed the card answers at
+# <bridge name>.local (the name on its Main page), no longer at link705.local:
+# run make PI=pi@<bridge-name>.local ... (link705.local stays the default for
+# a card not yet brought up to date).
 PI ?= pi@link705.local
 # Extra benchprobe flags for make probe, e.g. PROBE_ARGS='-dtr=true -allow-tx'
 # (a raised DTR/RTS line may key the radio while a port is open: dummy load first).
@@ -57,6 +61,7 @@ test-sh:
 	bash scripts/helpers-env_test.sh
 	bash scripts/sound_test.sh
 	bash scripts/bridge-name_test.sh
+	bash scripts/mdns-name_test.sh
 
 # The shell tests on Linux, in a Debian container, where flock is real (this
 # Mac has none, so card-lock_linux_test.sh skips here). The repository is

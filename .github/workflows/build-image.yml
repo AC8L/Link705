@@ -7,7 +7,9 @@
 # The image is built natively on an arm64 runner: image/build-image.sh
 # downloads the pinned Raspberry Pi OS Lite (64-bit) image, checks its SHA-256
 # and runs scripts/install-card.sh inside it. The programs are also released
-# on their own (…-bin-linux-arm64.tar.gz), for install.sh on a running card.
+# on their own (…-programs-linux-arm64.tar.gz), for install.sh on a running
+# card. A release holds three files: the image, the programs and SHA256SUMS.
+# The stock Raspberry Pi OS image is only kept in the workflow's cache.
 #
 # This file is kept in the maintainer's private working tree and synced to
 # github.com/AC8L/Link705 (scripts/sync-public.sh). The jobs run only there.
@@ -66,7 +68,13 @@ jobs:
         run: make build
       - name: Install the image tools
         run: |
-          sudo apt-get update -qq
+          # Ubuntu's mirror is sometimes caught mid-update ("Mirror sync in
+          # progress?"): try again for up to five minutes before failing.
+          for try in 1 2 3 4 5 6; do
+            sudo apt-get update -qq && break
+            [ "$try" -lt 6 ] || exit 1
+            echo "apt-get update failed (try $try); again in 60 s"; sleep 60
+          done
           sudo apt-get install -y -qq --no-install-recommends parted xz-utils e2fsprogs fdisk util-linux
       - name: Cache the stock Raspberry Pi OS image
         uses: actions/cache@v4
@@ -83,15 +91,17 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" dist .image-work
       - name: Pack the programs for install.sh
         run: |
-          name="link705-$(tr -d '[:space:]' < VERSION)-bin-linux-arm64.tar.gz"
+          name="link705-$(tr -d '[:space:]' < VERSION)-programs-linux-arm64.tar.gz"
           tar -C bin/linux-arm64 -czf "dist/$name" .
-          (cd dist && sha256sum "$name" > "$name.sha256")
+          (cd dist && sha256sum "$name" >> SHA256SUMS)
+          ls -l dist
       - name: Attach the image to this run
         uses: actions/upload-artifact@v4
         with:
           name: link705-image
           path: dist/*
-          retention-days: 7
+          # A merge's image goes on to the release: keep the copy here one day.
+          retention-days: ${{ github.event_name == 'push' && 1 || 7 }}
           compression-level: 0
           if-no-files-found: error
 
@@ -116,12 +126,18 @@ jobs:
           version=$(tr -d '[:space:]' < VERSION)
           tag="v${version}-build.${GITHUB_RUN_NUMBER}"
           image=$(cd dist && ls *.img.xz)
-          sha=$(cut -d' ' -f1 "dist/$image.sha256")
-          programs=$(cd dist && ls *-bin-linux-arm64.tar.gz)
+          sha=$(grep " $image\$" dist/SHA256SUMS | cut -d' ' -f1)
+          programs=$(cd dist && ls *-programs-linux-arm64.tar.gz)
           prerelease=''
           case "$version" in *[Aa]lpha*|*[Bb]eta*|*[Rr][Cc]*) prerelease=--prerelease ;; esac
           cat > notes.md <<EOF
-          Link705 **${version}**, built from ${GITHUB_SHA::12} on Raspberry Pi OS Lite (64-bit) ${RPIOS_RELEASE}.
+          Link705 **${version}**, built from ${GITHUB_SHA::12}. Raspberry Pi OS Lite (64-bit) ${RPIOS_RELEASE} is inside the image: there is nothing else to download.
+
+          | File | What it is |
+          |---|---|
+          | \`${image}\` | **The SD card image. This is the one to flash.** |
+          | \`${programs}\` | Link705's programs, used by \`install.sh\` on a card that already runs Raspberry Pi OS. Not for flashing. |
+          | \`SHA256SUMS\` | Checksums of both. |
 
           ### Install
           1. Download \`${image}\` below.

@@ -130,10 +130,84 @@ def model_of(state):
     return next((m for m in state.get("models", []) if m.get("id") == model), None)
 
 
+# What a mode's state is called, on its row and in the line under the title.
+STATE_WORDS = {"active": "is On", "failed": "has failed"}
+
+
+def mode_state(word):
+    """A mode's state as its row shows it: "on", "off" or "failed"."""
+    return {"active": "on", "failed": "failed"}.get(word, "off")
+
+
+def state_words(who, word):
+    """ "Bridge is On", "Bridge is Off", "Bridge has failed" (or the same of the
+    emulator) for a mode's word."""
+    return "%s %s" % (who, STATE_WORDS.get(word, "is Off"))
+
+
+def shown_modes(state, with_emulator):
+    """The modes' words as the pages say them, on the rows and in the line
+    under the title alike: while qFT8 is not installed the bridge is off,
+    whatever its unit says (the row's hint says why); the emulator is off
+    while it is not shown."""
+    modes = state.get("modes", {})
+    bridge = modes.get("bridge", "inactive") if state.get("qft8", {}).get("installed") else "inactive"
+    emulator = modes.get("emulator", "inactive") if with_emulator else "inactive"
+    return {"bridge": bridge, "emulator": emulator}
+
+
+def running_line(state, with_emulator):
+    """The state part of the line under the title: the bridge's, or the
+    emulator's when it is the one running (or failed while the bridge is
+    off)."""
+    shown = shown_modes(state, with_emulator)
+    bridge, emulator = shown["bridge"], shown["emulator"]
+    if bridge == "active":
+        return state_words("Bridge", bridge)
+    if emulator == "active":
+        return state_words("Emulator", emulator)
+    if bridge == "failed":
+        return state_words("Bridge", bridge)
+    if emulator == "failed":
+        return state_words("Emulator", emulator)
+    return state_words("Bridge", "inactive")
+
+
+IPV4_RE = re.compile(r"(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}")
+
+
+def addresses(state):
+    """(the name avahi answers to, the card's first IPv4 address that is
+    neither loopback nor link-local), each "" when there is none."""
+    mdns = state.get("network", {}).get("mdns") or ""
+    ip = next((h for h in state.get("hosts", []) if isinstance(h, str) and IPV4_RE.fullmatch(h)
+               and not h.startswith(("127.", "169.254."))), "")
+    return mdns, ip
+
+
+def address_line(state):
+    """The Address row: the name avahi answers to and, after " or ", the
+    card's first IPv4 address; either alone; with neither, its first IPv6
+    address in square brackets; "not on a network" with none."""
+    line = " or ".join(a for a in addresses(state) if a)
+    if line:
+        return line
+    v6 = next((h for h in state.get("hosts", []) if isinstance(h, str) and ":" in h and h != "::1"), "")
+    return "[%s]" % v6 if v6 else "not on a network"
+
+
+def ssh_address(state):
+    """Where to log in for the public-login warning: the mDNS name, else the
+    IPv4 address, else words."""
+    mdns, ip = addresses(state)
+    return mdns or ip or "this card's address"
+
+
 def head_line(state, with_radio):
     """The line under the title. with_radio: the chosen radio first, as the
     emulator talks to one radio; the bridge passes every radio through, so
-    while the emulator is not built the line begins with the network."""
+    while the emulator is not built the line begins with the network. Then
+    whether the bridge (or the emulator) is on, then the card."""
     parts = []
     if with_radio:
         model = model_of(state)
@@ -145,6 +219,7 @@ def head_line(state, with_radio):
         parts.append('on "%s"' % net.get("name", ""))
     else:
         parts.append("on no network")
+    parts.append(running_line(state, with_radio))
     parts.append("SD card is read-only" if state.get("card") == "ro" else "SD card is writable")
     return " · ".join(parts)
 
@@ -153,11 +228,33 @@ def ap_name(net):
     return net.get("ap_name") or "Link-705"
 
 
+# The card's address on its own network (NetworkManager's shared mode).
+AP_ADDRESS = "10.42.0.1"
+
+
+def mdns_url(net):
+    """http://<the name avahi answers to>, or "" when the state has none."""
+    return "http://%s" % net["mdns"] if net.get("mdns") else ""
+
+
+def open_after_join(net):
+    """Where to open the pages once the card has joined a network of one's
+    own: its mDNS name; without one, its IP address there, which this page
+    cannot know."""
+    return mdns_url(net) or "the card's IP address on that network (your router shows it)"
+
+
+def open_on_own_network(net):
+    """Where to open the pages on the card's own network."""
+    url = mdns_url(net)
+    return "http://%s%s" % (AP_ADDRESS, " or " + url if url else "")
+
+
 def leaving(net):
-    """What the phone sees at a reboot that changes the network."""
+    """What a client on the card's network sees at a reboot that changes it."""
     if net.get("on") == "client":
         return 'At the reboot the card leaves "%s".' % net.get("name", "")
-    return 'Your phone will lose "%s".' % ap_name(net)
+    return 'Your phone or computer will lose "%s".' % ap_name(net)
 
 
 def bridge_block(state):
@@ -360,12 +457,15 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def head_of(state):
         return head_line(state, emulator_ready)
 
-    def message(title, text, status, with_state=True, names=None, tabs=False):
+    def message(title, text, status, with_state=True, names=None, tabs=False, links=None,
+                links_lead="", notice=None):
         """names: the card's names and addresses, listed under the text.
-        tabs: the tab row under the line, as on every page."""
+        tabs: the tab row under the line, as on every page. links: addresses
+        drawn as plain links after the text and links_lead, joined by "or"."""
         return render_template("message.html", title=title, text=text, names=names or [],
                                head=head_of(g.state) if with_state and g.get("state") else None,
-                               tabs=tabs), status
+                               tabs=tabs, links=links or [], links_lead=links_lead,
+                               notice=notice), status
 
     @app.before_request
     def guard():
@@ -447,7 +547,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             except CardError:
                 if not password:
                     raise
-                # A new password must not be lost from view: every phone
+                # A new password must not be lost from view: every client
                 # needs it. Draw it with the state from before the action.
         state = g.state
         model = model_of(state)
@@ -458,6 +558,10 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             modes=state["modes"], qft8=state["qft8"], bridge=state["bridge"],
             radio=state["radio"], model=model, port=port,
             bridge_block=bridge_block(state), emulator_ready=emulator_ready,
+            address=address_line(state), mode_state=mode_state,
+            shown=shown_modes(state, emulator_ready),
+            default_login_user=state.get("default_login_user") if state.get("default_login") is True else None,
+            ssh_address=ssh_address(state),
             busy=fetch_busy(state), notice=notice, password=password,
             typed_name=typed_name), status
 
@@ -499,7 +603,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         if action == "new" and request.form.get("confirm") != "yes":
             return confirm("Make a new bridge password?",
                            "qFT8 makes a new password and the old one stops working. "
-                           "Every phone that holds the old password has to be given the new one. "
+                           "Every client that holds the old password has to be given the new one. "
                            "The bridge is stopped for this and started again if it was running.",
                            "Make a new password", {"action": "new"})
         if action == "set":
@@ -516,13 +620,36 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         """The name is checked here by the helper's own rule first; a good one
         (or the empty one: the card's own name) goes to the helper on its
         standard input. No confirmation, as for Set password."""
-        name = request.form.get("name", "")
+        name = request.form.get("name")
+        if name is None:
+            # Only a field that is there and empty means the card's own name.
+            return main_page({"kind": "error", "text": BAD_BRIDGE_NAME}, 400)
         if name and not BRIDGE_NAME_RE.fullmatch(name):
             return main_page({"kind": "error", "text": BAD_BRIDGE_NAME}, 400, typed_name=name)
         result = card.bridge_name(name)
         if not result.ok:
             return main_page(notice_for(result), fresh=True, typed_name=name)
-        return redirect("/", 303)
+        # The address follows the name: a page opened at the old .local name
+        # would lose its way on a redirect. Then this answer names the new
+        # addresses instead; opened by IP (or with the address unchanged),
+        # back to the Main page as before.
+        try:
+            # A plain read: a failed mode is cleared only by the Main page,
+            # which shows its reason.
+            g.state = card.state()
+        except CardError:
+            return redirect("/", 303)
+        # The helper's words on a rename that went through (the address
+        # could not be changed now): shown, not lost in a redirect.
+        said = {"kind": "error", "text": result.err.strip()} if result.err.strip() else None
+        host = host_name(request.headers.get("Host"))
+        if host in [h.lower() for h in g.state.get("hosts", []) if isinstance(h, str)]:
+            return main_page(said) if said else redirect("/", 303)
+        mdns, ip = addresses(g.state)
+        links = ["http://%s" % a for a in (mdns, ip) if a]
+        return message("The bridge has a new name",
+                       "The bridge is now called %s." % g.state.get("bridge", {}).get("name", name),
+                       200, links=links, links_lead="The card's pages are now at", notice=said)
 
     @app.post("/power")
     def power():
@@ -579,7 +706,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def wifi_page(notice=None, status=200):
         net = g.state["network"]
         return render_template("wifi.html", tab="wifi", head=head_of(g.state), net=net,
-                               leaving=leaving(net), notice=notice), status
+                               leaving=leaving(net), open_at=open_after_join(net),
+                               notice=notice), status
 
     def then_reboot(title, text):
         """After a saved network: reboot, so that the choice made at boot is
@@ -616,9 +744,9 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         net = g.state["network"]
         return then_reboot(
             "Saved: the card is restarting",
-            '%s Join your own network, "%s", on the phone and open link705.local. '
+            '%s Join your own network, "%s", on your phone or computer and open %s. '
             "If the card cannot join it (a wrong password, out of range), it comes back "
-            'as "%s" after a few minutes.' % (leaving(net), name, ap_name(net)))
+            'as "%s" after a few minutes.' % (leaving(net), name, open_after_join(net), ap_name(net)))
 
     @app.post("/wifi/scan")
     def wifi_scan():
@@ -636,7 +764,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         return then_reboot(
             "Saved: the card is restarting",
             'When the card puts up its own network, it is now called "%s" and has the new '
-            "password. Join it on the phone and open link705.local." % name)
+            "password. Join it on your phone or computer and open %s."
+            % (name, open_on_own_network(g.state["network"])))
 
     @app.post("/wifi/forget")
     def wifi_forget():
@@ -766,7 +895,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             return confirm("Remove qFT8 from the card?",
                            "The bridge is switched off and qFT8 is deleted. The bridge password "
                            "and your settings are kept, so installing it again needs nothing new "
-                           "on the phones.", "Remove", {}, tab="qft8", back="/qft8")
+                           "on the clients.", "Remove", {}, tab="qft8", back="/qft8")
         result = card.qft8_remove()
         if not result.ok:
             return qft8_after(result)

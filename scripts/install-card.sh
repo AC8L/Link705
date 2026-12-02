@@ -71,12 +71,13 @@ AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 # download (link705-qft8-fetch) and removal (link705-qft8-remove) are
 # installed but not enabled: the buttons on the qFT8 page start them, and the
 # installer never starts either.
-UNITS="qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove"
-ENABLED_UNITS="link705-web link705-net"
+UNITS="qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name"
+ENABLED_UNITS="link705-web link705-net link705-mdns-name"
 
 # The packages the system part makes sure of.
 # dnsmasq-base hands out addresses on the card's own network, avahi-daemon
-# answers for link705.local, and curl fetches qFT8.
+# answers for <bridge name>.local (mdns-name tells it the name), and curl
+# fetches qFT8.
 PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon"
 SOUND_PACKAGES="pipewire-audio pulseaudio-utils"
 
@@ -116,7 +117,7 @@ fi
 run=${LINK705_RUN:-$R/run/link705}
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/bridge-name.sh web/link705web/app.py \
+for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/bridge-name.sh deploy/mdns-name.sh web/link705web/app.py \
   scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing: run this from the directory make card-install fills"
 done
@@ -237,6 +238,7 @@ files_part() {
   done
   put "$src/deploy/qft8-bridge-run.sh" "$lib/qft8-bridge-run" 755
   put "$src/deploy/bridge-name.sh" "$lib/bridge-name-default" 755
+  put "$src/deploy/mdns-name.sh" "$lib/mdns-name" 755
   put "$src/deploy/qft8-bridge-precheck.sh" "$lib/bridge-precheck" 755
   put "$src/deploy/qft8-bridge-radio.sh" "$lib/bridge-radio" 755
   put "$src/deploy/qft8-bridge-levels.sh" "$lib/bridge-levels" 755
@@ -594,6 +596,21 @@ live_part() {
   # program; a stopped one stays stopped.
   live_step systemctl try-restart qft8-bridge
   live_step systemctl try-restart link705d
+  # The card answers at <bridge name>.local now, without a reboot: the unit
+  # runs mdns-name, which tells avahi the name. Never fatal.
+  systemctl restart link705-mdns-name.service ||
+    echo "install-card: could not tell avahi the bridge's name, so the card's address was not set; sudo systemctl restart link705-mdns-name tries again" >&2
+}
+
+# say_address: the address avahi answers to, as the card's pages show it.
+say_address() {
+  local out
+  if out=$(timeout 10 busctl --system call org.freedesktop.Avahi / org.freedesktop.Avahi.Server GetHostNameFqdn 2>/dev/null) &&
+     [[ "$out" =~ ^s\ \"([A-Za-z0-9.-]+)\"$ ]]; then
+    echo "The card answers at http://$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]') (the bridge's name with .local)."
+  else
+    echo "The card's address could not be asked of avahi; open the pages at the card's IP address."
+  fi
 }
 
 web_down=no; live_failed=no
@@ -609,7 +626,8 @@ case "$parts" in
   files-only) echo "Files only: no packages, users or services were touched." ;;
   no-live) echo "Packages, users and units set up; the running system was not told (no live part)." ;;
   all) echo "The web pages were restarted, and a running bridge with it."
-       echo "Users: link705, qft8 and link705web. ${SUDO_USER:-pi} may need to log in again to pick up its groups." ;;
+       echo "Users: link705, qft8 and link705web. ${SUDO_USER:-pi} may need to log in again to pick up its groups."
+       say_address ;;
 esac
 case "$fstab_result" in
   refused) echo "The card stays WRITABLE: $fstab was not changed (see the warning above)." ;;

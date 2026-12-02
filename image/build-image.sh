@@ -22,8 +22,9 @@
 # unless a user is set in Imager (see link705-firstboot.sh). The image
 # contains no qFT8: qFT8 is installed from the card's qFT8 page.
 #
-# Writes <out>/link705-<VERSION>-raspios-<release>-arm64.img.xz and a .sha256
-# beside it. The downloaded image is kept in <work> and reused if its checksum
+# Writes <out>/link705-<VERSION>.img.xz and <out>/SHA256SUMS with its
+# checksum. (The name leaves out Raspberry Pi OS on purpose: the file must
+# not be mistaken for the stock image.) The downloaded image is kept in <work> and reused if its checksum
 # still matches.
 # Exit 0 done, 1 failed, 2 refused arguments.
 set -euo pipefail
@@ -82,7 +83,7 @@ commit=$(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 
 base="$release-raspios-trixie-arm64-lite"
 url="https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-$release/$base.img.xz"
-name="link705-$version-raspios-$release-arm64"
+name="link705-$version"
 img="$work/$name.img"
 mnt="$work/mnt"
 mkdir -p "$work" "$out"
@@ -236,6 +237,6 @@ say "packing"
 xz -T0 -6 -c "$img" > "$out/$name.img.xz.part"
 mv -f "$out/$name.img.xz.part" "$out/$name.img.xz"
 rm -f "$img"
-(cd "$out" && sha256sum "$name.img.xz" > "$name.img.xz.sha256")
-cat "$out/$name.img.xz.sha256"
+(cd "$out" && sha256sum "$name.img.xz" > SHA256SUMS)
+cat "$out/SHA256SUMS"
 echo "built $out/$name.img.xz"

@@ -61,7 +61,7 @@ def test_save_then_reboot(client, card):
         ("wifi_save", "HomeWiFi", "correct horse"), ("power", "reboot")]
     text = page(r)
     assert "Link-705" in text
-    assert "link705.local" in text
+    assert "http://tx-500mp.local" in text
     assert "join" in text.lower()
     assert "comes back as" in text
 
@@ -182,8 +182,8 @@ def test_failed_reboot_shows_fresh_state(client, card):
 
 def test_what_happens_next_on_the_cards_own_network(client, card):
     text = html.unescape(page(client.post("/wifi/save", data={"name": "HomeWiFi", "password": "correct horse"})))
-    assert 'Your phone will lose "Link-705"' in text
-    assert "link705.local" in text and 'comes back as "Link-705"' in text
+    assert 'Your phone or computer will lose "Link-705"' in text
+    assert "http://tx-500mp.local" in text and 'comes back as "Link-705"' in text
 
 
 def test_what_happens_next_on_a_home_network(client, card):
@@ -191,7 +191,7 @@ def test_what_happens_next_on_a_home_network(client, card):
     text = html.unescape(page(client.post("/wifi/save", data={"name": "HomeWiFi", "password": "correct horse"})))
     assert 'the card leaves "OtherNet"' in text
     assert "will lose" not in text
-    assert "link705.local" in text and 'comes back as "Link-705"' in text
+    assert "http://tx-500mp.local" in text and 'comes back as "Link-705"' in text
     text = html.unescape(page(client.get("/wifi")))
     assert 'the card leaves "OtherNet"' in text
 

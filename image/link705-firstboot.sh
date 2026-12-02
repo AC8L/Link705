@@ -49,7 +49,12 @@ if getent passwd pi >/dev/null; then
   else
     case "$pw" in
       ''|'!'*|'*'*)
-        if echo 'pi:raspberry' | chpasswd && usermod -s /bin/bash pi; then
+        if echo 'pi:raspberry' | chpasswd && usermod -s /bin/bash pi 2>/dev/null; then
+          # For the Main page's warning: the default password's hash as set
+          # now. While pi's hash is still this one, the password is still
+          # raspberry (card-state compares them; root only, like /etc/shadow).
+          install -m 600 /dev/null /etc/link705/default-login
+          printf 'user=pi\nhash=%s\n' "$(getent shadow pi | cut -d: -f2)" > /etc/link705/default-login
           echo "link705-firstboot: login pi with the image's default password (raspberry); change it with passwd"
         else
           echo "link705-firstboot: could not set pi's password" >&2

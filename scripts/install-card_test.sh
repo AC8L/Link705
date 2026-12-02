@@ -118,6 +118,8 @@ want "$lib/sound" 755 "$repo/deploy/helpers/sound.sh"
 want "$lib/qft8-bridge-run" 755 "$repo/deploy/qft8-bridge-run.sh"
 # The card's own name for the bridge, for the launcher and bridge-once.
 want "$lib/bridge-name-default" 755 "$repo/deploy/bridge-name.sh"
+# The card's address follows the bridge's name: the program and its unit.
+want "$lib/mdns-name" 755 "$repo/deploy/mdns-name.sh"
 want "$lib/bridge-precheck" 755 "$repo/deploy/qft8-bridge-precheck.sh"
 want "$lib/bridge-radio" 755 "$repo/deploy/qft8-bridge-radio.sh"
 want "$lib/bridge-levels" 755 "$repo/deploy/qft8-bridge-levels.sh"
@@ -143,9 +145,19 @@ done || exit 1
 (cd "$repo/web/link705web" && find . -type d ! -name __pycache__ ! -name .pytest_cache) | while IFS= read -r d; do
   want "opt/link705/web/link705web/${d#./}" 755
 done || exit 1
-for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove; do
+for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name; do
   want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
 done
+# The address's unit runs again whenever avahi starts (WantedBy: started with
+# it). BindsTo: once the unit has finished it is stopped when avahi stops or
+# dies, and started again with avahi's next start. It never retries by itself.
+mu="$repo/deploy/link705-mdns-name.service"
+for l in 'BindsTo=avahi-daemon.service' 'After=avahi-daemon.service' 'WantedBy=avahi-daemon.service' \
+  'Type=oneshot' 'RemainAfterExit=yes' 'TimeoutStartSec=120' 'ExecStart=/usr/local/lib/link705/mdns-name'; do
+  grep -q -x "$l" "$mu" || fail "mdns unit: no line $l"
+done
+grep -q -E '^(Restart|PartOf)=' "$mu" && fail "mdns unit: a Restart= or PartOf= line"
+ok "the address's unit: bound to avahi (stopped when avahi stops or dies once it has finished, started with it), oneshot, 120 s, no Restart="
 # The sudo rule waits under a name sudo ignores until visudo has passed it
 # (the system part); a files-only run never makes the live name.
 want etc/sudoers.d/link705-web.unchecked 440 "$repo/deploy/link705-web.sudoers"
@@ -454,7 +466,13 @@ fake systemctl '[ "$*" = "is-active --quiet link705-web" ] && [ -e '"$tmp"'/web-
 [ "$*" = "is-active --quiet user@1001.service" ] && exit 3
 [ "$1 $2" = "--user -M" ] && [ -e '"$tmp"'/user-stop-fails ] && exit 1
 [ "$1 $2" = "--global mask" ] && [ -e '"$tmp"'/mask-fails ] && exit 1
+[ "$*" = "restart link705-mdns-name.service" ] && [ -e '"$tmp"'/mdns-fails ] && exit 1
 [ -e '"$tmp"'/live-fails ] && case "$1" in daemon-reload|restart|try-restart) exit 1 ;; esac; exit 0'
+# busctl: avahi's answer to GetHostNameFqdn; it fails when $tmp/avahi-down exists.
+fake busctl '[ -e '"$tmp"'/avahi-down ] && { echo "Failed to connect to bus" >&2; exit 1; }
+[ "$6" = GetHostNameFqdn ] && echo "s \"qFT8-bridge-3517.local\""; exit 0'
+# timeout <limit> <command...>: runs the command.
+fake timeout 'shift; exec "$@"'
 fake systemd-tmpfiles '[ -e '"$tmp"'/live-fails ] && exit 1; exit 0'
 fake nmcli '[ -e '"$tmp"'/live-fails ] && exit 1; exit 0'
 fake visudo '[ -e '"$tmp"'/visudo-refuses ] && { echo "parse error" >&2; exit 1; }; exit 0'
@@ -467,7 +485,7 @@ fake sleep
 printf '#!/bin/sh\ncase "$1 $2" in "-m compileall") printf "%%s\\n" "python3 $*" >> "%s/calls"; exit 0 ;; esac\nexec "%s" "$@"\n' \
   "$tmp" "$real_python" > "$tmp/bin/python3"
 chmod 0755 "$tmp/bin/"*
-for f in id findmnt mount umount apt-get dpkg-query useradd usermod groupadd chown loginctl visudo systemctl \
+for f in id findmnt mount umount apt-get dpkg-query useradd usermod groupadd chown loginctl visudo systemctl busctl timeout \
   systemd-tmpfiles nmcli amixer alsactl sleep python3 flock pkill; do
   [ "$(command -v "$f")" = "$tmp/bin/$f" ] || fail "setup: $f is not the fake"
 done
@@ -484,7 +502,7 @@ full() {
 }
 fresh_sys() {
   fresh "$sys"; rm -rf "$tmp/run" "$tmp/web-dead" "$tmp/visudo-refuses" "$tmp/ro-fails" "$tmp/live-fails" "$tmp/loginctl-fails" \
-    "$tmp/mask-fails" "$tmp/pkill-rc" "$tmp/user-stop-fails"; mkdir -p "$tmp/run"
+    "$tmp/mask-fails" "$tmp/pkill-rc" "$tmp/user-stop-fails" "$tmp/mdns-fails" "$tmp/avahi-down"; mkdir -p "$tmp/run"
   echo ro > "$tmp/run/card.was"; echo 0 > "$tmp/run/card.users"; echo ro,noatime > "$tmp/opts"
 }
 # line_of <regex>: the number of the first call that matches.
@@ -506,19 +524,29 @@ grep -q -x "$ap_uuid_line" "$sys/$ap" || fail "full run: no access point file"
 ok "a read-only card is held with card_open for the run (card.users 1), the nested wifi ap-default opens and closes under that hold, and the installer's close makes it read-only at the end"
 
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|"
+want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl restart link705-mdns-name.service|"
 [ "$live" = "$want_live" ] || fail "live part: calls were $live"
 grep -q -x "no sound card is named in $sys/etc/link705/qft8-bridge.env: sound levels left as they are" "$tmp/out" ||
   fail "live part, no sound card named: the skip is not said plainly: $(cat "$tmp/out")"
 grep -q -i -E 'warning|empty|!!!' "$tmp/out" "$tmp/err" && fail "live part, no sound card named: an alarming line: $(cat "$tmp/out" "$tmp/err")"
-ok "the live part on a fresh card: daemon-reload, tmpfiles, nmcli reload, levels left alone and said plainly, restart and check the pages, try-restart the bridge, then the emulator, in that order"
+grep -q -x 'The card answers at http://qft8-bridge-3517.local (the bridge'"'"'s name with .local).' "$tmp/out" || fail "live part: the address is not said: $(tail -n 8 "$tmp/out")"
+ok "the live part on a fresh card: daemon-reload, tmpfiles, nmcli reload, levels left alone and said plainly, restart and check the pages, try-restart the bridge, then the emulator, then avahi told the bridge's name, in that order; the closing lines say the card's address"
+
+fresh_sys; : > "$tmp/mdns-fails"; : > "$tmp/avahi-down"
+full
+[ "$rc" -eq 0 ] || fail "mdns fails: exit $rc: $(cat "$tmp/err")"
+grep -q -x "install-card: could not tell avahi the bridge's name, so the card's address was not set; sudo systemctl restart link705-mdns-name tries again" "$tmp/err" || fail "mdns fails: not said: $(cat "$tmp/err")"
+grep -q "after the next reboot" "$tmp/err" && fail "mdns fails: promises the address after a reboot: $(cat "$tmp/err")"
+grep -q -x "The card's address could not be asked of avahi; open the pages at the card's IP address." "$tmp/out" || fail "mdns fails: the closing line: $(tail -n 8 "$tmp/out")"
+[ "$(cat "$tmp/opts")" = ro,noatime ] || fail "mdns fails: the card was left writable"
+ok "avahi not told (the unit's start fails) and not answering: said, the install still succeeds, the closing line says the address could not be asked"
 
 # A card whose settings name the sound card: the levels are set and stored, as before.
 fresh_sys; mkdir -p "$sys/etc/link705"; filled_settings "$sys/etc/link705/qft8-bridge.env"
 full
 [ "$rc" -eq 0 ] || fail "filled settings: exit $rc: $(cat "$tmp/err")"
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|" ] ||
+[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl restart link705-mdns-name.service|" ] ||
   fail "filled settings: live calls were $live"
 ok "the live part on a card whose settings name the sound card: the transmit and receive levels set then stored, between nmcli reload and the pages' restart"
 
@@ -546,7 +574,7 @@ done
 [ "$(cat "$tmp/opts")" = ro,noatime ] || fail "live steps fail: the card was left writable"
 ok "live steps that fail: every step still runs, each failure on its own line, non-zero exit, card closed"
 
-for u in link705-web link705-net; do
+for u in link705-web link705-net link705-mdns-name; do
   grep -q -x "systemctl enable $u.service" "$tmp/calls" || fail "system: $u not enabled: $(calls)"
 done
 grep -q -E '^systemctl enable( .*)? link705-qft8-(fetch|remove)' "$tmp/calls" && fail "system: the qFT8 download or removal is enabled: $(calls)"

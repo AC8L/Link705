@@ -435,7 +435,7 @@ def test_go_back_refused_without_an_earlier_version(client, card):
 # Remove
 
 REMOVE_TEXT = ("The bridge is switched off and qFT8 is deleted. The bridge password and your settings "
-               "are kept, so installing it again needs nothing new on the phones.")
+               "are kept, so installing it again needs nothing new on the clients.")
 
 
 @pytest.mark.parametrize("state", [{}, {"latest": "3.40"}, {"previous": "3.38"}, {"unpacked": False}])

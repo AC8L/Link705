@@ -57,9 +57,10 @@ SOUND_PARTS = (("playback", "playback", "playback"), ("capture", "capture", "cap
 LATEST_FRESH = 900
 LATEST_RETRY = 60
 # A name for the bridge, as the bridge-name helper takes it (empty: the
-# card's own), and what is said of one that is not.
-BRIDGE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
-BAD_BRIDGE_NAME = ("bridge-name: a name is 1 to 32 letters, digits, - _ or . and starts with a "
+# card's own): what a host name allows, since the card's address is to
+# follow it. And what is said of one that is not.
+BRIDGE_NAME_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?")
+BAD_BRIDGE_NAME = ("bridge-name: a name is 1 to 32 letters, digits or - and starts and ends with a "
                    "letter or a digit")
 
 # A qFT8 version, as qft8-fetch and card-state mean it.
@@ -144,7 +145,7 @@ def head_line(state, with_radio):
         parts.append('on "%s"' % net.get("name", ""))
     else:
         parts.append("on no network")
-    parts.append("card read-only" if state.get("card") == "ro" else "card writable")
+    parts.append("SD card is read-only" if state.get("card") == "ro" else "SD card is writable")
     return " · ".join(parts)
 
 

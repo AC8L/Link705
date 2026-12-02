@@ -24,12 +24,13 @@ def test_head_line(client, card):
     text = page(client.get("/"))
     assert head(text).startswith('on its own network &#34;Link-705&#34;')
     assert "Lab599 TX-500MP" not in text and "no radio chosen" not in text
-    assert "card read-only" in head(text)
+    assert head(text).endswith(" · SD card is read-only")
+    assert "card writable" not in text
     for tab in ("Main", "Wi-Fi", "Sound", "qFT8"):
         assert ">%s<" % tab in text
     assert ">Initialize<" not in text
     card.state_value["card"] = "rw"
-    assert "card writable" in page(client.get("/"))
+    assert head(page(client.get("/"))).endswith(" · SD card is writable")
     card.state_value["radio"]["model"] = ""
     assert head(page(client.get("/"))).startswith("on its own network")
 

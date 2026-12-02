@@ -5,11 +5,13 @@
 #
 # The new name is one line on standard input, never an argument (sudo logs
 # its command lines). An empty line means the card's own name again
-# (bridge-name-default): the key is written empty. A name is 1 to 32
-# characters, letters, digits, - _ and . only, the first a letter or a digit:
-# no spaces, since systemd and the helpers read a settings line with one
-# differently. More than one line, or bytes that are not ASCII, are refused
-# the same way.
+# (bridge-name-default): the key is written empty. A name is what a host
+# name allows (the card's network address is to follow it): 1 to 32
+# characters, letters, digits and - only, the first and the last a letter or
+# a digit; so no spaces either, which systemd and the helpers would read
+# differently in a settings line. More than one line, or bytes that are not
+# ASCII, are refused the same way. A name already in the file that does not
+# fit is left as it is until a new one is set.
 #
 # As sound's tx-level does for its key: under qFT8's lock and then the radio
 # lock, both taken without waiting (refused while qFT8 is being installed or
@@ -31,7 +33,7 @@ unset CDPATH
 : "${LINK705_RUN:=/run/link705}"
 envfile="$LINK705_ROOT/etc/link705/qft8-bridge.env"
 
-rule() { echo "bridge-name: a name is 1 to 32 letters, digits, - _ or . and starts with a letter or a digit" >&2; exit 2; }
+rule() { echo "bridge-name: a name is 1 to 32 letters, digits or - and starts and ends with a letter or a digit" >&2; exit 2; }
 [ $# -eq 1 ] && [ "$1" = set ] || { echo "usage: bridge-name set (the name on standard input)" >&2; exit 2; }
 
 # Standard input, at most 64 bytes read; a NUL byte becomes a byte the rule
@@ -42,7 +44,7 @@ input=${input%x}
 [ -n "$input" ] || { echo "bridge-name: no name on standard input" >&2; exit 2; }
 name=${input%$'\n'}
 case "$name" in *$'\n'*) rule ;; esac
-[ -z "$name" ] || [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]] || rule
+[ -z "$name" ] || [[ "$name" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,30}[A-Za-z0-9])?$ ]] || rule
 
 . "$LINK705_LIB/card-lib.sh"
 

@@ -7,7 +7,7 @@
 #                      it has no effect; there the real level is
 #                      QFT8_SPEAKER_LEVEL, applied by the service unit when
 #                      the settings name it (see docs/pi-setup.md)
-#   QFT8_BRIDGE_NAME   name shown to qFT8 on the phone; empty or missing: the
+#   QFT8_BRIDGE_NAME   name shown to qFT8; empty or missing: the
 #                      card's own, qFT8-bridge-NNNN (bridge-name-default)
 #   QFT8_DIR           directory holding the qFT8 program (default /opt/qft8/current)
 #

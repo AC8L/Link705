@@ -6,8 +6,9 @@
 # that the stock first boot can do its work: grow the system to the size of
 # the SD card, make the SSH host keys and the machine id, and apply what was
 # set in Raspberry Pi Imager (user, SSH key, Wi-Fi network, country,
-# hostname), which arrives through cloud-init. Once that is done, this makes
-# the card what install-card.sh makes it on a running card:
+# hostname), which arrives through cloud-init. Once that is done, this gives
+# pi the image's default password (raspberry) if nobody chose a login in
+# Imager, and makes the card what install-card.sh makes it on a running card:
 #   - /etc/fstab read-only from the next boot (deploy/helpers/readonly-fstab),
 #   - cloud-init off (it cannot write its state on a read-only card),
 # and restarts the card. From the second boot on the card is read-only.
@@ -34,6 +35,28 @@ if command -v cloud-init >/dev/null 2>&1 && [ ! -e /etc/cloud/cloud-init.disable
   echo "link705-firstboot: waiting for cloud-init to finish"
   timeout 600 cloud-init status --wait >/dev/null 2>&1 ||
     echo "link705-firstboot: cloud-init did not report done within ten minutes; going on" >&2
+fi
+
+# The image's login: user pi, password raspberry (README, "Logging in"). Set
+# only when nobody chose otherwise: pi exists, its password is still locked
+# or empty (cloud-init locks it), and no other login user (uid 1000 to 59999)
+# was made in Imager. A password set in Imager for pi is a real hash and kept.
+if getent passwd pi >/dev/null; then
+  others=$(getent passwd | awk -F: '$1 != "pi" && $3 >= 1000 && $3 < 60000 { print $1 }')
+  pw=$(getent shadow pi | cut -d: -f2)
+  if [ -n "$others" ]; then
+    echo "link705-firstboot: a user was set in Imager ($others): pi is left as it is"
+  else
+    case "$pw" in
+      ''|'!'*|'*'*)
+        if echo 'pi:raspberry' | chpasswd && usermod -s /bin/bash pi; then
+          echo "link705-firstboot: login pi with the image's default password (raspberry); change it with passwd"
+        else
+          echo "link705-firstboot: could not set pi's password" >&2
+        fi ;;
+      *) echo "link705-firstboot: pi has a password of its own: kept" ;;
+    esac
+  fi
 fi
 
 if bash "$lib/readonly-fstab" "$fstab" "$share/readonly-extras.conf" > "$fstab.link705-new"; then

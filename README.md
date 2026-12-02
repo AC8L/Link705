@@ -99,8 +99,9 @@ There are three ways to get a Link705 card. The first is the easiest.
 2. **Flash** it with [Raspberry Pi Imager](https://www.raspberrypi.com/software/):
    *Choose device → Raspberry Pi Zero 2 W*, *Choose OS → Use custom*, pick the
    downloaded file, then your SD card. Imager's OS customisation is optional:
-   it adds a user and SSH key (for SSH access), your home Wi-Fi network,
-   your Wi-Fi country and a host name.
+   it can set your home Wi-Fi network, your Wi-Fi country, a host name, and
+   a user of your own instead of the default login (see
+   [Logging in](#logging-in-ssh)).
 3. **Boot** the Pi with the radio plugged into its USB port. The first boot
    takes a few minutes: the card grows to fill the SD card, applies Imager's
    settings, makes itself read-only and **restarts once by itself**.
@@ -179,6 +180,36 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 3. **In qFT8 on the phone:** *Settings → Device configuration → Radio
    connection → qFT8 bridge*, pick the bridge by its name, enter its password,
    then choose your radio's type, its port and its sound device. 73 and enjoy!
+
+### Logging in (SSH)
+
+You never need to log in to use the card: everything is on its web pages.
+For tinkering, a card flashed from the image (way A or C) has SSH on, with
+this login:
+
+| User | Password |
+|---|---|
+| `pi` | `raspberry` |
+
+```sh
+ssh pi@link705.local        # or ssh pi@10.42.0.1 on the card's own network
+```
+
+> [!CAUTION]
+> **This password is public. Change it** before the card joins any network
+> other than its own, since anyone on that network could log in otherwise.
+> The card is read-only, so make it writable first:
+>
+> ```sh
+> sudo remount      # writable until the next reboot
+> passwd            # choose a new password for pi
+> sudo reboot       # read-only again
+> ```
+
+The default login is only set up when you leave the user alone in Raspberry
+Pi Imager. If you set a user in Imager's OS customisation, that user and its
+password (or SSH key) are the card's login instead, and `pi` stays locked.
+`pi` can use `sudo`. A factory reset keeps the login as it is.
 
 > [!WARNING]
 > **Lab599 TX-500MP owners:** select **DIG** on the radio by hand, choose radio

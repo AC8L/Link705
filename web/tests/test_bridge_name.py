@@ -1,5 +1,5 @@
-"""The bridge's name on the Main page: the form in the box "Enter in qFT8 on
-the phone", POST /bridge-name, and Card.bridge_name, which gives the
+"""The bridge's name on the Main page: the form in the box of what to enter
+in qFT8, POST /bridge-name, and Card.bridge_name, which gives the
 bridge-name helper the name on standard input."""
 import html
 import re
@@ -8,7 +8,7 @@ import pytest
 
 from link705web.card import TIMED_OUT, Card, Result
 
-RULE = ("bridge-name: a name is 1 to 32 letters, digits, - _ or . and starts with a letter or a digit")
+RULE = "bridge-name: a name is 1 to 32 letters, digits or - and starts and ends with a letter or a digit"
 
 
 def page(r):
@@ -38,9 +38,10 @@ def test_the_form_with_a_name_set(client, card):
     assert "disabled" not in form
     assert re.search(r'<label class="field">Bridge name\s*<input', form)
     assert '<button class="btn small plain">Set name</button>' in form
-    assert note == ("1 to 32 letters, digits, - _ or . Leave it empty for the card's own name "
-                    "(qFT8-bridge-3517). The bridge restarts, and in qFT8 on the phone the bridge is "
-                    "then found under its new name.")
+    assert note == ("1 to 32 letters, digits or -. Leave it empty for the card's own name "
+                    "(qFT8-bridge-3517). The bridge restarts, and in qFT8 the bridge is then found "
+                    "under its new name.")
+    assert "phone" not in note
 
 
 def test_the_form_without_a_name_set(client, card):
@@ -65,7 +66,7 @@ def test_the_form_comes_after_the_password_forms(client):
 
 
 @pytest.mark.parametrize("name", [
-    "a" * 33, "-start", ".start", "_start", "Shack radio", "name!", "tx/500", "é-bridge", "naïve",
+    "a" * 33, "-start", ".start", "_start", "a_b", "a.b", "-ab", "ab-", "end.", "Shack_2", "Shack radio", "name!", "tx/500", "é-bridge", "naïve",
     "two\nlines", "tab\there", " lead", "trail ", "x\r",
 ])
 def test_a_name_against_the_rule_is_refused_and_no_helper_runs(client, card, name):
@@ -86,7 +87,7 @@ def test_typed_text_is_escaped_in_the_field(client, card):
     assert 'value="&#34;&gt;&lt;script&gt;x&lt;/script&gt;"' in field(name_form(text)[0])
 
 
-@pytest.mark.parametrize("name", ["TX-500MP", "a", "9", "Shack_2.b", "A" * 32, "qFT8-bridge-0001"])
+@pytest.mark.parametrize("name", ["TX-500MP", "a", "A-1", "9", "a--b", "A" * 32, "qFT8-bridge-0001"])
 def test_a_good_name_goes_to_the_helper_and_back_to_main(client, card, name):
     r = client.post("/bridge-name", data={"name": name})
     assert r.status_code == 303

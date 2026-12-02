@@ -130,6 +130,8 @@ jobs:
           4. Join the Wi-Fi network \`Link-705\` (password \`abcdefgh\`, change it on the Wi-Fi page) and open http://10.42.0.1.
           5. Install qFT8 from the card's qFT8 page.
 
+          SSH login: user \`pi\`, password \`raspberry\` (unless you set a user in Imager). **Change it with \`passwd\`** after \`sudo remount\`.
+
           Already running Raspberry Pi OS Lite (64-bit)? Install or update over SSH instead:
           \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sudo bash\`
           (it uses \`${programs}\` from this release).

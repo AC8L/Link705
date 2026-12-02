@@ -8,17 +8,24 @@
 #
 #   git clone https://github.com/AC8L/Link705.git && cd Link705 && sudo ./install.sh
 #
-# The Go programs (link705d, benchprobe, capdump) come from the newest release
-# on GitHub, checked against their SHA-256; in a clone where Go is installed
-# they are built instead. Without a clone, the source is that release's.
-# Then scripts/install-card.sh does the work: it is safe to run again, also
-# on a card that is already read-only, and keeps settings, saved networks and
-# qFT8. Reboot afterwards: the card is read-only from the next boot.
+# Everything comes from the git repository: run from a clone, that clone;
+# otherwise a fresh clone of main (LINK705_REF=<branch or tag> picks another).
+# The Go programs (link705d, benchprobe, capdump) are built here from that
+# source. If Go is missing or older than go.mod asks for, the newest Go from
+# go.dev is put in /usr/local/go first, checked against the SHA-256 go.dev
+# gives for it. The first build takes a few minutes on a Pi Zero 2 W; Go's
+# caches are kept in /var/cache/link705-build, so later runs are quicker.
 #
-# LINK705_RELEASE=<tag> picks a release instead of the newest.
+# Then scripts/install-card.sh does the work: it is safe to run again, also on
+# a card that is already read-only, and keeps settings, saved networks and
+# qFT8. A read-only card is writable for the run and read-only again after.
+# Reboot afterwards: a fresh card is read-only from the next boot.
 set -euo pipefail
-REPO=AC8L/Link705
-API="https://api.github.com/repos/$REPO"
+REPO_URL=https://github.com/AC8L/Link705.git
+REF=${LINK705_REF:-main}
+# On the card's disk, not in /var/tmp: on a read-only card that is 200 MB of
+# memory, too small for Go and a build.
+cache=/var/cache/link705-build
 
 die() { echo "install: $1" >&2; exit 1; }
 say() { echo "== $*"; }
@@ -28,85 +35,89 @@ say() { echo "== $*"; }
 . /etc/os-release 2>/dev/null || true
 [ "${VERSION_CODENAME:-}" = trixie ] ||
   echo "install: note: tested on Raspberry Pi OS based on Debian 13 (trixie); this is ${PRETTY_NAME:-unknown}" >&2
-for t in curl python3 tar sha256sum; do command -v "$t" >/dev/null || die "$t is missing"; done
+for t in curl python3 tar sha256sum findmnt; do command -v "$t" >/dev/null || die "$t is missing"; done
 
-# In memory on a read-only card, on the card's disk otherwise; either way gone
-# at the next boot or the next run.
-work=/var/tmp/link705-bootstrap
+# A card that is already Link705's and read-only: hold it writable for the
+# run with its own card_open, as its helpers do; card_close at the end puts
+# it back as it was found. install-card.sh's own hold nests inside this one.
+held=no
+case ",$(findmnt -no OPTIONS / 2>/dev/null)," in
+  *,ro,*)
+    lib=/usr/local/lib/link705/card-lib.sh
+    [ -r "$lib" ] || die "/ is read-only and this is not a Link705 card; make it writable first"
+    . "$lib"
+    card_open || die "cannot make the card writable"
+    held=yes
+    echo "The card was read-only: writable for this run."
+    ;;
+esac
+work=$cache/work
+finish() {
+  rm -rf "$work"
+  if [ "$held" = yes ]; then card_close || echo "install: the card could NOT be made read-only again; it stays writable until the next reboot" >&2; fi
+}
+trap finish EXIT
 rm -rf "$work"; mkdir -p "$work"
 
-# release_json: the chosen release, as GitHub describes it.
-release_json() {
-  if [ -n "${LINK705_RELEASE:-}" ]; then
-    curl -fsSL "$API/releases/tags/$LINK705_RELEASE"
-  else
-    # The newest, pre-releases included (the API's "latest" leaves them out).
-    curl -fsSL "$API/releases?per_page=1" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(json.dumps(r[0]) if r else "")'
-  fi
-}
-
-# Where the source comes from: this clone, or the release.
-here=''
+# The source: this clone, or a fresh one.
+src=''
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
-  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-  [ -f "$here/scripts/install-card.sh" ] || here=''
+  src=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  [ -f "$src/scripts/install-card.sh" ] && [ -f "$src/go.mod" ] || src=''
 fi
-
-need_release=yes
-if [ -n "$here" ] && command -v go >/dev/null 2>&1; then need_release=no; fi
-if [ -n "$here" ] && [ -x "$here/bin/linux-arm64/link705d" ] && [ -x "$here/bin/linux-arm64/benchprobe" ]; then need_release=no; fi
-
-if [ "$need_release" = yes ]; then
-  say "looking up the release on github.com/$REPO"
-  release_json > "$work/release.json" || die "could not reach GitHub's API"
-  [ -s "$work/release.json" ] || die "no release of $REPO has been published yet"
-  tag=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tag_name"])' "$work/release.json")
-  bin_url=$(python3 -c '
-import json,sys
-for a in json.load(open(sys.argv[1]))["assets"]:
-    if a["name"].endswith(("-programs-linux-arm64.tar.gz", "-bin-linux-arm64.tar.gz")): print(a["browser_download_url"]); break' "$work/release.json")
-  [ -n "$bin_url" ] || die "release $tag has no programs (…-programs-linux-arm64.tar.gz)"
-  sums_url=$(python3 -c '
-import json,sys
-for a in json.load(open(sys.argv[1]))["assets"]:
-    if a["name"] == "SHA256SUMS": print(a["browser_download_url"]); break' "$work/release.json")
-  echo "release $tag"
-fi
-
-if [ -n "$here" ]; then
-  src=$here
+if [ -n "$src" ]; then
   echo "source: this clone ($src)"
 else
-  say "downloading the source of $tag"
-  mkdir -p "$work/src"
-  curl -fsSL "https://github.com/$REPO/archive/refs/tags/$tag.tar.gz" | tar -xz -C "$work/src" --strip-components=1
+  if ! command -v git >/dev/null; then
+    say "installing git"
+    apt-get update -qq && apt-get install -y -qq git >/dev/null || die "could not install git"
+  fi
+  say "cloning $REPO_URL ($REF)"
+  git clone -q --depth 1 --branch "$REF" "$REPO_URL" "$work/src" || die "could not clone $REPO_URL at $REF"
   src=$work/src
+  echo "source: $REF at $(git -C "$src" rev-parse --short=12 HEAD)"
+fi
+
+# Go, as new as go.mod asks for.
+want=$(awk '$1 == "go" { print $2; exit }' "$src/go.mod")
+[ -n "$want" ] || die "no go version in $src/go.mod"
+go_ok() { # go_ok <go binary>: it exists and is at least $want
+  local have
+  have=$("$1" env GOVERSION 2>/dev/null) || return 1
+  have=${have#go}
+  [ "$(printf '%s\n%s\n' "$want" "$have" | sort -V | head -n1)" = "$want" ]
+}
+go=''
+for g in "$(command -v go || true)" /usr/local/go/bin/go; do
+  if [ -n "$g" ] && go_ok "$g"; then go=$g; break; fi
+done
+if [ -z "$go" ]; then
+  say "installing Go (go.mod asks for $want or newer) from go.dev"
+  curl -fsSL 'https://go.dev/dl/?mode=json' > "$work/go.json" || die "could not reach go.dev"
+  read -r gofile gosha < <(python3 -c '
+import json,sys
+for r in json.load(open(sys.argv[1])):
+    if not r.get("stable"): continue
+    for f in r["files"]:
+        if f["os"] == "linux" and f["arch"] == "arm64" and f["kind"] == "archive":
+            print(f["filename"], f["sha256"]); sys.exit()' "$work/go.json") || true
+  [ -n "${gofile:-}" ] && [ -n "${gosha:-}" ] || die "go.dev lists no stable Go for linux/arm64"
+  curl -fsSL -o "$work/$gofile" "https://go.dev/dl/$gofile" || die "could not download $gofile"
+  [ "$(sha256sum "$work/$gofile" | cut -d' ' -f1)" = "$gosha" ] || die "$gofile does not match its SHA-256 on go.dev; refused"
+  rm -rf /usr/local/go.new && mkdir -p /usr/local/go.new
+  tar -xzf "$work/$gofile" -C /usr/local/go.new --strip-components=1
+  rm -f "$work/$gofile"
+  rm -rf /usr/local/go && mv /usr/local/go.new /usr/local/go
+  go=/usr/local/go/bin/go
+  go_ok "$go" || die "the Go just installed ($("$go" env GOVERSION)) is older than $want"
 fi
 
 # The layout install-card.sh expects, as make card-install makes it.
 stage=$work/stage
 mkdir -p "$stage/bin" "$stage/web" "$stage/scripts"
-if [ "$need_release" = no ] && [ -x "$src/bin/linux-arm64/link705d" ]; then
-  say "programs: from $src/bin/linux-arm64"
-  cp -a "$src"/bin/linux-arm64/. "$stage/bin/"
-elif [ "$need_release" = no ]; then
-  say "programs: building with $(go version | cut -d' ' -f3) (a few minutes on a Pi Zero 2 W)"
-  (cd "$src" && CGO_ENABLED=0 go build -o "$stage/bin/" ./cmd/...)
-else
-  say "programs: downloading from release $tag"
-  curl -fsSL -o "$work/bin.tar.gz" "$bin_url"
-  # The checksum: from the release's SHA256SUMS, or, in releases before it,
-  # from the .sha256 file beside the programs.
-  if [ -n "$sums_url" ]; then
-    curl -fsSL "$sums_url" | awk -v f="${bin_url##*/}" '$2 == f || $2 == "*" f { print $1 }' > "$work/bin.sha"
-  else
-    curl -fsSL "$bin_url.sha256" | cut -d' ' -f1 > "$work/bin.sha"
-  fi
-  [ -s "$work/bin.sha" ] || die "release $tag has no checksum for its programs; refused"
-  [ "$(cat "$work/bin.sha")" = "$(sha256sum "$work/bin.tar.gz" | cut -d' ' -f1)" ] ||
-    die "the programs do not match their SHA-256; refused"
-  tar -xzf "$work/bin.tar.gz" -C "$stage/bin"
-fi
+say "building the programs with $("$go" env GOVERSION) (a few minutes on a Pi Zero 2 W the first time)"
+(cd "$src" && CGO_ENABLED=0 GOTOOLCHAIN=local GOCACHE="$cache/go-build" GOMODCACHE="$cache/mod" GOPATH="$cache/gopath" \
+  "$go" build -trimpath -o "$stage/bin/" ./cmd/...) || die "the build failed"
 cp -a "$src/deploy" "$stage/deploy"
 cp -a "$src/web/link705web" "$stage/web/link705web"
 cp -a "$src/VERSION" "$stage/VERSION"
@@ -114,8 +125,11 @@ for f in install-card.sh install-qft8.sh bridge-env-update.sh watch-cat.sh; do c
 
 say "installing Link705 $(tr -d '[:space:]' < "$stage/VERSION")"
 bash "$stage/scripts/install-card.sh"
-rm -rf "$work"
 echo
-echo "Done. Reboot to make the card read-only: sudo reboot"
+if [ "$held" = yes ]; then
+  echo "Done. The card goes back to read-only as this installer ends."
+else
+  echo "Done. Reboot to make the card read-only: sudo reboot"
+fi
 echo "Then open the card's pages: on its own Wi-Fi network Link-705 at http://10.42.0.1;"
 echo "on this network at this card's address (its Main page shows the name to use)."

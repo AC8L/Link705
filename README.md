@@ -110,9 +110,8 @@ There are three ways to get a Link705 card. The first is the easiest.
 ### B. Install on your own Raspberry Pi OS card
 
 1. Flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager. In its
-   OS customisation set a user, your Wi-Fi network and **SSH**, and give it
-   the host name `link705`.
-2. Boot the Pi, log in over SSH (`ssh <user>@link705.local`), and run this
+   OS customisation set a user, your Wi-Fi network, **SSH** and a host name.
+2. Boot the Pi, log in over SSH (`ssh <user>@<host name>.local`), and run this
    one line:
 
    ```sh
@@ -170,7 +169,8 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 
 1. **Join the card's Wi-Fi** on your phone: network **`Link-705`**, password
    **`abcdefgh`**. (If the card knows a Wi-Fi network that is in range, it
-   joins that instead: use `http://link705.local`.)
+   joins that instead. Find it there by its address in your router, or, once
+   you have seen it, by the name on its Main page.)
 2. **Open `http://10.42.0.1`**, the card's pages.
    - On the **Wi-Fi** page, change the card's network password first: the
      shipped one is public.
@@ -192,7 +192,8 @@ this login:
 | `pi` | `raspberry` |
 
 ```sh
-ssh pi@link705.local        # or ssh pi@10.42.0.1 on the card's own network
+ssh pi@10.42.0.1            # on the card's own network, Link-705
+ssh pi@<card's name>.local  # on another network: the address shown on the Main page
 ```
 
 > [!CAUTION]
@@ -226,8 +227,9 @@ password (or SSH key) are the card's login instead, and `pi` stays locked.
 | **Sound** | Transmit and receive levels of every USB sound device, kept across reboots. |
 | **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
 
-Every page answers at `http://10.42.0.1` on the card's own network and at
-`http://link705.local` on yours. [`docs/pi-setup.md`](docs/pi-setup.md)
+Every page answers at `http://10.42.0.1` on the card's own network. On
+another network, use the address the Main page shows for the card (its
+bridge name, for example `http://qFT8-bridge-1234.local`). [`docs/pi-setup.md`](docs/pi-setup.md)
 describes them in full.
 
 ## Tested with

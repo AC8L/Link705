@@ -32,7 +32,7 @@ def default_state():
     up 30 seconds ago), a radio port saved, both modes off, on its own network."""
     return {
         "card": "ro",
-        "hosts": ["link705.local", "10.42.0.1"],
+        "hosts": ["tx-500mp.local", "10.42.0.1"],
         "radio": {"model": "tx500mp", "cat_device": CAT, "cat_baud": 9600,
                   "gps_device": GPS, "check": "answered"},
         "models": [{
@@ -54,7 +54,7 @@ def default_state():
         "network": {"on": "ap", "name": "Link-705", "ap_name": "Link-705",
                     "ap_password": "abcdefgh", "ap_default_password": True,
                     "saved": [{"id": HOME_UUID, "ssid": "HomeWiFi", "active": False}],
-                    "nearby": ["HomeWiFi"]},
+                    "nearby": ["HomeWiFi"], "mdns": "tx-500mp.local"},
     }
 
 
@@ -158,7 +158,7 @@ class Client:
     """Flask's test client, sending the card's own Host and Origin unless a
     test says otherwise. A header given as None is left out."""
 
-    DEFAULT = {"Host": "link705.local", "Origin": "http://link705.local"}
+    DEFAULT = {"Host": "tx-500mp.local", "Origin": "http://tx-500mp.local"}
 
     def __init__(self, app):
         self._client = app.test_client()

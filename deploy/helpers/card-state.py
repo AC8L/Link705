@@ -20,6 +20,7 @@ LINK705_ROOT, LINK705_RUN and LINK705_SERIAL_DIRS, and, for the tests,
 LINK705_MONOTONIC: the present time in seconds on the clock of systemd's
 monotonic timestamps.
 """
+import hmac
 import json
 import os
 import re
@@ -48,7 +49,7 @@ LIMIT = 2000
 _dead = set()
 
 
-def run(*argv):
+def run(*argv, timeout=TIMEOUT):
     """The standard output of a command, or None if it cannot be had. The
     exit status does not matter (systemctl is-active exits 3 for inactive)."""
     if argv[0] in _dead:
@@ -60,7 +61,7 @@ def run(*argv):
         _dead.add(argv[0])
         return None
     try:
-        out, _ = p.communicate(timeout=TIMEOUT)
+        out, _ = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _dead.add(argv[0])
         try:
@@ -158,11 +159,74 @@ def card_state():
     return "ro" if "ro" in opts else "rw"
 
 
+# The name avahi answers to, as GetHostNameFqdn gives it: a host name of
+# letters, digits and - in dot-separated parts, ending in .local.
+MDNS_ANSWER = re.compile(r's "([A-Za-z0-9.-]{1,253})"\n?')
+MDNS_NAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+local")
+MDNS_TIMEOUT = 3
+_mdns = []
+
+
+def mdns_name():
+    """The name avahi really answers to (mdns-name sets it to the bridge's
+    name; avahi adds -2 when two cards on a network want one name), in lower
+    case; None when avahi does not answer within MDNS_TIMEOUT seconds or the
+    answer is not such a name. Asked once per run. The question may start
+    avahi (D-Bus activates it when it is not running), and with it the unit
+    link705-mdns-name; that is safe since mdns-name waits for avahi to be
+    running before it sends a name."""
+    if not _mdns:
+        out = run("busctl", "--system", "call", "org.freedesktop.Avahi", "/",
+                  "org.freedesktop.Avahi.Server", "GetHostNameFqdn", timeout=MDNS_TIMEOUT)
+        m = MDNS_ANSWER.fullmatch(out or "")
+        name = m.group(1).lower() if m else ""
+        _mdns.append(name if MDNS_NAME.fullmatch(name) else None)
+    return _mdns[0]
+
+
+# A bridge name that is also a host name (mdns-name's rule): 1 to 32
+# letters, digits or -, the first and the last a letter or a digit.
+HOST_NAME_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?")
+
+
+def intended_name():
+    """<the bridge's name in effect>.local in lower case: the name mdns-name
+    asks avahi for. None when that name is not a host name."""
+    name = ""
+    # Line feeds only, as mdns-name reads it (newline="": no translation of
+    # carriage returns): a value ending in one then fails the rule here too.
+    try:
+        with open(under_root("/etc/link705/qft8-bridge.env"), encoding="utf-8", errors="replace",
+                  newline="") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    for line in text.split("\n"):
+        if line.startswith("QFT8_BRIDGE_NAME="):
+            name = line[len("QFT8_BRIDGE_NAME="):]
+    name = name or own_bridge_name()
+    return name.lower() + ".local" if HOST_NAME_RE.fullmatch(name) else None
+
+
 def hosts():
+    """The names the pages answer under: the name avahi answers to, the
+    intended name (avahi answers the system's name for a moment after every
+    start, before mdns-name has told it the bridge's) and the card's
+    addresses. The system's <hostname>.local only while avahi gives no name:
+    the card then may still be reached under it (a router's name), but once
+    avahi answers another, the card no longer answers it and another machine
+    may claim it."""
     out = []
-    name = (run("hostname") or "").strip()
-    if name:
-        out.append(name + ".local")
+    mdns = safely(mdns_name, None)
+    if mdns:
+        out.append(mdns)
+    intended = safely(intended_name, None)
+    if intended and intended not in out:
+        out.append(intended)
+    if not mdns:
+        name = (run("hostname") or "").strip()
+        if name and name.lower() + ".local" not in out:
+            out.append(name + ".local")
     out.extend((run("hostname", "-I") or "").split())
     return out
 
@@ -373,6 +437,7 @@ def network():
         if ssid.strip() and ssid != ap_name and ssid not in nearby:
             nearby.append(ssid)
     net["nearby"] = nearby[:20]
+    net["mdns"] = safely(mdns_name, None)
     return net
 
 
@@ -653,6 +718,62 @@ def bridge():
             "has_password": has, "tx_volume": tx_volume}
 
 
+# The image's public login: image/link705-firstboot.sh writes
+# /etc/link705/default-login (root only), "user=<name>" and "hash=<the
+# shadow hash of the image's password as set then>". While that user's hash
+# in /etc/shadow is still the same, the password is still the public one.
+LOGIN_USER_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+LOGIN_HASH_RE = re.compile(r"[!-9;-~]{1,256}")  # printable ASCII but ":" and space
+MARKER_LIMIT = 4096
+
+
+def default_login():
+    """The user whose password is still the image's public one, or None.
+    Only a plain file of exactly one user= and one hash= line counts, and
+    only when that user's shadow field is that hash, compared as strings in
+    constant time. Neither file's content is ever printed or returned but
+    the user's name."""
+    marker = under_root("/etc/link705/default-login")
+    if not plain_file(marker):
+        return None
+    try:
+        with open(marker, "rb") as f:
+            data = f.read(MARKER_LIMIT + 1)
+    except OSError:
+        return None
+    if len(data) > MARKER_LIMIT:
+        return None
+    try:
+        text = data.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    found = {}
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if not sep or key not in ("user", "hash") or key in found:
+            return None
+        found[key] = value
+    user, want = found.get("user", ""), found.get("hash", "")
+    if not LOGIN_USER_RE.fullmatch(user) or not LOGIN_HASH_RE.fullmatch(want):
+        return None
+    try:
+        with open(under_root("/etc/shadow"), "rb") as f:
+            for raw in f:
+                if not raw.startswith(user.encode() + b":"):
+                    continue
+                field = raw.rstrip(b"\n").split(b":")
+                have = field[1] if len(field) > 1 else b""
+                if not have or have[:1] in (b"!", b"*"):
+                    return None  # empty or locked: not the public password
+                return user if hmac.compare_digest(have, want.encode()) else None
+    except OSError:
+        return None
+    return None
+
+
 def safely(fn, empty, *args):
     try:
         return fn(*args)
@@ -680,9 +801,15 @@ def main():
                               "previous": "", "tested": "", "latest": "", "latest_age": None,
                               "unpacked": True, "fetch_bytes": None, "fetch_total": None,
                               "present": False}),
+        "default_login": False,
+        "default_login_user": None,
         "network": safely(network, {"on": "none", "name": "", "ap_name": "", "ap_password": "",
-                                    "ap_default_password": False, "saved": [], "nearby": []}),
+                                    "ap_default_password": False, "saved": [], "nearby": [],
+                                    "mdns": None}),
     }
+    login_user = safely(default_login, None)
+    state["default_login"] = login_user is not None
+    state["default_login_user"] = login_user
     print(json.dumps(state))
 
 

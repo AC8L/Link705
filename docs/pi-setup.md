@@ -42,7 +42,7 @@ Boot the Pi and wait a minute or two for it to join the network.
 
 Raspberry Pi Connect gives a shell on the Pi from a browser at connect.raspberrypi.com, signed in with a Raspberry Pi ID. On Raspberry Pi OS Lite it offers the remote shell only, with no screen sharing. Imager can sign the Pi in while flashing.
 
-- Use it as a way in when `link705.local` does not resolve or SSH is not working. The `make` targets do not use it; they need SSH.
+- Use it as a way in when the card's `.local` name does not resolve or SSH is not working. The `make` targets do not use it; they need SSH.
 - It reaches the Pi from the internet through Raspberry Pi's service. The emulator itself is meant for the home network only, so treat Connect as an admin back door and turn it off when it is not needed.
 - On the Pi: `rpi-connect status` shows whether it is signed in, `rpi-connect off` and `rpi-connect on` disable and enable it, `rpi-connect signout` removes the Pi from the account.
 - The remote shell runs as the `pi` user's own service. If it is unavailable while nobody is logged in, run `loginctl enable-linger` once on the Pi. That linger does not bring a sound server with it: the card runs none, and the installer switches PipeWire and WirePlumber off for every user (masked, and the running ones ended), so that no user's sound server sets its own level on the radio's sound card.
@@ -51,15 +51,17 @@ Raspberry Pi Connect gives a shell on the Pi from a browser at connect.raspberry
 
 - On the Pi the allowed keys are in `/home/pi/.ssh/authorized_keys`, one line per key. Deleting a line revokes that key.
 - Another computer: create a key there, then append its `.pub` line to that file from a machine that already has access.
-- Replacing the key: create the new one, `ssh-copy-id -i ~/.ssh/<new>.pub pi@link705.local`, confirm it logs in, then delete the old line on the Pi.
+- Replacing the key: create the new one, `ssh-copy-id -i ~/.ssh/<new>.pub pi@<bridge-name>.local`, confirm it logs in, then delete the old line on the Pi.
 - A lost private key locks SSH out, because password login is off. Raspberry Pi Connect, if enabled, still gives a shell to add a new key; otherwise re-flash the card. Keep `~/.ssh` in the Mac's backup.
-- After a re-flash the Pi has a new host identity and `ssh` warns that the host changed. Clear the old entry with `ssh-keygen -R link705.local`.
+- After a re-flash the Pi has a new host identity and `ssh` warns that the host changed. Clear the old entry with `ssh-keygen -R <bridge-name>.local` (and `ssh-keygen -R link705.local` for a card set up before the address followed the bridge's name).
 
 ## 3. Verify
 
 ```
 ssh pi@link705.local uname -m
 ```
+
+Before the card is installed it answers at the host name the system has (`link705` above). Once installed it answers at the bridge's name with `.local` instead (shown on the Main page; on a fresh card `qFT8-bridge-` and four digits), and no longer at `link705.local`: use `ssh pi@<bridge-name>.local` and `make PI=pi@<bridge-name>.local ...` from then on. On the card's own network `10.42.0.1` always works.
 
 Expected output: `aarch64`.
 
@@ -89,16 +91,16 @@ It switches neither mode on: a new card starts in standby, and the bridge is swi
 
 `make card-install` is safe to run again, also on a card that is already set up and read-only. It makes the card writable for the run and read-only again at the end, printing "The card was read-only: writable for this run." and "The card is read-only again.". It keeps the settings, the saved networks, the card's own network as saved on it, the chosen mode, qFT8 and the bridge's password, and adds any settings key a newer version needs. On the spare card the second run took 69 seconds. It leaves its copy in `/var/tmp/link705-install` on the Pi (20 to 30 MB). Log out and back in on the Pi after the first run so `pi` picks up its new groups; `make probe` needs them to open the serial ports and the sound card.
 
-`make deploy` builds the arm64 programs, installs them to `/usr/local/bin/` and restarts `link705d` if it is running. On the read-only card it makes the card writable for the copy and read-only again after. The `PI` variable (default `pi@link705.local`) can be overridden: `make logs PI=pi@192.0.2.10`.
+`make deploy` builds the arm64 programs, installs them to `/usr/local/bin/` and restarts `link705d` if it is running. On the read-only card it makes the card writable for the copy and read-only again after. The `PI` variable (default `pi@link705.local`, for a card not yet brought up to date) can be overridden, and must be once the card answers at its bridge's name: `make logs PI=pi@<bridge-name>.local`, or `make logs PI=pi@192.0.2.10`.
 
 ## 5. The pages
 
 The card has four web pages, Main, Wi-Fi, Sound and qFT8, for a phone or a computer on the same network as the card. There is no login: anyone on that network can use them. A fifth, Initialize, chooses the one radio the IC-705 emulator talks to; it is hidden with the emulator until the emulator is built, and its address answers "This page comes back with the IC-705 emulator.".
 
-- **On the home network:** `http://link705.local`, or the card's address on that network.
-- **On the card's own network:** `http://10.42.0.1`, or `http://link705.local`.
+- **On the home network:** `http://<bridge name>.local` (the bridge's name with `.local`, shown on the Main page; a fresh card's is `qFT8-bridge-` and four digits), or the card's IP address on that network.
+- **On the card's own network:** `http://10.42.0.1`, or `http://<bridge name>.local`.
 
-The pages answer only under the card's own names (`link705.local` and its addresses). Under any other name they refuse and list the names to use. The pages carry the card's mark, a suspension bridge, as the title's picture and the tab icon; adding a page to a phone's home screen uses it as the icon.
+The card's address follows the bridge's name: changing the name on the Main page changes it at once (nothing is written for it, and the system's own host name stays `link705`). If two cards on one network have the same name, the second answers at `<name>-2.local`; the Main page shows the address that really works. The pages answer only under the card's own names: that address and its IP addresses (the system's `link705.local` only while avahi gives no name, since the card then no longer answers it). Under any other name they refuse and list the names to use. The pages carry the card's mark, a suspension bridge, as the title's picture and the tab icon; adding a page to a phone's home screen uses it as the icon.
 
 ### The card's own network
 
@@ -114,10 +116,11 @@ Every page ends with a strip showing the card's version, the owner's callsign an
 ### Main page
 
 - The line under the title says which network the card is on, and whether the card is read-only.
-- **qFT8 Bridge** ("for qFT8 on the phone"), with a status light and a switch. "Off = standby: nothing holds the radio. The choice is kept across reboots." A bridge that has failed is red, with its reason, and offers "Switch off" and "Try again". The IC-705 emulator's row is hidden until the emulator is built.
+- **qFT8 Bridge** ("for qFT8 on a phone, tablet or computer"), with a status edge (green on, grey-blue off, red failed), a switch, and its state in words under the name: **Bridge is On** (green), **Bridge is Off** (followed by "· switch it on to use the radio from qFT8" when the switch can be used), or **Bridge has failed** (red). The line under the title on every page says the same words between the network and the SD card (for example `on "HomeWiFi" · Bridge is Off · SD card is read-only`). "Off = standby: nothing holds the radio. The choice is kept across reboots." A bridge that has failed is red, with its reason, and offers "Switch off" and "Try again". The IC-705 emulator's row is hidden until the emulator is built.
 - The bridge's switch is greyed out while qFT8 is not installed ("install it on the qFT8 page"; "qFT8 is being installed" or "qFT8 is being removed" while it is), and for nothing else.
-- **Enter in qFT8 on the phone:** the bridge's name, its password (behind "Show"), and "In qFT8, choose your radio's type, its port and its sound device. The card passes every radio that is plugged in through to the phone. Sound levels are on the Sound page." What to choose for a TX-500MP is under "Phone settings" below, with its two warnings: select DIG by hand, and never select a CW mode.
-- **The bridge's password:** "Show" shows it. "New password" asks first, then qFT8 makes a new one and the old one stops working: every phone has to be given the new one. "Set password" takes a password of one's own: "8 to 64 characters: letters, digits and - _ . + = @ % : , / ! ? * ^ ~". qFT8 does not keep a password it is given, so the card keeps it (in `/etc/link705/bridge-password.env`, readable by root only) and gives it to qFT8 at every start; "New password" forgets it. For either, the bridge is stopped and started again if it was running. "New password" and "Set password" stay disabled until qFT8 is installed.
+- **The image's public login:** on a card flashed from the image whose SSH login is still the image's (`pi` / `raspberry`), a warning at the top of the Main page says so and how to change it: "The SSH login pi still has the image's public password, raspberry. Anyone on the same network can log in to this card. Change it: log in with ssh pi@<address>, run sudo remount, then passwd, then sudo reboot." It goes when the password's entry changes: `passwd` stores a new hash even for the same password, so typing `raspberry` again also makes it go, although the password is then still the public one. A card set up with the installer never shows it. A factory reset keeps users, so it keeps the warning's record (`/etc/link705/default-login`) too.
+- **Enter in qFT8 on the client:** the **Address** (the bridge's name with `.local`, as avahi answers it, and the card's IP address on its network, for example `tx-500mp.local or 192.168.1.5`), the **Password** (behind "Show") and the **Bridge name**, then "qFT8 finds the bridge by its name on the same network. If it does not, type the address by hand. Then the password. In qFT8, choose your radio's type, its port and its sound device. The card passes every radio that is plugged in through to the client. Sound levels are on the Sound page." What to choose for a TX-500MP is under "Phone settings" below, with its two warnings: select DIG by hand, and never select a CW mode.
+- **The bridge's password:** "Show" shows it. "New password" asks first, then qFT8 makes a new one and the old one stops working: every client has to be given the new one. "Set password" takes a password of one's own: "8 to 64 characters: letters, digits and - _ . + = @ % : , / ! ? * ^ ~". qFT8 does not keep a password it is given, so the card keeps it (in `/etc/link705/bridge-password.env`, readable by root only) and gives it to qFT8 at every start; "New password" forgets it. For either, the bridge is stopped and started again if it was running. "New password" and "Set password" stay disabled until qFT8 is installed.
 - **The bridge's name:** "Bridge name" under the password forms, filled with the name set, or empty with the card's own name (`qFT8-bridge-` and four digits from the board's serial number) shown in grey; "Set name" saves it: "1 to 32 letters, digits or -. Leave it empty for the card's own name (...). The bridge restarts, and in qFT8 the bridge is then found under its new name." The first and the last character must be a letter or a digit (what a host name allows); a name set earlier that does not fit stays as it is until a new one is set. Saving restarts a running bridge (its stop returns the radio to receive); one that is off stays off. No question is asked first, and the form is there whether or not qFT8 is installed. It is refused, with the card unchanged, while qFT8 is being installed or removed.
 - **Reboot** and **Shut down**, each asked first. After a shutdown the card stays off until its power is unplugged and plugged in again.
 - **Factory reset** (in red, beside them) puts the card back as a freshly made card is, without reflashing the SD card, and restarts it as its own network "Link-705" with the password "abcdefgh". Its own page asks first: type RESET (in capital letters) and press "Reset the card". The answer comes before the card restarts; join "Link-705" about a minute later and open http://10.42.0.1. It cannot be undone.
@@ -222,14 +225,14 @@ make probe PROBE_ARGS='-dtr=true -allow-tx'
 ```
 
 - [ ] If the report has a warning about by-path names, two identical USB serial adapters share one `/dev/serial/by-id` name. The tool then probes the hidden one by its `/dev/serial/by-path` name, and `cat_device` and `gps_device` in the config must use by-path names too.
-- [ ] Compare by hand with `picocom` (installed by `make card-install`; it raises DTR and RTS when it opens the port): `ssh -t pi@link705.local picocom -b 9600 --echo /dev/serial/by-id/<name>`, type `ID;`, and look for a reply such as `ID019;`. Leave picocom with Ctrl-A Ctrl-X.
+- [ ] Compare by hand with `picocom` (installed by `make card-install`; it raises DTR and RTS when it opens the port): `ssh -t pi@<bridge-name>.local picocom -b 9600 --echo /dev/serial/by-id/<name>`, type `ID;`, and look for a reply such as `ID019;`. Leave picocom with Ctrl-A Ctrl-X.
 
 ### Transmit test
 
 Only with the dummy load connected and the power at minimum. Use the CAT port from the report, so no port is probed again:
 
 ```
-ssh -t pi@link705.local benchprobe ptt -port /dev/serial/by-id/<cat-port> -allow-tx -seconds 1
+ssh -t pi@<bridge-name>.local benchprobe ptt -port /dev/serial/by-id/<cat-port> -allow-tx -seconds 1
 ```
 
 - [ ] The tool keys only if the port answers `ID;` or `IF;` and the radio is not already transmitting. Afterwards it asks `IF;` and expects "radio reports receive".
@@ -241,7 +244,7 @@ ssh -t pi@link705.local benchprobe ptt -port /dev/serial/by-id/<cat-port> -allow
 The TS-2000 mode digits the TX-500MP reports have to be read off the radio, one mode at a time:
 
 1. Select a mode on the radio's front panel (LSB, USB, FM, AM, DIG). **Do not select CW or CW-R:** with this setup connected the radio transmits continuously in those modes (see `docs/bench-results.md`). If it has to be done, only on a dummy load at the lowest power setting.
-2. Run `ssh pi@link705.local benchprobe cat -port /dev/serial/by-id/<cat-port>`.
+2. Run `ssh pi@<bridge-name>.local benchprobe cat -port /dev/serial/by-id/<cat-port>`.
 3. Write down the `MD;` line next to the mode name.
 
 Repeat for every mode, then put the radio back in the mode it started in.

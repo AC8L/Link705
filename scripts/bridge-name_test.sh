@@ -39,7 +39,14 @@ case "\$*" in *remount,rw*) echo rw > "$tmp/opts" ;; *remount,ro*) echo ro > "$t
 EOF
 printf '#!/bin/sh\ncat "%s/opts"\n' "$tmp" > "$tmp/bin/findmnt"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sync"
-chmod 0755 "$tmp/bin/"*
+# mdns-name: logs its call and the card's state; fails when $tmp/mdns-fails exists.
+cat > "$tmp/lib/mdns-name" <<EOF
+#!/bin/sh
+echo "mdns-name [\$*] with the card \$(cat "$tmp/opts")" >> "$tmp/calls"
+[ ! -e "$tmp/mdns-fails" ] || { echo "mdns-name: avahi did not answer: no bus" >&2; exit 1; }
+echo TX.local
+EOF
+chmod 0755 "$tmp/bin/"* "$tmp/lib/mdns-name"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
 
 base='# Settings for qft8-bridge.service.
@@ -52,7 +59,7 @@ QFT8_RX_COMMAND=RX;
 '
 reset() {
   rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}/fetch-busy" "${tmp:?}/radio-busy" "${tmp:?}/restart-fails" \
-    "${tmp:?}/mount-fails" "${tmp:?}/out" "${tmp:?}/err"
+    "${tmp:?}/mount-fails" "${tmp:?}/mdns-fails" "${tmp:?}/out" "${tmp:?}/err"
   : > "$tmp/calls"; echo ro > "$tmp/opts"
   printf '%s' "$base" > "$envfile"; chmod 0644 "$envfile"
 }
@@ -74,14 +81,22 @@ run 'Shack-2\n' set
 same "${base/QFT8_BRIDGE_NAME=TX-500MP/QFT8_BRIDGE_NAME=Shack-2}" || fail "change: the file is
 $(cat "$envfile")"
 [ "$(cat "$tmp/out")" = changed ] && [ ! -s "$tmp/err" ] || fail "change: printed $(cat "$tmp/out") $(cat "$tmp/err")"
-want="flock [-n] [7]|flock [-n] [8]|flock [9]|mount [-o] [remount,rw] [/]|flock [9]|mount [-o] [remount,ro] [/]|systemctl [try-restart] [qft8-bridge]|systemctl with the card ro|"
+want="flock [-n] [7]|flock [-n] [8]|flock [9]|mount [-o] [remount,rw] [/]|flock [9]|mount [-o] [remount,ro] [/]|mdns-name [--quick] with the card ro|systemctl [try-restart] [qft8-bridge]|systemctl with the card ro|"
 [ "$(calls)" = "$want" ] || fail "change: calls were
 $(calls)
 not
 $want"
 [ "$(stat -c %a "$envfile" 2>/dev/null || stat -f %Lp "$envfile")" = 644 ] || fail "change: mode is not 0644"
 closed change
-ok "set: qFT8's lock, then the radio lock; the line replaced where it stands with the card open, the rest byte for byte, 0644; the bridge try-restarted once, after the card is closed; prints changed"
+ok "set: qFT8's lock, then the radio lock; the line replaced where it stands with the card open, the rest byte for byte, 0644; once the card is closed, mdns-name --quick once (its short waits: the page's request has 60 s), then the bridge try-restarted once; prints changed"
+
+reset; : > "$tmp/mdns-fails"
+run 'Shack-2\n' set
+[ "$rc" -eq 0 ] && [ "$(cat "$tmp/out")" = changed ] || fail "mdns fails: exit $rc, printed $(cat "$tmp/out")"
+grep -q -x -F "mdns-name: avahi did not answer: no bus" "$tmp/err" || fail "mdns fails: not said: $(cat "$tmp/err")"
+grep -q "bridge-name: the name is saved, but the card" "$tmp/err" || fail "mdns fails: no sentence of its own: $(cat "$tmp/err")"
+grep -q 'systemctl \[try-restart\]' "$tmp/calls" || fail "mdns fails: the bridge was not restarted"
+ok "set: mdns-name failing is said on stderr and changes nothing else: exit 0, changed, the bridge restarted"
 
 # A bridge that is off stays off: try-restart is what leaves it off, so the
 # helper never starts it and never asks for a plain restart.
@@ -101,7 +116,7 @@ reset
 run 'TX-500MP\n' set
 [ "$rc" -eq 0 ] && [ "$(cat "$tmp/out")" = unchanged ] || fail "unchanged: exit $rc, printed $(cat "$tmp/out")"
 same "$base" || fail "unchanged: the file changed"
-grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "unchanged: did something: $(calls)"
+grep -q -E '^(mount|systemctl|mdns-name)' "$tmp/calls" && fail "unchanged: did something: $(calls)"
 ok "set: the name the file holds already: unchanged, nothing written, the card not opened, the bridge not restarted"
 
 # --- the empty line: back to the card's own name ---
@@ -192,7 +207,7 @@ run 'Shack\n' set
 [ "$rc" -eq 1 ] || fail "radio lock: exit $rc"
 grep -q -x -F 'bridge-name: another action is in progress; try again in a moment' "$tmp/err" || fail "radio lock: $(cat "$tmp/err")"
 same "$base" || fail "radio lock: the file changed"
-grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "radio lock: did something: $(calls)"
+grep -q -E '^(mount|systemctl|mdns-name)' "$tmp/calls" && fail "radio lock: did something: $(calls)"
 ok "set: refused (exit 1) while another radio action runs: nothing written"
 
 # --- the card closed on every way out ---
@@ -211,7 +226,7 @@ else
   [ "$rc" -eq 1 ] || fail "write fails: exit $rc"
   grep -q -x -F 'bridge-name: the name could not be saved' "$tmp/err" || fail "write fails: $(cat "$tmp/err")"
   same "$base" || fail "write fails: the file changed"
-  grep -q '^systemctl' "$tmp/calls" && fail "write fails: the bridge was restarted"
+  grep -q -E '^(systemctl|mdns-name)' "$tmp/calls" && fail "write fails: the bridge was restarted"
   closed "write fails"
   [ "$(tr -d '\n' < "$tmp/calls" | grep -o 'remount,ro' | wc -l | tr -d ' ')" = 1 ] || fail "write fails: the card was not closed once: $(calls)"
   ok "set: a write that fails: exit 1, the file as it was, the card closed once, no restart"
@@ -220,7 +235,7 @@ fi
 reset; : > "$tmp/mount-fails"
 run 'Shack\n' set
 [ "$rc" -eq 1 ] && same "$base" || fail "open fails: exit $rc"
-grep -q '^systemctl' "$tmp/calls" && fail "open fails: the bridge was restarted"
+grep -q -E '^(systemctl|mdns-name)' "$tmp/calls" && fail "open fails: the bridge was restarted"
 ok "set: a card that cannot be opened: exit 1, nothing written, no restart"
 
 # A TERM while the card is open: the EXIT trap still closes it.
@@ -237,7 +252,7 @@ printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sync"
 grep -q 'remount,rw' "$tmp/calls" || fail "term: the card was never opened"
 [ "$rc" -ne 0 ] || fail "term: exit 0"
 closed term
-grep -q '^systemctl' "$tmp/calls" && fail "term: the bridge was restarted"
+grep -q -E '^(systemctl|mdns-name)' "$tmp/calls" && fail "term: the bridge was restarted"
 ok "set: killed with TERM while the card is open: the card is closed all the same, no restart"
 
 # --- nothing else is touched or said ---

@@ -1,5 +1,6 @@
 """The Main page: the two modes (the emulator's only once it is built), what
-to enter in qFT8 on the phone, the bridge's password, reboot and shut down."""
+to enter in qFT8 on the client, whether the bridge is on, the bridge's
+password, reboot and shut down."""
 import html
 import re
 
@@ -303,13 +304,15 @@ def test_no_radio_check_warnings_until_the_emulator_is_built(client, card, check
     assert "no radio on the saved port" not in text and "disagree" not in text
 
 
-PASS_THROUGH = ("In qFT8, choose your radio's type, its port and its sound device. "
-                "The card passes every radio that is plugged in through to the phone. "
+PASS_THROUGH = ("qFT8 finds the bridge by its name on the same network. If it does not, type the "
+                "address by hand. Then the password. "
+                "In qFT8, choose your radio's type, its port and its sound device. "
+                "The card passes every radio that is plugged in through to the client. "
                 'Sound levels are on the <a href="/sound">Sound page</a>.')
 
 
 def box(text):
-    return re.search(r'<div class="box">\s*<h2>Enter in qFT8 on the phone</h2>.*?</div>\s*<hr>',
+    return re.search(r'<div class="box">\s*<h2>Enter in qFT8 on the client</h2>.*?</div>\s*<hr>',
                      text, re.S).group(0)
 
 
@@ -319,6 +322,8 @@ def test_phone_settings_box(client, card):
     b = box(text)
     assert re.search(r'<div class="kv"><span>Bridge name</span><span>TX-500MP</span></div>', b)
     assert '<div class="kv"><span>Password</span>' in b
+    assert '<div class="kv"><span>Address</span><span>tx-500mp.local or 10.42.0.1</span></div>' in b
+    assert b.index("<span>Address</span>") < b.index("<span>Password</span>") < b.index("<span>Bridge name</span>")
     assert 'value="show"' in b and ">New password<" in b and ">Set password<" in b
     assert '<p class="note">%s</p>' % PASS_THROUGH in html.unescape(b)
     for gone in ("Radio type", "Radio port", "Baud", "TX-500<", "CP2102N", "9600",
@@ -332,7 +337,7 @@ def test_phone_settings_box(client, card):
 def test_phone_settings_box_once_the_emulator_is_built(make_client, card):
     card.results["bridge_password"] = Result(True, "kept-secret-1\n", "")
     text = page(make_client(emulator_ready=True).get("/"))
-    assert "Enter in qFT8 on the phone" in text
+    assert "Enter in qFT8 on the client" in text
     assert "TX-500MP" in text
     assert "TX-500" in text
     assert "CP2102N USB to UART Bridge …709d3b5f" in text
@@ -358,7 +363,7 @@ def test_new_password_asks_first(client, card):
     card.results["bridge_password"] = Result(True, "fresh-pass-9\n", "")
     r = client.post("/bridge-password", data={"action": "new"})
     assert r.status_code == 200
-    assert "every phone" in page(r).lower()
+    assert "every client" in page(r).lower() and "phone" not in page(r).lower()
     assert 'name="confirm" value="yes"' in page(r)
     assert card.named("bridge_password") == []
     r = client.post("/bridge-password", data={"action": "new", "confirm": "yes"})
@@ -551,3 +556,125 @@ def test_new_password_is_shown_when_the_reread_fails(client, card):
     r = client.post("/bridge-password", data={"action": "set", "password": "fresh-pass-9"})
     assert r.status_code == 200
     assert "fresh-pass-9" in page(r)
+
+
+# --- What a client enters: the address ---
+
+def address_row(text):
+    m = re.search(r'<div class="kv"><span>Address</span><span>(.*?)</span></div>', text)
+    assert m, "no Address row"
+    return m.group(1)
+
+
+@pytest.mark.parametrize("mdns, hosts, want", [
+    ("tx-500mp.local", ["tx-500mp.local", "link705.local", "192.168.1.5", "fe80::1"], "tx-500mp.local or 192.168.1.5"),
+    ("tx-500mp.local", ["tx-500mp.local", "127.0.0.1", "fe80::1", "10.42.0.1"], "tx-500mp.local or 10.42.0.1"),
+    (None, ["link705.local", "192.168.1.5"], "192.168.1.5"),
+    ("tx-500mp.local", ["tx-500mp.local", "link705.local"], "tx-500mp.local"),
+    (None, ["link705.local", "fe80::1"], "[fe80::1]"),
+    (None, ["link705.local"], "not on a network"),
+    (None, ["link705.local", "169.254.3.4", "fd00::5"], "[fd00::5]"),
+    ("tx-500mp.local", ["tx-500mp.local", "169.254.3.4", "192.168.1.5"], "tx-500mp.local or 192.168.1.5"),
+    ("tx-500mp.local", ["tx-500mp.local", "169.254.3.4"], "tx-500mp.local"),
+])
+def test_the_address_row(client, card, mdns, hosts, want):
+    card.state_value["network"]["mdns"] = mdns
+    card.state_value["hosts"] = hosts
+    host = hosts[0] if hosts[0] != "127.0.0.1" else "tx-500mp.local"
+    r = client.get("/", headers={"Host": host, "Origin": "http://" + host})
+    assert address_row(page(r)) == want
+
+
+def test_the_mode_row_says_who_runs_qft8(client):
+    row = re.search(r'<tr class="mode" id="bridge">.*?</tr>', page(client.get("/")), re.S).group(0)
+    assert '<div class="hint">for qFT8 on a phone, tablet or computer</div>' in row
+
+
+def test_no_page_says_phone_for_the_device_that_runs_qft8(client, card):
+    for path in ("/", "/wifi", "/sound", "/qft8"):
+        text = page(client.get(path)).lower()
+        assert "on the phone" not in text and "phones" not in text, path
+        # Every "phone" left is in one of these whole phrases.
+        for phrase in ("on your phone or computer", "your phone or computer will lose",
+                       "for qft8 on a phone, tablet or computer"):
+            text = text.replace(phrase, "")
+        assert "phone" not in text, (path, text[text.find("phone") - 40:text.find("phone") + 40])
+
+
+# --- Whether the bridge is on ---
+
+def bridge_row(text):
+    return re.search(r'<tr class="mode" id="bridge">.*?</tr>', text, re.S).group(0)
+
+
+def test_the_bridge_is_off(client, card):
+    row = bridge_row(page(client.get("/")))
+    assert 'class="status off"' in row
+    assert ('<div class="state off">Bridge is Off<span class="more"> · switch it on to use the radio '
+            'from qFT8</span></div>') in html.unescape(row)
+
+
+def test_the_bridge_is_off_and_cannot_be_switched_on(client, card):
+    card.state_value["qft8"].update(installed=False, present=False, version="")
+    row = bridge_row(page(client.get("/")))
+    assert '<div class="state off">Bridge is Off</div>' in row
+    assert "switch it on" not in row
+    assert "qFT8 is not installed yet" in row
+
+
+def test_the_bridge_is_on(client, card):
+    card.state_value["modes"]["bridge"] = "active"
+    row = bridge_row(page(client.get("/")))
+    assert 'class="status running"' in row
+    assert '<div class="state on">Bridge is On</div>' in row
+    assert 'aria-label="Switch off"' in row
+
+
+def test_the_bridge_has_failed(client, card):
+    card.state_value["modes"].update(bridge="failed", bridge_error="qft8-bridge-run: no qFT8")
+    text = page(client.get("/"))
+    row = bridge_row(text)
+    assert 'class="status failed"' in row
+    assert '<div class="state failed">Bridge has failed</div>' in row
+    assert row.index('class="state failed"') < row.index('class="reason"')
+
+
+@pytest.mark.parametrize("bridge, word", [("inactive", "Bridge is Off"), ("active", "Bridge is On"),
+                                          ("failed", "Bridge has failed")])
+@pytest.mark.parametrize("path", ["/", "/wifi"])
+def test_the_head_line_says_the_bridges_state(client, card, bridge, word, path):
+    card.state_value["modes"]["bridge"] = bridge
+    card.state_value["network"].update(on="client", name="HomeWiFi")
+    text = html.unescape(head(page(client.get(path))))
+    assert text == 'on "HomeWiFi" · %s · SD card is read-only' % word
+
+
+def test_the_head_line_without_qft8_says_off(client, card):
+    card.state_value["qft8"].update(installed=False, present=False, version="")
+    card.state_value["modes"]["bridge"] = "failed"
+    assert " · Bridge is Off · " in html.unescape(head(page(client.get("/sound"))))
+
+
+@pytest.mark.parametrize("emulator, line, word", [
+    ("active", '<div class="state on">Emulator is On</div>', "Emulator is On"),
+    ("inactive", '<div class="state off">Emulator is Off', "Bridge is Off"),
+    ("failed", '<div class="state failed">Emulator has failed</div>', "Emulator has failed"),
+])
+def test_the_emulators_row_and_head_line(make_client, card, emulator, line, word):
+    card.state_value["modes"]["emulator"] = emulator
+    text = page(make_client(emulator_ready=True).get("/"))
+    row = re.search(r'<tr class="mode" id="emulator">.*?</tr>', text, re.S).group(0)
+    assert line in row
+    assert " · %s · " % word in html.unescape(head(text))
+
+
+
+@pytest.mark.parametrize("unit", ["failed", "active"])
+def test_without_qft8_the_row_and_the_head_line_both_say_off(client, card, unit):
+    card.state_value["qft8"].update(installed=False, present=False, version="")
+    card.state_value["modes"]["bridge"] = unit
+    text = page(client.get("/"))
+    row = bridge_row(text)
+    assert '<div class="state off">Bridge is Off</div>' in row
+    assert "Bridge has failed" not in row and "Bridge is On" not in row
+    assert " · Bridge is Off · " in html.unescape(head(text))

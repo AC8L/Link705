@@ -67,3 +67,27 @@ def test_the_strip_takes_the_pages_colours():
         assert want in body, want
     page = re.search(r'\.page\s*\{([^}]*)\}', CSS).group(1)
     assert "padding: 16px 14px 24px" in page   # the strip's margins reach its edges
+
+
+def test_the_modes_state_colours():
+    off = re.search(r'\.modes td\.status\.off\s*\{([^}]*)\}', CSS).group(1)
+    assert "#8a9bb0" in off and "lightgrey" not in CSS
+    for cls, colour in (("on", "#167a16"), ("off", "#14263a"), ("failed", "#b81414")):
+        rule = re.search(r'\.state\.%s\s*\{([^}]*)\}' % cls, CSS)
+        assert rule and colour in rule.group(1), cls
+    state = re.search(r'(?<![\w.-])\.state\s*\{([^}]*)\}', CSS).group(1)
+    assert "font-weight: 700" in state
+    more = re.search(r'\.state \.more\s*\{([^}]*)\}', CSS).group(1)
+    assert "font-weight: 400" in more
+
+
+def _luminance(hex_colour):
+    c = [int(hex_colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def test_the_state_words_are_readable_on_the_rows_ground():
+    ground = _luminance("#e6f0f8")
+    for colour in ("#167a16", "#14263a", "#b81414"):
+        assert (ground + 0.05) / (_luminance(colour) + 0.05) >= 4.5, colour

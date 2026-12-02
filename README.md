@@ -39,6 +39,17 @@ power bank:
 - **Made for qFT8 on iOS.** The card runs qFT8's own bridge, headless. qFT8
   on the iPhone or iPad sees the radio as if it were plugged into the phone:
   CAT control, receive audio and transmit audio, all over Wi-Fi.
+- **Not only for iOS.** iPhone and iPad users gain the most, since their
+  devices have no other way to reach a radio. But the bridge works with qFT8
+  on **any platform it runs on**: Android phones and tablets, Windows,
+  macOS and Linux: any device with qFT8 can operate the radio over Wi-Fi,
+  with no cable to it.
+- **A path to remote operation.** The bridge works over an ordinary network connection, so
+  it does not have to be on the same Wi-Fi. With a VPN such as
+  [Tailscale](https://tailscale.com) integrated into the image, a radio at
+  home or at a remote site can be operated from qFT8 anywhere you have
+  internet, within your licence's rules for remote operation. This is not
+  in the image yet.
 - **Nothing to configure on the card.** Your radio's type, port and sound
   device are chosen in qFT8 on the phone, as usual. The card passes every
   radio plugged into it straight through.
@@ -94,8 +105,9 @@ There are three ways to get a Link705 card. The first is the easiest.
 
 ### A. Flash the ready image
 
-1. **Download** the latest `link705-*.img.xz` from
-   [Releases](https://github.com/AC8L/Link705/releases).
+1. **Download** `link705-<version>.img.xz` from the latest
+   [release](https://github.com/AC8L/Link705/releases). It is the only image
+   there and already contains Raspberry Pi OS: nothing else to download.
 2. **Flash** it with [Raspberry Pi Imager](https://www.raspberrypi.com/software/):
    *Choose device → Raspberry Pi Zero 2 W*, *Choose OS → Use custom*, pick the
    downloaded file, then your SD card. Imager's OS customisation is optional:
@@ -145,7 +157,7 @@ macOS or Linux. One line:
 git clone https://github.com/AC8L/Link705.git && cd Link705 && ./image/docker-build.sh
 ```
 
-The image lands in `dist/` as `link705-<version>-raspios-<release>-arm64.img.xz`;
+The image lands in `dist/` as `link705-<version>.img.xz`;
 flash it as in [A](#a-flash-the-ready-image). The build downloads the stock
 **Raspberry Pi OS Lite (64-bit)** image from raspberrypi.com, checks it against
 the SHA-256 pinned in [`image/base-image.conf`](image/base-image.conf),
@@ -184,6 +196,8 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 ### Logging in (SSH)
 
 You never need to log in to use the card: everything is on its web pages.
+While the default password below is unchanged, the card's Main page shows a
+warning.
 For tinkering, a card flashed from the image (way A or C) has SSH on, with
 this login:
 
@@ -250,6 +264,10 @@ repository also holds `link705d`, the start of an **Icom IC-705 network
 emulator** that will let apps written for the IC-705 (such as RadioMail for
 Winlink) use other radios. It is under construction and hidden on the card
 until it works.
+
+Not yet tried on a real card: booting the downloadable image (its first boot
+was tested only in a build container) and the Main page's factory reset.
+Reports are welcome.
 
 ## How the image is built
 

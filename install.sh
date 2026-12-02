@@ -64,8 +64,12 @@ if [ "$need_release" = yes ]; then
   bin_url=$(python3 -c '
 import json,sys
 for a in json.load(open(sys.argv[1]))["assets"]:
-    if a["name"].endswith("-bin-linux-arm64.tar.gz"): print(a["browser_download_url"]); break' "$work/release.json")
-  [ -n "$bin_url" ] || die "release $tag has no programs (…-bin-linux-arm64.tar.gz)"
+    if a["name"].endswith(("-programs-linux-arm64.tar.gz", "-bin-linux-arm64.tar.gz")): print(a["browser_download_url"]); break' "$work/release.json")
+  [ -n "$bin_url" ] || die "release $tag has no programs (…-programs-linux-arm64.tar.gz)"
+  sums_url=$(python3 -c '
+import json,sys
+for a in json.load(open(sys.argv[1]))["assets"]:
+    if a["name"] == "SHA256SUMS": print(a["browser_download_url"]); break' "$work/release.json")
   echo "release $tag"
 fi
 
@@ -91,8 +95,15 @@ elif [ "$need_release" = no ]; then
 else
   say "programs: downloading from release $tag"
   curl -fsSL -o "$work/bin.tar.gz" "$bin_url"
-  curl -fsSL -o "$work/bin.tar.gz.sha256" "$bin_url.sha256"
-  [ "$(cut -d' ' -f1 "$work/bin.tar.gz.sha256")" = "$(sha256sum "$work/bin.tar.gz" | cut -d' ' -f1)" ] ||
+  # The checksum: from the release's SHA256SUMS, or, in releases before it,
+  # from the .sha256 file beside the programs.
+  if [ -n "$sums_url" ]; then
+    curl -fsSL "$sums_url" | awk -v f="${bin_url##*/}" '$2 == f || $2 == "*" f { print $1 }' > "$work/bin.sha"
+  else
+    curl -fsSL "$bin_url.sha256" | cut -d' ' -f1 > "$work/bin.sha"
+  fi
+  [ -s "$work/bin.sha" ] || die "release $tag has no checksum for its programs; refused"
+  [ "$(cat "$work/bin.sha")" = "$(sha256sum "$work/bin.tar.gz" | cut -d' ' -f1)" ] ||
     die "the programs do not match their SHA-256; refused"
   tar -xzf "$work/bin.tar.gz" -C "$stage/bin"
 fi

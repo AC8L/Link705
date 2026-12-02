@@ -34,7 +34,7 @@ chmod 0755 "$tmp/bin/"*
 
 # Every LINK705_* name any script uses, and any in this environment.
 names=$( { grep -h -o -E 'LINK705_[A-Z_]+' "$helpers"/* "$repo/deploy/remount.sh" "$repo/scripts/install-card.sh" \
-    "$repo"/deploy/qft8-bridge-*.sh "$repo/deploy/bridge-name.sh"
+    "$repo"/deploy/qft8-bridge-*.sh "$repo/deploy/bridge-name.sh" "$repo/deploy/mdns-name.sh"
   env | sed -n 's/^\(LINK705_[A-Z_]*\)=.*/\1/p'; } | LC_ALL=C sort -u)
 unset_args=()
 for n in $names; do unset_args+=(-u "$n"); done
@@ -74,6 +74,7 @@ bare 2 "$helpers/sound.sh" set 'bad id!'
 bare 2 "$helpers/factory-reset.sh"
 bare 2 "$helpers/bridge-name.sh"
 bare 2 "$helpers/bridge-name.sh" set
+bare 2 "$repo/deploy/mdns-name.sh" extra
 bare 2 "$helpers/factory-reset.sh" reset
 bare 2 "$helpers/factory-reset.sh" RESET x
 grep -q -E '^(mount|systemctl|flock|benchprobe|nmcli|amixer|alsactl)' "$tmp/calls" && fail "a refused run did something: $(tr '\n' '|' < "$tmp/calls")"
@@ -141,7 +142,7 @@ check_source() {
 checked=''
 for f in "$helpers"/*.sh "$repo/deploy/remount.sh" "$repo/deploy/qft8-bridge-precheck.sh" \
   "$repo/deploy/qft8-bridge-run.sh" "$repo/deploy/qft8-bridge-levels.sh" "$repo/deploy/qft8-bridge-radio.sh" \
-  "$repo/deploy/bridge-name.sh" \
+  "$repo/deploy/bridge-name.sh" "$repo/deploy/mdns-name.sh" \
   "$repo/scripts/install-card.sh"; do
   check_source "$f"
   checked="$checked $(basename "$f")"

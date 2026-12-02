@@ -17,8 +17,18 @@
 </form></td>
 {% endif %}
 {% endmacro %}
+{# The state line under a mode's name: "Bridge is On", "Bridge is Off",
+   "Bridge has failed" (or the emulator's). more: said after Off, in normal
+   weight, when the switch can be used. #}
+{% macro state_line(who, word, more) %}
+{% set s = mode_state(word) %}
+<div class="state {{ s }}">{{ who }} {{ {'on': 'is On', 'off': 'is Off', 'failed': 'has failed'}[s] }}{% if s == 'off' and more %}<span class="more"> · {{ more }}</span>{% endif %}</div>
+{% endmacro %}
 {% block refresh %}{% if busy %}<meta http-equiv="refresh" content="5; url=/">{% endif %}{% endblock %}
 {% block content %}
+{# While a card flashed from the image still has its public SSH password
+   (card-state's default_login). #}
+{% if default_login_user %}<p class="notice error">The SSH login {{ default_login_user }} still has the image's public password, raspberry. Anyone on the same network can log in to this card. Change it: log in with ssh {{ default_login_user }}@{{ ssh_address }}, run sudo remount, then passwd, then sudo reboot.</p>{% endif %}
 {% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
 {# The radio is chosen on the Initialize page, which is hidden with the emulator. #}
 {% if emulator_ready %}
@@ -31,7 +41,8 @@
   {{ status(modes.bridge) }}
   <td>
     <div class="name">qFT8 Bridge</div>
-    <div class="hint">for qFT8 on the phone</div>
+    {{ state_line("Bridge", shown.bridge, "" if bridge_block else "switch it on to use the radio from qFT8") }}
+    <div class="hint">for qFT8 on a phone, tablet or computer</div>
     {% if busy and qft8.fetch == "removing" %}
     <div class="hint">qFT8 is being removed: see the <a href="/qft8">qFT8 page</a>.</div>
     {% elif busy %}
@@ -49,6 +60,7 @@
   {{ status(modes.emulator) }}
   <td>
     <div class="name">IC-705 Emulator</div>
+    {{ state_line("Emulator", shown.emulator, "") }}
     <div class="hint">for RadioMail</div>
     {% if modes.emulator == "failed" %}<div class="reason">{{ modes.emulator_error or "failed" }}</div>{% endif %}
   </td>
@@ -63,21 +75,22 @@
 {% endif %}
 
 <div class="box">
-  <h2>Enter in qFT8 on the phone</h2>
-  <div class="kv"><span>Bridge name</span><span>{{ bridge.name }}</span></div>
+  <h2>Enter in qFT8 on the client</h2>
+  <div class="kv"><span>Address</span><span>{{ address }}</span></div>
   <div class="kv"><span>Password</span>
     {% if password %}<span>{{ password }}</span>
     {% elif bridge.has_password %}<form method="post" action="/bridge-password">••••••••
       <input type="hidden" name="action" value="show"><button class="link">Show</button></form>
     {% else %}<span>none yet</span>{% endif %}
   </div>
+  <div class="kv"><span>Bridge name</span><span>{{ bridge.name }}</span></div>
   {% if emulator_ready %}
   <div class="kv"><span>Radio type</span><span>{{ model.qft8_radio_type if model else "" }}</span></div>
   <div class="kv"><span>Radio port</span><span>{% if port %}{{ port.label }}{% elif radio.cat_device %}{{ radio.cat_device }}{% else %}not chosen yet{% endif %}</span></div>
   <div class="kv"><span>Baud</span><span>{{ radio.cat_baud }}</span></div>
   {% if model %}{% for note in model.notes %}<p class="note">{{ note }}</p>{% endfor %}{% endif %}
   {% else %}
-  <p class="note">In qFT8, choose your radio's type, its port and its sound device. The card passes every radio that is plugged in through to the phone. Sound levels are on the <a href="/sound">Sound page</a>.</p>
+  <p class="note">qFT8 finds the bridge by its name on the same network. If it does not, type the address by hand. Then the password. In qFT8, choose your radio's type, its port and its sound device. The card passes every radio that is plugged in through to the client. Sound levels are on the <a href="/sound">Sound page</a>.</p>
   {% endif %}
 
   <form method="post" action="/bridge-password">
@@ -101,7 +114,7 @@
     </label>
     <button class="btn small plain">Set name</button>
   </form>
-  <p class="note">1 to 32 letters, digits or -. Leave it empty for the card's own name ({{ bridge.name_own }}). The bridge restarts, and in qFT8 the bridge is then found under its new name.</p>
+  <p class="note">1 to 32 letters, digits or -. Leave it empty for the card's own name ({{ bridge.name_own }}). The bridge restarts, and in qFT8 the bridge is then found under its new name. The card's address changes with it: &lt;name&gt;.local.</p>
 </div>
 
 <hr>

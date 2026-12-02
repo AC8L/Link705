@@ -1,5 +1,5 @@
 [Unit]
-Description=qFT8 bridge: the radios plugged into the card, for qFT8 on the phone
+Description=qFT8 bridge: the radios plugged into the card, for qFT8 on the clients
 Wants=network-online.target
 After=network-online.target
 # The bridge and the IC-705 emulator never hold the radio together:

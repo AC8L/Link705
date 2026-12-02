@@ -173,3 +173,6 @@ ok "the qFT8 download unit is started by the button only: no [Install], no wait 
 grep -A3 '^bridge-password:' "$makefile" | grep -q 'sudo /usr/local/lib/link705/bridge-password show$' || fail "make bridge-password does not run bridge-password show"
 grep -A3 '^bridge-password:' "$makefile" | grep -q 'cat /var/lib/qft8' && fail "make bridge-password prints qFT8's own file"
 ok "make bridge-password prints the password in force, through bridge-password show"
+grep -q -x 'Description=qFT8 bridge: the radios plugged into the card, for qFT8 on the clients' "$unit" ||
+  fail "the unit's description: $(grep '^Description=' "$unit")"
+ok "the unit's description (in the card's log, and as a failed bridge's reason) speaks of the clients, not the phone"

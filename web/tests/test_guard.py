@@ -32,7 +32,7 @@ def test_origin_null_is_refused(client, card):
 
 def test_post_with_own_referer_is_accepted(client, card):
     r = client.post("/mode", data={"mode": "bridge"},
-                    headers={"Origin": None, "Referer": "http://link705.local/"})
+                    headers={"Origin": None, "Referer": "http://tx-500mp.local/"})
     assert r.status_code == 200
     assert card.named("set_mode") == [("set_mode", "bridge")]
 
@@ -54,7 +54,7 @@ def test_the_refusal_names_the_card(client, card):
     for r in (client.get("/", headers=h), client.post("/mode", data={"mode": "bridge"}, headers=h)):
         assert r.status_code == 403
         text = r.get_data(as_text=True)
-        for name in ("link705.local", "10.42.0.1", "&lt;b&gt;odd&lt;/b&gt;"):
+        for name in ("tx-500mp.local", "10.42.0.1", "&lt;b&gt;odd&lt;/b&gt;"):
             assert "<li>%s</li>" % name in text, name
         assert "<b>odd</b>" not in text
     assert card.named("set_mode") == []
@@ -68,7 +68,7 @@ def test_hosts_from_state_are_accepted(client, card):
 
 
 def test_host_is_compared_without_port_or_case(client, card):
-    h = {"Host": "Link705.local:80", "Origin": "http://LINK705.local:80"}
+    h = {"Host": "TX-500MP.local:80", "Origin": "http://TX-500MP.LOCAL:80"}
     assert client.get("/", headers=h).status_code == 200
     assert client.post("/mode", data={"mode": "bridge"}, headers=h).status_code == 200
     card.state_value["hosts"].append("fe80::1")

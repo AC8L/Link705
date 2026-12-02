@@ -40,7 +40,7 @@ def test_the_form_with_a_name_set(client, card):
     assert '<button class="btn small plain">Set name</button>' in form
     assert note == ("1 to 32 letters, digits or -. Leave it empty for the card's own name "
                     "(qFT8-bridge-3517). The bridge restarts, and in qFT8 the bridge is then found "
-                    "under its new name.")
+                    "under its new name. The card's address changes with it: &lt;name&gt;.local.")
     assert "phone" not in note
 
 
@@ -101,9 +101,12 @@ def test_the_empty_name_goes_back_to_the_cards_own(client, card):
     assert card.named("bridge_name") == [("bridge_name", "")]
 
 
-def test_a_missing_field_is_the_empty_name(client, card):
-    assert client.post("/bridge-name", data={}).status_code == 303
-    assert card.named("bridge_name") == [("bridge_name", "")]
+def test_a_missing_field_is_refused_and_no_helper_runs(client, card):
+    # Only a field that is there and empty means the card's own name.
+    r = client.post("/bridge-name", data={})
+    assert r.status_code == 400
+    assert html.escape(RULE) in page(r)
+    assert card.named("bridge_name") == []
 
 
 def test_a_foreign_origin_is_refused(client, card):

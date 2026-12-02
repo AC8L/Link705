@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% macro port_options(chosen) %}
+{% for p in ports %}
+<option value="{{ p.path }}"{% if p.path == chosen %} selected{% endif %}>{{ p.label }}{% if not p.present %} (not connected){% endif %}</option>
+{% endfor %}
+{% endmacro %}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+{% if no_ports %}<p class="warning">No USB serial port is plugged in. Plug in the radio's cable and open this page again.</p>{% endif %}
+
+<form method="post" action="/initialize/save" class="form">
+  <label class="field">Transceiver model
+    <select name="model">
+      {% for m in models %}
+      <option value="{{ m.id }}"{% if model and m.id == model.id %} selected{% endif %}>{{ m.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+
+  <label class="field">Radio (CAT) USB port
+    <select name="radio_port">
+      {% if not cat_listed %}
+      <option value="" selected>choose the radio's port</option>
+      {% endif %}
+      {{ port_options(cat) }}
+    </select>
+  </label>
+  {% if not cat_listed %}<p class="warning">A radio port must be chosen before the settings can be saved.</p>{% endif %}
+  {% if present %}<p class="hint">The USB serial ports plugged in now: {% for p in present %}{{ p.label }}{{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
+
+  <label class="field">Baud rate
+    <select name="baud">
+      {% for b in bauds %}
+      <option value="{{ b }}"{% if b == baud %} selected{% endif %}>{{ b }}</option>
+      {% endfor %}
+    </select>
+  </label>
+
+  {# The page is the IC-705 emulator's: it is shown only once the emulator is built. #}
+  <label class="field">GPS USB port
+    <select name="gps_port">
+      <option value="none"{% if gps == "none" %} selected{% endif %}>none</option>
+      {{ port_options(gps) }}
+    </select>
+  </label>
+
+  <button class="btn plain small" formaction="/initialize/find" formnovalidate>Find the ports for me</button>
+  <p class="hint">Opens each port to see which one answers as a radio and which sends GPS. It works only in standby (both modes off on the Main page). Put the radio on a dummy load first: opening a port can key a radio for a moment.</p>
+
+  <div><button class="btn"{{ " disabled" if no_ports }}>Save</button></div>
+  <p class="note">Saving restarts the mode that is running, so it picks up the new ports. No reboot. While nothing holds the radio, the card asks it to identify itself on the chosen port and says whether it answered.</p>
+</form>
+
+{% endblock %}

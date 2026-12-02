@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="box">
+  <h2>{{ title }}</h2>
+  <p>{{ text }}</p>
+  <form method="post" class="row">
+    {% for name, value in fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}<input type="hidden" name="confirm" value="yes">
+    <button class="btn">{{ button }}</button>
+    <a class="btn plain" href="{{ back }}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

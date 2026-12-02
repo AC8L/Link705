@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# image/build-image.sh [--out DIR] [--work DIR] [--release YYYY-MM-DD --sha256 HEX]
+#                      [--wifi-country CC] [--hostname NAME]
+#
+# Builds the Link705 SD card image: the stock Raspberry Pi OS Lite (64-bit)
+# image from downloads.raspberrypi.com, with scripts/install-card.sh run inside
+# it (--no-live: files, packages, users and units, nothing that needs a running
+# system), packed again as a .img.xz that Raspberry Pi Imager can write.
+#
+# Run as root on Linux, from a checkout where "make build" has been run (the
+# programs in bin/linux-arm64/), or with image/docker-build.sh, which needs
+# only Docker. On an arm64 machine (the GitHub runner ubuntu-24.04-arm, an
+# Apple Silicon Mac, a Raspberry Pi 4/5) the image's programs run natively;
+# on x86-64 it needs qemu-user-static with binfmt_misc registered for aarch64
+# (docker-build.sh registers it).
+#
+# What the image does differently from a card set up with make card-install:
+# its first boot stays writable with cloud-init on, so that the stock first
+# boot and Raspberry Pi Imager's settings (user, SSH key, Wi-Fi, country) can
+# do their work; link705-firstboot then makes the card read-only and restarts
+# it (image/link705-firstboot.sh). The image contains no qFT8: qFT8 is
+# installed from the card's qFT8 page.
+#
+# Writes <out>/link705-<VERSION>-raspios-<release>-arm64.img.xz and a .sha256
+# beside it. The downloaded image is kept in <work> and reused if its checksum
+# still matches.
+# Exit 0 done, 1 failed, 2 refused arguments.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+src=$(cd "$here/.." && pwd)
+# shellcheck source=base-image.conf
+. "$here/base-image.conf"
+
+out="$src/dist"; work="$src/.image-work"
+release=$RPIOS_RELEASE; sha256=$RPIOS_SHA256; release_given=no; sha_given=no
+wifi_country=US; host_name=link705
+# Room added to the system partition for the packages install-card.sh adds.
+# The card grows to the whole SD card at its first boot anyway.
+GROW=1G
+
+usage() {
+  echo "usage: build-image.sh [--out DIR] [--work DIR] [--release YYYY-MM-DD --sha256 HEX] [--wifi-country CC] [--hostname NAME]" >&2
+  exit 2
+}
+refuse() { echo "build-image: $1" >&2; exit 2; }
+die() { echo "build-image: $1" >&2; exit 1; }
+say() { echo; echo "== $*"; }
+
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] && [ -n "$2" ] || usage
+  case "$1" in
+    --out) out=$2 ;;
+    --work) work=$2 ;;
+    --release) release=$2; release_given=yes ;;
+    --sha256) sha256=$2; sha_given=yes ;;
+    --wifi-country) wifi_country=$2 ;;
+    --hostname) host_name=$2 ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+# A release other than the pinned one must come with its own checksum.
+[ "$release_given" = "$sha_given" ] || [ "$release" = "$RPIOS_RELEASE" ] ||
+  refuse "--release and --sha256 go together"
+case "$release" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) refuse "--release is not YYYY-MM-DD: $release" ;; esac
+[[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || refuse "--sha256 is not 64 lower-case hexadecimal digits"
+[[ "$wifi_country" =~ ^[A-Z]{2}$ ]] || refuse "--wifi-country is not two capital letters (ISO 3166, e.g. US, DE, GB): $wifi_country"
+[[ "$host_name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || refuse "--hostname is not a valid host name: $host_name"
+
+[ "$(uname -s)" = Linux ] || die "runs on Linux only"
+[ "$(id -u)" -eq 0 ] || die "run as root (sudo $0)"
+for t in curl sha256sum xz losetup partx parted e2fsck resize2fs mount umount chroot findmnt truncate; do
+  command -v "$t" >/dev/null || die "$t is missing"
+done
+for f in VERSION bin/linux-arm64/link705d bin/linux-arm64/benchprobe scripts/install-card.sh; do
+  [ -f "$src/$f" ] || die "$src/$f is missing (run make build first)"
+done
+version=$(tr -d '[:space:]' < "$src/VERSION")
+commit=$(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+
+base="$release-raspios-trixie-arm64-lite"
+url="https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-$release/$base.img.xz"
+name="link705-$version-raspios-$release-arm64"
+img="$work/$name.img"
+mnt="$work/mnt"
+mkdir -p "$work" "$out"
+
+boot_loop=''; root_loop=''
+cleanup() {
+  local rc=$?
+  set +e
+  if mountpoint -q "$mnt" 2>/dev/null; then umount -R "$mnt" || umount -R -l "$mnt"; fi
+  [ -z "$boot_loop" ] || losetup -d "$boot_loop"
+  [ -z "$root_loop" ] || losetup -d "$root_loop"
+  [ "$rc" -eq 0 ] || echo "build-image: FAILED (exit $rc)" >&2
+  exit "$rc"
+}
+trap cleanup EXIT
+
+say "stock image: Raspberry Pi OS Lite $release (64-bit)"
+if [ -f "$work/$base.img.xz" ] && echo "$sha256  $work/$base.img.xz" | sha256sum -c --status; then
+  echo "already downloaded: $work/$base.img.xz"
+else
+  curl -fL --retry 3 -o "$work/$base.img.xz.part" "$url"
+  mv -f "$work/$base.img.xz.part" "$work/$base.img.xz"
+  echo "$sha256  $work/$base.img.xz" | sha256sum -c - || die "the downloaded image does not match its SHA-256; refused"
+fi
+
+say "unpacking and growing the system partition by $GROW"
+xz -dc "$work/$base.img.xz" > "$img"
+truncate -s "+$GROW" "$img"
+parted -s "$img" resizepart 2 100%
+# part_loop <n>: a loop device over partition n of the image alone. Found by
+# its offset, not with losetup -P, whose partition devices need udev (a
+# container has none).
+part_loop() {
+  local start sectors
+  read -r start sectors < <(partx -g -o START,SECTORS -n "$1" "$img") || die "no partition $1 in $img"
+  losetup -f --show -o $((start * 512)) --sizelimit $((sectors * 512)) "$img"
+}
+boot_loop=$(part_loop 1)
+root_loop=$(part_loop 2)
+e2fsck -f -y "$root_loop" || [ $? -le 1 ] || die "e2fsck failed on the system partition"
+resize2fs "$root_loop"
+
+say "mounting"
+mkdir -p "$mnt"
+mount "$root_loop" "$mnt"
+mount "$boot_loop" "$mnt/boot/firmware"
+chroot "$mnt" /bin/true 2>/dev/null ||
+  die "cannot run the image's arm64 programs here: on x86-64, register qemu for aarch64 (apt-get install qemu-user-static binfmt-support, or use image/docker-build.sh)"
+mount -t proc proc "$mnt/proc"
+mount -t sysfs sysfs "$mnt/sys"
+mount --bind /dev "$mnt/dev"
+mount --bind /dev/pts "$mnt/dev/pts"
+# /run in memory, as on a booted card. install-card.sh makes /etc/resolv.conf
+# a link to NetworkManager's copy in /run; that copy is given the build
+# machine's name servers so that apt-get can reach the mirrors.
+mount -t tmpfs -o mode=0755 tmpfs "$mnt/run"
+mkdir -p "$mnt/run/NetworkManager"
+if [ -s /run/systemd/resolve/resolv.conf ]; then
+  cp /run/systemd/resolve/resolv.conf "$mnt/run/NetworkManager/resolv.conf"
+else
+  cp -L /etc/resolv.conf "$mnt/run/NetworkManager/resolv.conf"
+fi
+# The image's own /etc/resolv.conf is left alone: install-card.sh keeps it as
+# resolv.conf.link705-orig, and the build machine's name servers must not end
+# up in it. Nothing inside the image looks a name up before that link exists.
+# The machine's identity must stay as shipped (empty), so that every card
+# makes its own at its first boot.
+cp -a "$mnt/etc/machine-id" "$work/machine-id.stock" 2>/dev/null || :
+# No service is started by a package installed inside the image.
+printf '#!/bin/sh\nexit 101\n' > "$mnt/usr/sbin/policy-rc.d"
+chmod 755 "$mnt/usr/sbin/policy-rc.d"
+
+say "installing Link705 $version ($commit) with scripts/install-card.sh --no-live"
+stage=/var/tmp/link705-install
+rm -rf "$mnt$stage"
+mkdir -p "$mnt$stage/bin" "$mnt$stage/web" "$mnt$stage/scripts"
+cp -a "$src"/bin/linux-arm64/. "$mnt$stage/bin/"
+cp -a "$src/deploy" "$mnt$stage/deploy"
+cp -a "$src/web/link705web" "$mnt$stage/web/link705web"
+find "$mnt$stage/web" \( -name __pycache__ -o -name .pytest_cache \) -prune -exec rm -rf {} +
+cp -a "$src/VERSION" "$mnt$stage/VERSION"
+for f in install-card.sh install-qft8.sh bridge-env-update.sh watch-cat.sh; do
+  cp -a "$src/scripts/$f" "$mnt$stage/scripts/$f"
+done
+chroot "$mnt" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
+  bash "$stage/scripts/install-card.sh" --no-live
+
+say "first boot"
+# install-card.sh made fstab read-only and switched cloud-init off. On the
+# image both wait for the first boot (link705-firstboot.sh): the stock first
+# boot rewrites fstab (new partition ids) and needs cloud-init for Imager's
+# settings.
+if [ -e "$mnt/etc/fstab.link705-orig" ]; then
+  mv -f "$mnt/etc/fstab.link705-orig" "$mnt/etc/fstab"
+  echo "fstab: back to the stock one; read-only from the second boot"
+fi
+rm -f "$mnt/etc/cloud/cloud-init.disabled"
+install -m 755 "$here/link705-firstboot.sh" "$mnt/usr/local/lib/link705/firstboot"
+install -m 644 "$here/link705-firstboot.service" "$mnt/etc/systemd/system/link705-firstboot.service"
+chroot "$mnt" systemctl enable link705-firstboot.service
+: > "$mnt/etc/link705/firstboot-pending"
+install -d -m 755 "$mnt/etc/systemd/system/link705-net.service.d"
+install -m 644 "$here/link705-net-wifi.conf" "$mnt/etc/systemd/system/link705-net.service.d/link705-image.conf"
+
+say "Wi-Fi country $wifi_country, host name $host_name"
+cmdline="$mnt/boot/firmware/cmdline.txt"
+if grep -q 'cfg80211.ieee80211_regdom=' "$cmdline"; then
+  sed -i "s/cfg80211\.ieee80211_regdom=[A-Z]*/cfg80211.ieee80211_regdom=$wifi_country/" "$cmdline"
+else
+  sed -i "1s/\$/ cfg80211.ieee80211_regdom=$wifi_country/" "$cmdline"
+fi
+# The blocked state Raspberry Pi OS restores until a country is set.
+for f in "$mnt"/var/lib/systemd/rfkill/*:wlan; do
+  [ -e "$f" ] && echo 0 > "$f"
+done
+echo "$host_name" > "$mnt/etc/hostname"
+if grep -q '^127\.0\.1\.1' "$mnt/etc/hosts"; then
+  sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$host_name/" "$mnt/etc/hosts"
+else
+  printf '127.0.1.1\t%s\n' "$host_name" >> "$mnt/etc/hosts"
+fi
+
+say "tidying up"
+printf '%s\n' "link705=$version" "commit=$commit" "raspios=$release" \
+  "wifi_country=$wifi_country" "built=$(date -u +%Y-%m-%dT%H:%MZ)" > "$mnt/usr/local/share/link705/image-info"
+chmod 644 "$mnt/usr/local/share/link705/image-info"
+rm -rf "$mnt$stage" "$mnt/usr/sbin/policy-rc.d"
+chroot "$mnt" apt-get clean
+rm -rf "$mnt"/var/lib/apt/lists/* "$mnt"/var/cache/debconf/*-old
+[ ! -e "$work/machine-id.stock" ] || cp -a "$work/machine-id.stock" "$mnt/etc/machine-id"
+find "$mnt/root" -maxdepth 1 -name .bash_history -delete
+umount -R "$mnt"
+e2fsck -f -y "$root_loop" || [ $? -le 1 ] || die "e2fsck failed on the finished system partition"
+losetup -d "$root_loop"; root_loop=''
+losetup -d "$boot_loop"; boot_loop=''
+
+say "packing"
+xz -T0 -6 -c "$img" > "$out/$name.img.xz.part"
+mv -f "$out/$name.img.xz.part" "$out/$name.img.xz"
+rm -f "$img"
+(cd "$out" && sha256sum "$name.img.xz" > "$name.img.xz.sha256")
+cat "$out/$name.img.xz.sha256"
+echo "built $out/$name.img.xz"

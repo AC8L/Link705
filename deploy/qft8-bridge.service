@@ -1,0 +1,54 @@
+[Unit]
+Description=qFT8 bridge: the radios plugged into the card, for qFT8 on the phone
+Wants=network-online.target
+After=network-online.target
+# The bridge and the IC-705 emulator never hold the radio together:
+# starting either one stops the other.
+Conflicts=link705d.service
+
+[Service]
+User=qft8
+# The bridge's settings, then a password of one's own (bridge-password set)
+# if there is one. qFT8 does not keep a password it is given, so it is given
+# at every start. systemd reads that root-only file before it becomes the
+# user qft8; the launcher passes it on to qFT8 in its environment.
+EnvironmentFile=/etc/link705/qft8-bridge.env
+EnvironmentFile=-/etc/link705/bridge-password.env
+# The bridge needs no radio settings: it passes every radio that is plugged
+# in through to the phone. A card whose settings file names a radio the card
+# looks after (its return-to-receive command QFT8_RX_COMMAND, RX; on the
+# TX-500MP, with the port and the baud rate) has that command sent to it
+# both after every stop and before every start, so that the radio is never
+# left transmitting when the bridge dies. Both are needed: when every process
+# of the unit is killed at once (systemctl kill -s KILL), the ExecStopPost
+# command is killed too, and only the ExecStartPre of the automatic restart,
+# two seconds later, reaches the radio. With no RX command, nothing is sent
+# to any port. bridge-radio runs the same benchprobe and amixer commands as
+# this unit did itself before 2026-12-01, with the same arguments, and
+# leaves out a command whose keys are empty.
+#
+# The precheck comes first and is the one command here that can stop a start:
+# without the settings file or qFT8, or, when the settings name an RX
+# command, without its port, baud rate or benchprobe, the bridge does not
+# run at all. A failure of any other command (cable out, radio off, no such
+# sound card) is ignored.
+ExecStartPre=/usr/local/lib/link705/bridge-precheck
+ExecStartPre=-/usr/local/lib/link705/bridge-radio rx
+# Transmit audio level (the sound card's level control), then the receive
+# audio level (its capture control; "capture" leaves the control's playback
+# side alone), when the settings name the sound card and its controls.
+ExecStartPre=-/usr/local/lib/link705/bridge-radio transmit-level
+ExecStartPre=-/usr/local/lib/link705/bridge-radio receive-level
+# Then, for any sound device: the receive level of a USB sound device that
+# is at zero is raised to 100 % (a fresh card's LiNK500MP sound chip comes up
+# that way, and the bridge then receives nothing).
+ExecStartPre=-/usr/local/lib/link705/bridge-levels
+ExecStart=/usr/local/lib/link705/qft8-bridge-run
+ExecStopPost=-/usr/local/lib/link705/bridge-radio rx
+# Restart after any exit, clean or not, so every death is followed by the
+# return to receive above. "systemctl stop" and "make use-link705d" still stop it.
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

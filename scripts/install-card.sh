@@ -1,0 +1,625 @@
+#!/usr/bin/env bash
+# install-card.sh [--root DIR] [--files-only | --no-live]
+#
+# Turns a stock Raspberry Pi OS Lite (64-bit) card into a Link-705 card, or
+# brings one up to date. Run as root (sudo) from the directory that
+# "make card-install" fills: bin/ (link705d, benchprobe), deploy/,
+# web/link705web/ and scripts/. Safe to run again: the settings, the saved
+# networks, the card's own network as its owner saved it, the chosen mode,
+# qFT8 and the bridge's password are all kept.
+#
+# Three parts, so that an image build can run the first two where nothing is
+# running:
+#   files   puts the files in place; needs nothing running
+#   system  packages, users, ownership, units switched on and off
+#   live    tells the running system: systemd, NetworkManager, the sound
+#           card, the web pages and a running bridge
+# --files-only runs the first, --no-live the first two. --root DIR puts the
+# files under DIR instead of / (with --files-only only; the tests use it).
+#
+# On the running card (no --root) the installer holds the card as any helper
+# does, with card_open and card_close from the card-lib.sh it brings along: a
+# read-only card (a second run) is writable for the run, a page action during
+# the run neither closes the card under the installer nor has it closed under
+# itself, and the last one to close puts it back. The helpers it runs open
+# and close the card under that hold as usual. With --files-only --root
+# nothing may look at or remount the running system, so the helpers are told
+# the card is held (LINK705_CARD_HELD=1). The read-only card itself takes
+# effect at the next reboot.
+#
+# The live part runs every step even when one before it failed, says each
+# failure, and the exit is non-zero if any failed.
+#
+# For the tests only: LINK705_ROOT puts every path of every part under a
+# stand-in, and LINK705_RUN replaces /run/link705, as for the helpers.
+# LINK705_ROOT without --root is refused unless LINK705_INSTALL_TEST=1 says
+# a test is running.
+# Exit 0 done, 1 failed, 2 refused arguments (nothing done).
+set -euo pipefail
+
+# Whether the qFT8 bridge needs a sound server (PipeWire) running as its
+# user, qft8. It does not: the bench (2026-12-01) ran the 64-bit bridge with
+# none, and the phone received and transmitted. So the sound server's
+# packages are not installed, and linger for qft8 is switched off, so that a
+# card set up earlier loses that user's manager and sound server. On a running
+# card, switching linger off normally stops that user manager (and the sound
+# server under it) at once, not only at the next boot. Nothing is uninstalled.
+#
+# No other user runs one either. The login user keeps its linger (Raspberry
+# Pi Connect needs it), and on a card set up earlier its own PipeWire and
+# WirePlumber manage the radio's sound card too: WirePlumber cannot save its
+# state on the read-only card, and puts its own level on the transmit control
+# at a later start (40 %, measured as 0 W, docs/bench-results.md 2026-11-29).
+# So PipeWire and WirePlumber are masked for every user (SOUND_UNITS), and
+# the ones running now are stopped in each running user manager
+# (systemctl --user -M <user>@) and then ended by name (SOUND_PROGRAMS);
+# ending the login user's session would end the installer's own.
+SOUND_SERVER_NEEDED=no
+SOUND_UNITS="pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service"
+SOUND_PROGRAMS="wireplumber pipewire-pulse pipewire"
+# The same units as each running user manager knows them, the sockets first:
+# stopped there, a socket cannot start them again before the reboot.
+SOUND_USER_UNITS="pipewire.socket pipewire-pulse.socket wireplumber.service pipewire-pulse.service pipewire.service"
+
+# The card's own network's fixed UUID (deploy/helpers/wifi.sh writes it). A
+# file with this line was written by wifi itself and is the owner's.
+AP_UUID=1f70507a-0705-4a05-8705-a00000000705
+
+# The units the files part installs, and the ones the system part enables.
+# Neither mode (qft8-bridge, link705d) is enabled or disabled here: a new card
+# starts in standby, and a card with a mode chosen keeps it. The qFT8
+# download (link705-qft8-fetch) and removal (link705-qft8-remove) are
+# installed but not enabled: the buttons on the qFT8 page start them, and the
+# installer never starts either.
+UNITS="qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove"
+ENABLED_UNITS="link705-web link705-net"
+
+# The packages the system part makes sure of.
+# dnsmasq-base hands out addresses on the card's own network, avahi-daemon
+# answers for link705.local, and curl fetches qFT8.
+PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon"
+SOUND_PACKAGES="pipewire-audio pulseaudio-utils"
+
+usage() { echo "install-card: usage: install-card.sh [--root DIR] [--files-only | --no-live]" >&2; exit 2; }
+refuse() { echo "install-card: $1" >&2; exit 2; }
+die() { echo "install-card: $1" >&2; exit 1; }
+
+R=''; root_given=no; parts=all
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root)
+      [ $# -ge 2 ] && [ -n "$2" ] || usage
+      [ -d "$2" ] || refuse "--root: no such directory: $2"
+      R=$(cd "$2" && pwd); root_given=yes
+      [ "$R" != / ] || R=''
+      shift 2 ;;
+    --files-only|--no-live)
+      [ "$parts" = all ] || refuse "give one of --files-only and --no-live, not both"
+      parts=${1#--}; shift ;;
+    *) usage ;;
+  esac
+done
+# Packages, users and services belong to the running system, never to a
+# directory, so --root goes with --files-only only.
+[ "$root_given" = no ] || [ "$parts" = files-only ] || refuse "--root needs --files-only"
+# LINK705_ROOT moves every path of a run on the running system somewhere
+# else: only the tests do that.
+if [ "$root_given" = no ] && [ -n "${LINK705_ROOT:-}" ] && [ "${LINK705_INSTALL_TEST:-}" != 1 ]; then
+  refuse "LINK705_ROOT is set ($LINK705_ROOT); unset it, or give --files-only --root DIR"
+fi
+if [ "$root_given" = no ] && [ "$(id -u)" -ne 0 ]; then
+  die "run as root (sudo bash scripts/install-card.sh)"
+fi
+if [ "$root_given" = no ]; then
+  R=${LINK705_ROOT:-}
+fi
+run=${LINK705_RUN:-$R/run/link705}
+
+src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/bridge-name.sh web/link705web/app.py \
+  scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
+  [ -f "$src/$f" ] || die "$src/$f is missing: run this from the directory make card-install fills"
+done
+
+lib="$R/usr/local/lib/link705"
+share="$R/usr/local/share/link705"
+web="$R/opt/link705/web"
+settings="$R/etc/link705/qft8-bridge.env"
+config="$R/etc/link705/config.json"
+sudo_rule="$R/etc/sudoers.d/link705-web"
+# The rule waits under a name sudo ignores (it holds a dot) until visudo has
+# passed it: a file in /etc/sudoers.d that sudo cannot read breaks sudo for
+# everyone.
+sudo_pending="$sudo_rule.unchecked"
+tmpfiles="$R/etc/tmpfiles.d/link705.conf"
+swap_conf="$R/etc/rpi/swap.conf"
+swap_dropin="$R/etc/rpi/swap.conf.d/link705.conf"
+swap_file="$R/var/swap"
+ap_file="$R/etc/NetworkManager/system-connections/link705-ap.nmconnection"
+fstab="$R/etc/fstab"
+resolv="$R/etc/resolv.conf"
+cloud_dir="$R/etc/cloud"
+cloud_off="$cloud_dir/cloud-init.disabled"
+
+tmpd=$(mktemp -d)
+held=no; finished=no
+# finish: runs once, on every way out (also when killed): remove the scratch
+# directory and release the hold on the card. A close that fails is said
+# loudly and makes the exit non-zero.
+finish() {
+  local rc=$? users
+  trap '' INT TERM HUP
+  [ "$finished" = no ] || return 0
+  finished=yes
+  rm -rf "$tmpd"
+  if [ "$held" = yes ]; then
+    held=no
+    if card_close; then
+      users=$(_card_users)
+      if [ "$users" -gt 0 ]; then
+        {
+          echo
+          echo "!!! A helper is still using the card: it stays writable until that helper is"
+          echo "!!! done (it then makes the card read-only) or the card reboots."
+          echo
+        } >&2
+      elif [ "$(cat "$run/card.was" 2>/dev/null)" = ro ]; then
+        echo "The card is read-only again."
+      fi
+    else
+      {
+        echo
+        echo "!!! install-card: the card could NOT be made read-only again; it stays writable until the next reboot."
+        echo
+      } >&2
+      [ "$rc" -ne 0 ] || rc=1
+    fi
+  fi
+  [ "$rc" -eq 0 ] || echo "install-card: FAILED (exit $rc); see the messages above" >&2
+  exit "$rc"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+if [ "$root_given" = yes ]; then
+  # Files into a directory: nothing may call findmnt or mount.
+  export LINK705_CARD_HELD=1
+else
+  # The running card: an ordinary hold, as any helper takes. The hold is
+  # counted before the open, so that a signal during it still ends in the
+  # close (card_open takes it back if the open fails).
+  unset LINK705_CARD_HELD
+  export LINK705_RUN="$run"
+  . "$src/deploy/helpers/card-lib.sh"
+  held=yes
+  card_open || die "cannot make the card writable"
+  [ "$(cat "$run/card.was" 2>/dev/null)" != ro ] || echo "The card was read-only: writable for this run."
+fi
+
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+updated=0; kept=0
+# put <source> <target> <mode>: install a file, unless the target already
+# holds the same content with the same mode.
+put() {
+  local s=$1 t=$2 m=$3
+  if [ -f "$t" ] && [ ! -L "$t" ] && cmp -s "$s" "$t" && [ "$(mode_of "$t")" = "$m" ]; then
+    kept=$((kept + 1)); return 0
+  fi
+  [ -d "$(dirname "$t")" ] || install -d -m 755 "$(dirname "$t")"
+  install -m "$m" "$s" "$t"
+  updated=$((updated + 1))
+}
+
+# dir <path> <mode>: a directory with that mode.
+dir() {
+  [ -d "$1" ] || install -d -m "$2" "$1"
+  [ "$(mode_of "$1")" = "$2" ] || chmod "$2" "$1"
+}
+
+files_part() {
+  echo "== files"
+  local f b name
+
+  for f in "$src"/bin/*; do put "$f" "$R/usr/local/bin/$(basename "$f")" 755; done
+
+  # Every helper, so one added later needs no change here.
+  dir "$lib" 755
+  for f in "$src"/deploy/helpers/*; do
+    b=$(basename "$f")
+    case "$b" in
+      card-lib.sh) put "$f" "$lib/card-lib.sh" 644 ;;
+      *.sh|*.py) put "$f" "$lib/${b%.*}" 755 ;;
+      *) die "deploy/helpers/$b is neither .sh nor .py" ;;
+    esac
+  done
+  put "$src/deploy/qft8-bridge-run.sh" "$lib/qft8-bridge-run" 755
+  put "$src/deploy/bridge-name.sh" "$lib/bridge-name-default" 755
+  put "$src/deploy/qft8-bridge-precheck.sh" "$lib/bridge-precheck" 755
+  put "$src/deploy/qft8-bridge-radio.sh" "$lib/bridge-radio" 755
+  put "$src/deploy/qft8-bridge-levels.sh" "$lib/bridge-levels" 755
+  put "$src/scripts/install-qft8.sh" "$lib/install-qft8" 755
+  put "$src/scripts/bridge-env-update.sh" "$lib/bridge-env-update" 755
+  put "$src/scripts/watch-cat.sh" "$lib/watch-cat" 755
+  put "$src/deploy/remount.sh" "$R/usr/local/sbin/remount" 755
+
+  dir "$share" 755
+  dir "$share/radios" 755
+  for f in "$src"/deploy/radios/*; do put "$f" "$share/radios/$(basename "$f")" 644; done
+  # The two settings examples stay on the card as the factory copies, which
+  # factory-reset puts back.
+  for name in qft8.sha256 qft8.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json; do
+    put "$src/deploy/$name" "$share/$name" 644
+  done
+  # The card's version (the repository's VERSION), shown at the bottom of the pages.
+  put "$src/VERSION" "$share/version" 644
+
+  # The web program: web/link705web only, without what Python or pytest left
+  # behind. Files no longer shipped are removed; the system part compiles it.
+  dir "$R/opt/link705" 755
+  dir "$web" 755
+  dir "$web/link705web" 755
+  (cd "$src/web/link705web" && find . \( -name __pycache__ -o -name .pytest_cache \) -prune -o -type d -print) |
+    while IFS= read -r f; do dir "$web/link705web/${f#./}" 755; done
+  while IFS= read -r f; do
+    put "$src/web/link705web/$f" "$web/link705web/${f#./}" 644
+  done < <(cd "$src/web/link705web" && find . \( -name __pycache__ -o -name .pytest_cache \) -prune -o -type f -print)
+  while IFS= read -r f; do
+    [ -e "$src/web/link705web/$f" ] || { rm -f "$web/link705web/$f"; echo "removed $web/link705web/${f#./}"; }
+  done < <(cd "$web/link705web" && find . -name __pycache__ -prune -o -type f -print)
+
+  for name in $UNITS; do put "$src/deploy/$name.service" "$R/etc/systemd/system/$name.service" 644; done
+
+  [ -d "$R/etc/sudoers.d" ] || install -d -m 750 "$R/etc/sudoers.d"
+  put "$src/deploy/link705-web.sudoers" "$sudo_pending" 440
+
+  printf '%s\n' '# The run directory of the Link-705 helpers. Made by install-card.sh.' \
+    'd /run/link705 0755 root root -' > "$tmpd/link705.conf"
+  put "$tmpd/link705.conf" "$tmpfiles" 644
+
+  dir "$R/var/lib/link705" 755
+  dir "$R/var/lib/link705/staging" 755
+  echo "files: $updated installed or updated, $kept already up to date"
+
+  # The settings: made once and then kept. bridge-env-update also adds the
+  # keys a newer example has, before the live part restarts a running bridge
+  # whose pre-start check needs them.
+  dir "$R/etc/link705" 755
+  if [ -e "$config" ]; then
+    echo "kept $config"
+  else
+    install -m 640 "$src/deploy/config.example.json" "$config"
+    echo "made $config from the example"
+  fi
+  bash "$lib/bridge-env-update" "$settings" "$src/deploy/qft8-bridge.env.example" "$config"
+  [ "$(mode_of "$settings")" = 644 ] || chmod 644 "$settings"
+
+  # The card's own network. A file with the fixed UUID line is the owner's
+  # (wifi ap-save) and is kept; anything else is replaced by the shipped one.
+  # A kept file from before pmf=1 gains that line after key-mgmt=wpa-psk (with
+  # protected management frames on, an iPhone cannot join); nothing else in it
+  # changes.
+  if [ -f "$ap_file" ] && grep -q -x "uuid=$AP_UUID" "$ap_file"; then
+    if grep -q -x 'pmf=1' "$ap_file"; then
+      echo "kept the card's own network ($ap_file)"
+    elif grep -q -x 'key-mgmt=wpa-psk' "$ap_file"; then
+      ap_tmp=$(mktemp "$ap_file.XXXXXX") || die "could not write next to $ap_file"
+      if awk '{ print } !added && $0 == "key-mgmt=wpa-psk" { print "pmf=1"; added = 1 }' "$ap_file" > "$ap_tmp" &&
+        chmod 600 "$ap_tmp" && mv -f "$ap_tmp" "$ap_file"; then
+        echo "kept the card's own network ($ap_file), with pmf=1 added so that phones can join it"
+      else
+        rm -f "$ap_tmp"
+        die "could not add pmf=1 to $ap_file"
+      fi
+    else
+      echo "kept the card's own network ($ap_file); it has no key-mgmt=wpa-psk line, so pmf=1 was not added"
+    fi
+  else
+    LINK705_ROOT="$R" LINK705_LIB="$lib" LINK705_RUN="$run" bash "$lib/wifi" ap-default </dev/null ||
+      die "could not write the card's own network"
+    echo "wrote the card's own network as shipped: Link-705"
+  fi
+
+  # The name servers. NetworkManager writes /etc/resolv.conf as a plain file,
+  # which it cannot do on a read-only card, and it always writes its own copy
+  # in /run as well: a link to that copy follows the network the card is on.
+  # A link that is there already, wherever it points, is someone's choice.
+  if [ -L "$resolv" ]; then
+    echo "kept $resolv: a link already"
+  else
+    [ ! -e "$resolv" ] || [ -e "$resolv.link705-orig" ] || cp -p "$resolv" "$resolv.link705-orig"
+    rm -f "$resolv.link705-new"
+    ln -s /run/NetworkManager/resolv.conf "$resolv.link705-new"
+    mv -f "$resolv.link705-new" "$resolv"
+    echo "made $resolv a link to NetworkManager's copy in /run (the original is $resolv.link705-orig)"
+  fi
+
+  # The read-only card, from the next boot on.
+  fstab_result=refused
+  if bash "$lib/readonly-fstab" "$fstab" "$share/readonly-extras.conf" > "$tmpd/fstab" 2> "$tmpd/fstab.err"; then
+    if cmp -s "$tmpd/fstab" "$fstab"; then
+      fstab_result=kept
+      echo "kept $fstab: already set up for a read-only card"
+    else
+      [ -e "$fstab.link705-orig" ] || cp -p "$fstab" "$fstab.link705-orig"
+      install -m "$(mode_of "$fstab")" "$tmpd/fstab" "$fstab.link705-new"
+      sync
+      mv "$fstab.link705-new" "$fstab"
+      fstab_result=changed
+      echo "set up $fstab for a read-only card (the original is $fstab.link705-orig)"
+    fi
+  else
+    {
+      echo
+      echo "!!! WARNING: $fstab was NOT changed: readonly-fstab refused it:"
+      sed 's/^/!!!   /' "$tmpd/fstab.err"
+      echo "!!! The card will stay writable after a reboot. Everything else is installed."
+      echo
+    } >&2
+  fi
+
+  # Swap. rpi-swap (where the system has it: /etc/rpi/swap.conf) backs its
+  # compressed swap in memory with a file on the card, /var/swap, and writes
+  # to it: Mechanism=zram keeps it in memory only. The file is in use until
+  # the next boot; removing it now frees the space then.
+  if [ -e "$swap_conf" ]; then
+    dir "$(dirname "$swap_dropin")" 755
+    printf '%s\n' '[Main]' 'Mechanism=zram' > "$tmpd/swap.conf"
+    if [ -f "$swap_dropin" ] && cmp -s "$tmpd/swap.conf" "$swap_dropin" && [ "$(mode_of "$swap_dropin")" = 644 ]; then
+      echo "kept $swap_dropin: swap in memory only"
+    else
+      put "$tmpd/swap.conf" "$swap_dropin" 644
+      echo "wrote $swap_dropin: swap in memory only from the next boot"
+    fi
+    if [ -e "$swap_file" ]; then
+      rm -f "$swap_file" || die "could not remove the swap file $swap_file"
+      echo "removed the swap file $swap_file (its space is free after the next boot)"
+    fi
+  fi
+
+  # cloud-init. Raspberry Pi Imager uses it for the first boot; afterwards it
+  # has nothing to do, and on a read-only card it fails at every boot, unable
+  # to write its state. Its own switch is an empty file.
+  if [ -d "$cloud_dir" ]; then
+    if [ -e "$cloud_off" ]; then
+      echo "kept $cloud_off: cloud-init stays off"
+    else
+      : > "$cloud_off"
+      chmod 644 "$cloud_off"
+      echo "made $cloud_off: cloud-init is off from the next boot"
+    fi
+  fi
+}
+
+# unit_exists <unit>: 0 if systemd knows the unit's file.
+unit_exists() { [ -n "$(systemctl list-unit-files --no-legend "$1" 2>/dev/null)" ]; }
+
+system_part() {
+  echo "== system"
+  local p u missing='' login_user="${SUDO_USER:-pi}"
+
+  # The sudo rule first, and live only once visudo has passed it. A refused
+  # one is removed; a rule checked by an earlier run stays as it was.
+  if ! visudo -cf "$sudo_pending" >/dev/null; then
+    rm -f "$sudo_pending"
+    die "visudo refused the new sudo rule; it has been removed and was never in force"
+  fi
+  mv -f "$sudo_pending" "$sudo_rule"
+  echo "checked the sudo rule with visudo; in force as $sudo_rule"
+
+  local packages="$PACKAGES"
+  [ "$SOUND_SERVER_NEEDED" = no ] || packages="$packages $SOUND_PACKAGES"
+  for p in $packages; do
+    dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || missing="$missing $p"
+  done
+  if [ -n "$missing" ]; then
+    apt-get update
+    # shellcheck disable=SC2086
+    DEBIAN_FRONTEND=noninteractive apt-get install -y $missing
+  else
+    echo "packages: all installed"
+  fi
+
+  if ! id link705 >/dev/null 2>&1; then
+    useradd --system --no-create-home --shell /usr/sbin/nologin link705
+    echo "created system user link705"
+  fi
+  usermod -aG dialout,audio link705
+  if [ "$login_user" != root ] && id "$login_user" >/dev/null 2>&1; then
+    usermod -aG dialout,audio "$login_user"
+  fi
+
+  # The qFT8 bridge runs as its own user. qFT8 unpacks itself into that user's
+  # home and keeps its password there. A sound server, were one needed, would
+  # run as that user with nobody logged in, hence a linger; none is, so the
+  # linger is switched off. Where no services run, the linger file is
+  # changed directly.
+  if ! id qft8 >/dev/null 2>&1; then
+    useradd --system --home-dir /var/lib/qft8 --create-home --shell /usr/sbin/nologin qft8
+    echo "created system user qft8"
+  fi
+  usermod -aG dialout,audio qft8
+  if [ "$SOUND_SERVER_NEEDED" = no ]; then
+    loginctl disable-linger qft8 2>/dev/null || rm -f "$R/var/lib/systemd/linger/qft8"
+    # shellcheck disable=SC2086
+    if systemctl --global mask $SOUND_UNITS; then
+      echo "PipeWire and WirePlumber masked for every user: no sound server starts on this card"
+    else
+      echo "install-card: could not mask PipeWire and WirePlumber for every user; a user's own sound server may still start" >&2
+    fi
+  else
+    loginctl enable-linger qft8 2>/dev/null || { install -d -m 755 "$R/var/lib/systemd/linger" && touch "$R/var/lib/systemd/linger/qft8"; }
+  fi
+
+  # The web pages' user: no login, no home, and no group that reaches the
+  # serial ports, the sound card or sudo. Root only through the sudo rule.
+  if ! id link705web >/dev/null 2>&1; then
+    useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin link705web
+    echo "created system user link705web"
+  fi
+  usermod -G '' link705web
+
+  for p in "$src"/bin/*; do chown root:root "$R/usr/local/bin/$(basename "$p")"; done
+  chown -R root:root "$lib" "$share" "$R/opt/link705" "$R/var/lib/link705"
+  chown root:root "$R/usr/local/sbin/remount" "$sudo_rule" "$tmpfiles"
+  for u in $UNITS; do chown root:root "$R/etc/systemd/system/$u.service"; done
+  chown root:root "$R/etc/link705" "$settings"
+  chmod 644 "$settings"
+  chown root:link705 "$config"
+  chmod 640 "$config"
+
+  # The card will be read-only: compile the web program now.
+  python3 -m compileall -q "$web"
+
+  for u in $ENABLED_UNITS; do systemctl enable "$u.service"; done
+  # An earlier install enabled the qFT8 download at every boot; it no longer
+  # runs by itself. Nothing to do on a card where it is not enabled.
+  if ! systemctl disable link705-qft8-fetch.service; then
+    echo "could not disable link705-qft8-fetch.service; it may still download qFT8 at boot" >&2
+  fi
+
+  # Periodic jobs that would write to a read-only card.
+  while IFS= read -r u || [ -n "$u" ]; do
+    u=${u#"${u%%[![:space:]]*}"}; u=${u%"${u##*[![:space:]]}"}
+    case "$u" in ''|'#'*) continue ;; esac
+    if unit_exists "$u"; then
+      systemctl disable "$u"
+      echo "switched off $u"
+    else
+      echo "no $u on this card: skipped"
+    fi
+  done < "$share/readonly-units.conf"
+
+  # A swap file on the card would be written all the time.
+  if unit_exists dphys-swapfile.service; then
+    systemctl disable dphys-swapfile.service
+    echo "switched off the swap file (dphys-swapfile)"
+  fi
+}
+
+# level_step: the transmit audio level and the receive (capture) level, set
+# and stored so that the sound card comes up with them after a reboot. The
+# bridge also sets both at every start, with the same commands. Only on a
+# card whose settings name the sound card (a radio the card looks after); a
+# fresh card names none, and its levels are left as they are.
+level_step() {
+  local card control level capture capture_level
+  get() { sed -n "s/^$1=//p" "$settings" | tail -n 1; }
+  card=$(get QFT8_SOUND_CARD); control=$(get QFT8_LEVEL_CONTROL); level=$(get QFT8_SPEAKER_LEVEL)
+  capture=$(get QFT8_CAPTURE_CONTROL); capture_level=$(get QFT8_CAPTURE_LEVEL)
+  if [ -z "$card" ]; then
+    echo "no sound card is named in $settings: sound levels left as they are"
+  elif [ -z "$control" ] || [ -z "$level" ]; then
+    echo "QFT8_LEVEL_CONTROL or QFT8_SPEAKER_LEVEL is empty in $settings: transmit and receive levels left as they are"
+  elif ! amixer -c "$card" sget "$control" >/dev/null 2>&1; then
+    echo "sound card $card not attached: transmit and receive levels not set now; the bridge sets them when it starts"
+  elif ! amixer -c "$card" -q sset "$control" "$level"; then
+    echo "install-card: could not set the $control level on $card" >&2
+  else
+    echo "sound card $card: $control set to $level"
+    if [ -z "$capture" ] || [ -z "$capture_level" ]; then
+      echo "QFT8_CAPTURE_CONTROL or QFT8_CAPTURE_LEVEL is missing or empty in $settings: receive level left as it is"
+    elif amixer -c "$card" -q sset "$capture" capture "$capture_level"; then
+      echo "sound card $card: $capture capture set to $capture_level"
+    else
+      echo "install-card: could not set the $capture capture level on $card" >&2
+    fi
+    if alsactl store "$card"; then
+      echo "sound card $card: levels stored"
+    else
+      echo "install-card: could not store the levels on $card" >&2
+    fi
+  fi
+}
+
+# end_sound_servers: the PipeWire and WirePlumber processes running now, of
+# every user, ended by name (see SOUND_SERVER_NEEDED). pkill exits 1 when
+# none was running. Never fatal: a failure is said and the install goes on.
+end_sound_servers() {
+  local p r d uid name
+  # Each user manager that runs (one per /run/user/<uid>, its user@<uid>
+  # service active) stops them itself.
+  for d in "$R/run/user"/*; do
+    [ -d "$d" ] || continue
+    uid=${d##*/}
+    case "$uid" in ''|*[!0-9]*) continue ;; esac
+    systemctl is-active --quiet "user@$uid.service" || continue
+    name=$(id -nu "$uid" 2>/dev/null) || { echo "install-card: no user has the number $uid; its sound server was not stopped" >&2; continue; }
+    # shellcheck disable=SC2086
+    if systemctl --user -M "$name@" stop $SOUND_USER_UNITS; then
+      echo "stopped PipeWire and WirePlumber in the user manager of $name"
+    else
+      echo "install-card: could not stop PipeWire and WirePlumber in the user manager of $name; they are ended by name below" >&2
+    fi
+  done
+  for p in $SOUND_PROGRAMS; do
+    r=0; pkill -x "$p" || r=$?
+    case "$r" in
+      0) echo "ended the running $p (PipeWire is masked for every user)" ;;
+      1) ;;
+      *) echo "install-card: pkill -x $p failed (exit $r): a running $p may go on until the next boot" >&2 ;;
+    esac
+  done
+}
+
+# live_step <command...>: run one step of the live part; a failure is said on
+# its own line and remembered, and the next step runs all the same.
+live_step() {
+  "$@" || { echo "install-card: failed: $*" >&2; live_failed=yes; }
+}
+
+live_part() {
+  echo "== live"
+  live_step systemctl daemon-reload
+  live_step systemd-tmpfiles --create "$tmpfiles"
+  live_step nmcli connection reload
+  [ "$SOUND_SERVER_NEEDED" = yes ] || end_sound_servers
+  level_step
+  live_step systemctl restart link705-web
+  # A restart succeeds as soon as the program has started, even one that
+  # dies at once: look again a little later.
+  sleep 3
+  if ! systemctl is-active --quiet link705-web; then
+    web_down=yes
+    {
+      echo
+      echo "!!! The web pages (link705-web) are NOT running. To see why:"
+      echo "!!!   journalctl -u link705-web -n 30"
+      echo
+    } >&2
+  fi
+  # A running bridge or emulator takes up its changed unit, settings or
+  # program; a stopped one stays stopped.
+  live_step systemctl try-restart qft8-bridge
+  live_step systemctl try-restart link705d
+}
+
+web_down=no; live_failed=no
+files_part
+[ "$parts" = files-only ] || system_part
+[ "$parts" != all ] || live_part
+
+echo
+echo "== done"
+echo "Installed the programs, the helpers, the web pages, the units and the sudo rule."
+echo "Settings, saved networks and the card's own network as saved on it were kept."
+case "$parts" in
+  files-only) echo "Files only: no packages, users or services were touched." ;;
+  no-live) echo "Packages, users and units set up; the running system was not told (no live part)." ;;
+  all) echo "The web pages were restarted, and a running bridge with it."
+       echo "Users: link705, qft8 and link705web. ${SUDO_USER:-pi} may need to log in again to pick up its groups." ;;
+esac
+case "$fstab_result" in
+  refused) echo "The card stays WRITABLE: $fstab was not changed (see the warning above)." ;;
+  *) echo "A reboot makes the card read-only (sudo remount makes it writable until the next one)." ;;
+esac
+if [ "$web_down" = yes ]; then
+  echo "install-card: everything is installed, but the web pages are not running (see above)" >&2
+  exit 1
+fi
+if [ "$live_failed" = yes ]; then
+  echo "install-card: everything is installed, but a step of the live part failed (see above)" >&2
+  exit 1
+fi

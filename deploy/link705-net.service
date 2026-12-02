@@ -1,0 +1,19 @@
+[Unit]
+Description=Link-705: join a saved Wi-Fi network, or become the network Link-705
+# Chosen once at boot. The card stays on its choice until the next boot, so a
+# phone in the middle of a contact is never dropped for a network that
+# appears later.
+Wants=NetworkManager.service
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/link705/net-choose
+# A card nobody can reach is the worst outcome: if Link-705 did not come up,
+# try again.
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

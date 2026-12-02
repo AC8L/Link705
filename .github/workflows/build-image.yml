@@ -1,0 +1,146 @@
+# Builds the Link705 SD card image.
+#
+#   pull request to main   tests, then the image, attached to the run (7 days)
+#   push to main (merge)   the same, then a GitHub release with the image
+#   run by hand            tests and the image, with a Wi-Fi country of choice
+#
+# The image is built natively on an arm64 runner: image/build-image.sh
+# downloads the pinned Raspberry Pi OS Lite (64-bit) image, checks its SHA-256
+# and runs scripts/install-card.sh inside it. The programs are also released
+# on their own (…-bin-linux-arm64.tar.gz), for install.sh on a running card.
+#
+# This file is kept in the maintainer's private working tree and synced to
+# github.com/AC8L/Link705 (scripts/sync-public.sh). The jobs run only there.
+name: Build image
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      wifi_country:
+        description: Wi-Fi country of the image (ISO 3166, two capital letters)
+        required: true
+        default: US
+
+concurrency:
+  group: build-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests
+    if: github.repository == 'AC8L/Link705'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Go tests
+        run: go test ./...
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Web page tests
+        run: |
+          python -m pip install -q -r web/requirements-dev.txt
+          python -m pytest -q web/tests
+
+  image:
+    name: Build image
+    needs: test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the programs (linux/arm64)
+        run: make build
+      - name: Install the image tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends parted xz-utils e2fsprogs fdisk util-linux
+      - name: Cache the stock Raspberry Pi OS image
+        uses: actions/cache@v4
+        with:
+          path: .image-work/*.img.xz
+          key: raspios-${{ hashFiles('image/base-image.conf') }}
+      - name: Build the image
+        env:
+          WIFI_COUNTRY: ${{ inputs.wifi_country || 'US' }}
+        run: |
+          sudo git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sudo bash image/build-image.sh --out dist --work .image-work --wifi-country "$WIFI_COUNTRY"
+          sudo rm -f .image-work/*.img
+          sudo chown -R "$(id -u):$(id -g)" dist .image-work
+      - name: Pack the programs for install.sh
+        run: |
+          name="link705-$(tr -d '[:space:]' < VERSION)-bin-linux-arm64.tar.gz"
+          tar -C bin/linux-arm64 -czf "dist/$name" .
+          (cd dist && sha256sum "$name" > "$name.sha256")
+      - name: Attach the image to this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: link705-image
+          path: dist/*
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: link705-image
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . image/base-image.conf
+          version=$(tr -d '[:space:]' < VERSION)
+          tag="v${version}-build.${GITHUB_RUN_NUMBER}"
+          image=$(cd dist && ls *.img.xz)
+          sha=$(cut -d' ' -f1 "dist/$image.sha256")
+          programs=$(cd dist && ls *-bin-linux-arm64.tar.gz)
+          prerelease=''
+          case "$version" in *[Aa]lpha*|*[Bb]eta*|*[Rr][Cc]*) prerelease=--prerelease ;; esac
+          cat > notes.md <<EOF
+          Link705 **${version}**, built from ${GITHUB_SHA::12} on Raspberry Pi OS Lite (64-bit) ${RPIOS_RELEASE}.
+
+          ### Install
+          1. Download \`${image}\` below.
+          2. Flash it with Raspberry Pi Imager: *Choose OS → Use custom*.
+          3. Boot the Pi. It restarts once by itself at the end of its first boot.
+          4. Join the Wi-Fi network \`Link-705\` (password \`abcdefgh\`, change it on the Wi-Fi page) and open http://10.42.0.1.
+          5. Install qFT8 from the card's qFT8 page.
+
+          Already running Raspberry Pi OS Lite (64-bit)? Install or update over SSH instead:
+          \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sudo bash\`
+          (it uses \`${programs}\` from this release).
+
+          Full instructions: [README](https://github.com/${GITHUB_REPOSITORY}#quick-start).
+
+          SHA-256 of the image: \`${sha}\`
+
+          qFT8 is not included in the image: it is © Luis Quesada Torres (https://qft8.com), and the card downloads it when you press Install.
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" \
+            --title "Link705 ${version} (build ${GITHUB_RUN_NUMBER})" \
+            --notes-file notes.md $prerelease

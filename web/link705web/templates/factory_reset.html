@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{# The factory reset's own confirmation: the word RESET is typed, so that it
+   is never done by a slip of the finger. #}
+{% block content %}
+{% if hint %}<p class="notice error">{{ hint }}</p>{% endif %}
+<div class="box">
+  <h2>Reset the card to its factory state?</h2>
+  <p>This deletes qFT8, the bridge password, every saved Wi-Fi network, the sound levels and all settings. The card then restarts as its own network "Link-705" with the password "abcdefgh", as a freshly made card does. It cannot be undone.</p>
+  <form method="post" action="/factory-reset">
+    <input type="hidden" name="confirm" value="yes">
+    <label class="field">Type RESET to confirm
+      <input type="text" name="word" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false">
+    </label>
+    <div class="row">
+      <button class="btn danger">Reset the card</button>
+      <a class="btn plain" href="/">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

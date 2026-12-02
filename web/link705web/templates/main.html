@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% macro status(word) %}<td class="status {{ {'active': 'running', 'failed': 'failed'}.get(word, 'off') }}"></td>{% endmacro %}
+{# A failed mode offers both ways out: off (standby, never refused) and on
+   again, which the greyed-out rules (blocked) may forbid. #}
+{% macro switch(name, word, blocked) %}
+{% if word == "failed" %}
+<td class="sw failed">
+  <form method="post" action="/mode"><input type="hidden" name="mode" value="standby"><button class="btn small plain">Switch off</button></form>
+  <form method="post" action="/mode"><input type="hidden" name="mode" value="{{ name }}"><button class="btn small plain"{{ ' disabled' if blocked }}>Try again</button></form>
+</td>
+{% else %}
+{% set on = word == "active" %}
+<td class="sw"><form method="post" action="/mode">
+  <input type="hidden" name="mode" value="{{ 'standby' if on else name }}">
+  <button class="switch{{ ' on' if on }}{{ ' dis' if blocked and not on }}"{{ ' disabled' if blocked and not on }}
+    aria-label="{{ 'Switch off' if on else 'Switch on' }}"></button>
+</form></td>
+{% endif %}
+{% endmacro %}
+{% block refresh %}{% if busy %}<meta http-equiv="refresh" content="5; url=/">{% endif %}{% endblock %}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+{# The radio is chosen on the Initialize page, which is hidden with the emulator. #}
+{% if emulator_ready %}
+{% if radio.check == "no-answer" %}<p class="warning">The last check found no radio on the saved port: is the radio on? The port is chosen on the Initialize page.</p>{% endif %}
+{% if radio.check == "mismatch" %}<p class="warning">The radio port saved on the Initialize page and the bridge's own settings disagree. Save the Initialize page again.</p>{% endif %}
+{% endif %}
+
+<table class="modes">
+<tr class="mode" id="bridge">
+  {{ status(modes.bridge) }}
+  <td>
+    <div class="name">qFT8 Bridge</div>
+    <div class="hint">for qFT8 on the phone</div>
+    {% if busy and qft8.fetch == "removing" %}
+    <div class="hint">qFT8 is being removed: see the <a href="/qft8">qFT8 page</a>.</div>
+    {% elif busy %}
+    <div class="hint">qFT8 is being installed: see the <a href="/qft8">qFT8 page</a>.</div>
+    {% elif bridge_block == "no-qft8" %}
+    <div class="hint">qFT8 is not installed yet: install it on the <a href="/qft8">qFT8 page</a>.</div>
+    {% endif %}
+    {% if modes.bridge == "failed" %}<div class="reason">{{ modes.bridge_error or "failed" }}</div>{% endif %}
+  </td>
+  {{ switch("bridge", modes.bridge, bridge_block) }}
+</tr>
+{# The emulator is hidden until it is built. #}
+{% if emulator_ready %}
+<tr class="mode" id="emulator">
+  {{ status(modes.emulator) }}
+  <td>
+    <div class="name">IC-705 Emulator</div>
+    <div class="hint">for RadioMail</div>
+    {% if modes.emulator == "failed" %}<div class="reason">{{ modes.emulator_error or "failed" }}</div>{% endif %}
+  </td>
+  {{ switch("emulator", modes.emulator, not emulator_ready) }}
+</tr>
+{% endif %}
+</table>
+{% if emulator_ready %}
+<p class="note">Only one holds the radio. Switching one on switches the other off. Both off = standby. The choice is kept across reboots.</p>
+{% else %}
+<p class="note">Off = standby: nothing holds the radio. The choice is kept across reboots.</p>
+{% endif %}
+
+<div class="box">
+  <h2>Enter in qFT8 on the phone</h2>
+  <div class="kv"><span>Bridge name</span><span>{{ bridge.name }}</span></div>
+  <div class="kv"><span>Password</span>
+    {% if password %}<span>{{ password }}</span>
+    {% elif bridge.has_password %}<form method="post" action="/bridge-password">••••••••
+      <input type="hidden" name="action" value="show"><button class="link">Show</button></form>
+    {% else %}<span>none yet</span>{% endif %}
+  </div>
+  {% if emulator_ready %}
+  <div class="kv"><span>Radio type</span><span>{{ model.qft8_radio_type if model else "" }}</span></div>
+  <div class="kv"><span>Radio port</span><span>{% if port %}{{ port.label }}{% elif radio.cat_device %}{{ radio.cat_device }}{% else %}not chosen yet{% endif %}</span></div>
+  <div class="kv"><span>Baud</span><span>{{ radio.cat_baud }}</span></div>
+  {% if model %}{% for note in model.notes %}<p class="note">{{ note }}</p>{% endfor %}{% endif %}
+  {% else %}
+  <p class="note">In qFT8, choose your radio's type, its port and its sound device. The card passes every radio that is plugged in through to the phone. Sound levels are on the <a href="/sound">Sound page</a>.</p>
+  {% endif %}
+
+  <form method="post" action="/bridge-password">
+    <input type="hidden" name="action" value="new">
+    <button class="btn small plain"{{ ' disabled' if not qft8.installed }}>New password</button>
+  </form>
+  <form method="post" action="/bridge-password" class="row">
+    <input type="hidden" name="action" value="set">
+    <label class="field">Your own password
+      <input type="text" name="password" minlength="8" maxlength="64" autocomplete="off"
+        autocapitalize="none" spellcheck="false"{{ ' disabled' if not qft8.installed }}>
+    </label>
+    <button class="btn small plain"{{ ' disabled' if not qft8.installed }}>Set password</button>
+  </form>
+  <p class="note">8 to 64 characters: letters, digits and - _ . + = @ % : , / ! ? * ^ ~</p>
+  {# The name is a setting of the card: there whether or not qFT8 is installed. #}
+  <form method="post" action="/bridge-name" class="row">
+    <label class="field">Bridge name
+      <input type="text" name="name" maxlength="32" value="{{ typed_name if typed_name is not none else (bridge.name if bridge.name_set else '') }}"
+        placeholder="{{ bridge.name_own }}" autocapitalize="off" autocomplete="off" spellcheck="false">
+    </label>
+    <button class="btn small plain">Set name</button>
+  </form>
+  <p class="note">1 to 32 letters, digits, - _ or . Leave it empty for the card's own name ({{ bridge.name_own }}). The bridge restarts, and in qFT8 on the phone the bridge is then found under its new name.</p>
+</div>
+
+<hr>
+<div class="foot">
+  <form method="post" action="/power"><input type="hidden" name="action" value="reboot"><button class="btn plain">Reboot</button></form>
+  <form method="post" action="/power"><input type="hidden" name="action" value="poweroff"><button class="btn plain">Shut down</button></form>
+  <form method="post" action="/factory-reset"><button class="btn danger">Factory reset</button></form>
+</div>
+{% endblock %}

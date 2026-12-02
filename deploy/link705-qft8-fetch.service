@@ -1,0 +1,12 @@
+[Unit]
+Description=Link-705: download qFT8, check it, install it and run it once
+# qFT8 is not part of the image. This unit is started by the Install or
+# Update button on the qFT8 page (qft8-fetch start), never at boot: it is not
+# enabled. It looks up qFT8's latest release and installs it, or updates to
+# it; without internet it says so and ends. Running it as a unit lets the
+# download outlive the page's request.
+After=link705-net.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/link705/qft8-fetch run

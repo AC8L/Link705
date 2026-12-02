@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block refresh %}{% if busy %}<meta http-equiv="refresh" content="3; url=/qft8">{% endif %}{% endblock %}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+
+<div class="box first">
+  <h2>qFT8 on this card</h2>
+  <div class="kv"><span>Installed</span><span>{% if not q.installed %}not installed{% elif q.version %}{{ q.version }}{% else %}installed (version unknown){% endif %}</span></div>
+  {% set latest_text = (q.latest ~ ", looked up " ~ looked_up) if q.latest else "could not be looked up: is the card on a network with internet?" %}
+  <div class="kv"><span>Latest available</span>
+    {% if busy %}<span>{{ latest_text }}</span>
+    {% else %}<form method="post" action="/qft8/check">{{ latest_text }}
+      <button class="link">Check again</button></form>{% endif %}
+  </div>
+  <div class="kv"><span>Tested with this card</span><span>{{ q.tested or "unknown" }}</span></div>
+</div>
+
+{% if busy %}
+<p class="notice wait">{{ busy_line }}</p>
+{# The bar: how far the download is, or with no value (drawn as busy). #}
+<div class="progress">{% if bar.value is not none %}<progress max="{{ bar.max }}" value="{{ bar.value }}"></progress>{% else %}<progress></progress>{% endif %}{% if bar.text %}<span>{{ bar.text }}</span>{% endif %}</div>
+{% if q.fetch != "removing" %}<p class="note">This takes a few minutes.{% if q.installed %} The bridge is off until it is done.{% endif %}</p>{% endif %}
+{% else %}
+{% if q.fetch == "failed" %}<p class="notice error">{{ failure }}</p>{% endif %}
+{% if action == "install" %}
+<form method="post" action="/qft8/fetch"><button class="btn">Install</button></form>
+{% elif action == "finish" %}
+<p>qFT8 {{ q.version }} has not finished installing.</p>
+<form method="post" action="/qft8/fetch"><button class="btn">Finish installing</button></form>
+{% elif action == "update" %}
+<form method="post" action="/qft8/fetch"><button class="btn">Update to {{ q.latest }}</button></form>
+{% elif action == "current" %}
+<p>qFT8 is up to date.</p>
+{% elif action == "still" %}
+<p>qFT8 {{ q.latest }} is still on the card.</p>
+{% else %}
+<form method="post" action="/qft8/fetch"><button class="btn" disabled>Update</button></form>
+<p class="note">Look the latest version up first.</p>
+{% endif %}
+{# "Go back" is named only when the page offers it, or the update on offer keeps the version it replaces. #}
+{% if newer %}<p class="note">qFT8 {{ q.latest }} is newer than the version this card was tested with ({{ q.tested }}).{% if q.previous or (action == "update" and q.installed) %} If the bridge misbehaves after the update, come back here and press "Go back".{% endif %}</p>{% endif %}
+{% if q.previous %}<form method="post" action="/qft8/back"><button class="btn plain">Go back to {{ q.previous }}</button></form>{% endif %}
+{% if removable %}<form method="post" action="/qft8/remove"><button class="btn plain">Remove qFT8</button></form>{% endif %}
+{% endif %}
+
+<p class="note">qFT8 is not part of this card's software. The card downloads it from qFT8's own release page when you press the button, and checks the download before it is used.</p>
+{% endblock %}

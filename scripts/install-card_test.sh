@@ -1,0 +1,713 @@
+#!/usr/bin/env bash
+# Tests for scripts/install-card.sh, its files part only: run with
+# --files-only --root on a stand-in root, from a stand-in directory laid out as
+# "make card-install" lays it out on the Pi. Nothing outside $tmp is touched,
+# and no program that changes a running system is called.
+set -u
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$here/.."
+tmp="$(mktemp -d)"
+# Everything below is removed with rm -rf "$tmp": it must be a new directory, never /.
+case "$tmp" in ''|/) echo "FAIL: mktemp -d gave '$tmp'; not running" >&2; exit 1 ;; esac
+[ -d "$tmp" ] || { echo "FAIL: mktemp -d gave '$tmp', which is not a directory; not running" >&2; exit 1; }
+trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $1" >&2; exit 1; }
+ok() { echo "ok - $1"; }
+
+lib=usr/local/lib/link705
+share=usr/local/share/link705
+ap=etc/NetworkManager/system-connections/link705-ap.nmconnection
+ap_uuid_line=uuid=1f70507a-0705-4a05-8705-a00000000705
+# Link-705, as NetworkManager's ssid= line holds it.
+ap_ssid='ssid=76;105;110;107;45;55;48;53;'
+
+# The stand-in directory: bin/, deploy/, web/ and scripts/, as card-install
+# copies them, plus the leftovers the installer must not take along.
+src="$tmp/src"
+mkdir -p "$src/bin" "$src/scripts" "$src/web"
+printf 'link705d stand-in\n' > "$src/bin/link705d"
+printf 'benchprobe stand-in\n' > "$src/bin/benchprobe"
+cp -R "$repo/deploy" "$src/deploy"
+cp -R "$repo/web/link705web" "$src/web/link705web"
+mkdir -p "$src/web/link705web/__pycache__" "$src/web/link705web/.pytest_cache" "$src/web/tests"
+echo stale > "$src/web/link705web/__pycache__/app.cpython-313.pyc"
+echo stale > "$src/web/link705web/.pytest_cache/x"
+echo 'print("dev")' > "$src/web/dev.py"
+echo 'def test(): pass' > "$src/web/tests/test_x.py"
+cp "$repo/VERSION" "$src/VERSION"
+for s in install-card.sh install-qft8.sh bridge-env-update.sh watch-cat.sh; do
+  [ -f "$repo/scripts/$s" ] && cp "$repo/scripts/$s" "$src/scripts/$s"
+done
+
+# Before any run of the installer: refuse one with a command line that names a
+# system path without its prefix (it would write to this machine).
+# Allowed, each for its reason (a fixed piece of text taken out of the line
+# before it is looked at again):
+allowed=(
+  # the line the installer writes into the tmpfiles file: systemd-tmpfiles
+  # reads it on the card; the installer itself writes nothing there
+  "'d /run/link705 0755 root root -'"
+  # arguments to useradd, a fake here: the new users' shell and home on the card
+  "--shell /usr/sbin/nologin"
+  "--home-dir /var/lib/qft8"
+  # where the link /etc/resolv.conf points (the link itself is made under the
+  # prefix): NetworkManager's own copy, a text, not a file the installer touches
+  "/run/NetworkManager/resolv.conf"
+)
+unprefixed=''
+while IFS= read -r l; do
+  line=${l#*:}
+  case "${line#"${line%%[![:space:]]*}"}" in '#'*) continue ;; esac
+  for a in "${allowed[@]}"; do line=${line//"$a"/}; done
+  if printf '%s\n' "$line" | grep -q -E '(^|[^A-Za-z0-9_}])/(etc|usr|opt|var|run|boot)/'; then unprefixed="$unprefixed
+  line ${l%%:*}: ${l#*:}"; fi
+done < <(grep -n -E '(^|[^A-Za-z0-9_}])/(etc|usr|opt|var|run|boot)/' "$src/scripts/install-card.sh")
+[ -z "$unprefixed" ] || fail "setup: install-card.sh names a system path without the prefix; not running it at all:$unprefixed"
+
+# Every fake logs its name and arguments to $tmp/calls.
+mkdir -p "$tmp/bin"
+fake() { printf '#!/bin/sh\nprintf "%%s\\n" "%s $*" >> "%s/calls"\n%s\n' "$1" "$tmp" "${2:-exit 0}" > "$tmp/bin/$1"; }
+for f in apt-get dpkg-query useradd usermod groupadd loginctl visudo systemctl systemd-tmpfiles \
+  nmcli mount umount flock amixer alsactl chown pkill; do fake "$f"; done
+fake findmnt 'echo rw,noatime'
+fake sync
+chmod 0755 "$tmp/bin/"*
+export PATH="$tmp/bin:$PATH"
+unset LINK705_ROOT LINK705_LIB LINK705_RUN
+
+stock_fstab='proc            /proc           proc    defaults          0       0
+PARTUUID=1234abcd-01  /boot/firmware  vfat    defaults          0       2
+PARTUUID=1234abcd-02  /               ext4    defaults,noatime  0       1'
+
+# fresh <root>: a stand-in for a stock card: an /etc/fstab, and the
+# /etc/resolv.conf NetworkManager writes as a plain file.
+fresh() { rm -rf "$1"; mkdir -p "$1/etc"; printf '%s\n' "$stock_fstab" > "$1/etc/fstab"; printf 'nameserver 192.168.1.1\n' > "$1/etc/resolv.conf"; : > "$tmp/calls"; }
+# install <root>: one files-only run; exit status in $rc.
+install() { bash "$src/scripts/install-card.sh" --files-only --root "$1" >"$tmp/out" 2>"$tmp/err"; rc=$?; }
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+calls() { tr '\n' '|' < "$tmp/calls"; }
+# listing <root>: every file and directory with its mode and checksum.
+listing() { (cd "$1" && find . | LC_ALL=C sort | while IFS= read -r p; do
+  if [ -f "$p" ]; then echo "$p $(mode "$p") $(shasum -a 256 < "$p" | cut -c1-64)"; else echo "$p $(mode "$p")"; fi
+done); }
+
+root="$tmp/root"
+fresh "$root"
+install "$root"
+[ "$rc" -eq 0 ] || fail "first run: exit $rc: $(cat "$tmp/err")"
+
+# --- every row of the table, with its mode ---
+# want <path-in-root> <mode> [<source>]: there, with that mode, equal to the source.
+want() {
+  [ -e "$root/$1" ] || fail "table: $1 is missing"
+  [ "$(mode "$root/$1")" = "$2" ] || fail "table: $1 has mode $(mode "$root/$1"), not $2"
+  [ -z "${3:-}" ] || cmp -s "$3" "$root/$1" || fail "table: $1 differs from $3"
+}
+want usr/local/bin/link705d 755 "$src/bin/link705d"
+want usr/local/bin/benchprobe 755 "$src/bin/benchprobe"
+for f in "$repo"/deploy/helpers/*; do
+  b=$(basename "$f")
+  case "$b" in
+    card-lib.sh) want "$lib/card-lib.sh" 644 "$f" ;;
+    *.sh|*.py) want "$lib/${b%.*}" 755 "$f" ;;
+    *) fail "table: deploy/helpers/$b is neither .sh nor .py" ;;
+  esac
+done
+# The Sound page's helper (named here so a missing file is noticed).
+want "$lib/sound" 755 "$repo/deploy/helpers/sound.sh"
+want "$lib/qft8-bridge-run" 755 "$repo/deploy/qft8-bridge-run.sh"
+# The card's own name for the bridge, for the launcher and bridge-once.
+want "$lib/bridge-name-default" 755 "$repo/deploy/bridge-name.sh"
+want "$lib/bridge-precheck" 755 "$repo/deploy/qft8-bridge-precheck.sh"
+want "$lib/bridge-radio" 755 "$repo/deploy/qft8-bridge-radio.sh"
+want "$lib/bridge-levels" 755 "$repo/deploy/qft8-bridge-levels.sh"
+want "$lib/install-qft8" 755 "$repo/scripts/install-qft8.sh"
+want "$lib/bridge-env-update" 755 "$repo/scripts/bridge-env-update.sh"
+want "$lib/watch-cat" 755 "$repo/scripts/watch-cat.sh"
+want usr/local/sbin/remount 755 "$repo/deploy/remount.sh"
+for f in "$repo"/deploy/radios/*; do want "$share/radios/$(basename "$f")" 644 "$f"; done
+want "$share/qft8.sha256" 644 "$repo/deploy/qft8.sha256"
+want "$share/qft8.version" 644 "$repo/deploy/qft8.version"
+want "$share/readonly-extras.conf" 644 "$repo/deploy/readonly-extras.conf"
+want "$share/readonly-units.conf" 644 "$repo/deploy/readonly-units.conf"
+# The factory copies of the two settings files, for the factory reset.
+want "$share/qft8-bridge.env.example" 644 "$repo/deploy/qft8-bridge.env.example"
+want "$share/config.example.json" 644 "$repo/deploy/config.example.json"
+want "$lib/factory-reset" 755 "$repo/deploy/helpers/factory-reset.sh"
+want "$lib/bridge-name" 755 "$repo/deploy/helpers/bridge-name.sh"
+# The card's version, for the strip at the bottom of the pages.
+want "$share/version" 644 "$repo/VERSION"
+(cd "$repo/web/link705web" && find . -type f ! -path '*/__pycache__/*' ! -path '*/.pytest_cache/*') | while IFS= read -r f; do
+  want "opt/link705/web/link705web/${f#./}" 644 "$repo/web/link705web/$f"
+done || exit 1
+(cd "$repo/web/link705web" && find . -type d ! -name __pycache__ ! -name .pytest_cache) | while IFS= read -r d; do
+  want "opt/link705/web/link705web/${d#./}" 755
+done || exit 1
+for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove; do
+  want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
+done
+# The sudo rule waits under a name sudo ignores until visudo has passed it
+# (the system part); a files-only run never makes the live name.
+want etc/sudoers.d/link705-web.unchecked 440 "$repo/deploy/link705-web.sudoers"
+[ -e "$root/etc/sudoers.d/link705-web" ] && fail "table: the unchecked sudo rule is live after a files-only run"
+want etc/tmpfiles.d/link705.conf 644
+[ "$(grep -v '^#' "$root/etc/tmpfiles.d/link705.conf")" = 'd /run/link705 0755 root root -' ] ||
+  fail "table: tmpfiles line: $(cat "$root/etc/tmpfiles.d/link705.conf")"
+want var/lib/link705/staging 755
+ok "every row of the table is in place with its mode, equal to its source"
+
+# --- what goes and what does not ---
+[ -n "$(find "$root/opt/link705/web" \( -name dev.py -o -name tests -o -name __pycache__ -o -name .pytest_cache \))" ] &&
+  fail "web: leftovers installed: $(find "$root/opt/link705/web" \( -name dev.py -o -name tests -o -name __pycache__ -o -name .pytest_cache \))"
+[ "$(ls -A "$root/opt/link705/web")" = link705web ] || fail "web: /opt/link705/web holds $(ls -A "$root/opt/link705/web")"
+ok "the web tree holds no dev.py, tests, __pycache__ or .pytest_cache"
+
+grep -q -x 'ExecStart=/usr/bin/python3 -m waitress --listen=\*:80 --threads=4 --call link705web.app:create_app' \
+  "$root/etc/systemd/system/link705-web.service" || fail "web unit: ExecStart is not python3 -m waitress"
+ok "the web unit starts waitress through python3 -m waitress"
+
+# --- the settings ---
+want etc/link705/config.json 640 "$repo/deploy/config.example.json"
+want etc/link705/qft8-bridge.env 644 "$repo/deploy/qft8-bridge.env.example"
+for k in QFT8_CAT_DEVICE QFT8_CAT_BAUD QFT8_RX_COMMAND QFT8_SOUND_CARD QFT8_LEVEL_CONTROL QFT8_CAPTURE_CONTROL \
+  QFT8_SPEAKER_LEVEL QFT8_CAPTURE_LEVEL; do
+  grep -q -x "$k=" "$root/etc/link705/qft8-bridge.env" || fail "settings: $k is not there and empty"
+done
+grep -q -x 'QFT8_BRIDGE_NAME=' "$root/etc/link705/qft8-bridge.env" || fail "settings: the bridge's name is not empty (the card's own)"
+grep -q -x 'QFT8_TX_VOLUME=70' "$root/etc/link705/qft8-bridge.env" || fail "settings: QFT8_TX_VOLUME is not 70"
+grep -q -i 'warning' "$tmp/err" && fail "settings: a fresh card is warned about: $(cat "$tmp/err")"
+ok "config.json and the settings file are created; the settings name no radio (the radio keys empty, the bridge's name empty: the card's own, 70), and nothing is warned about"
+
+# A card set up earlier keeps its settings file, every radio key in it, byte for byte.
+# filled_settings <file>: the settings as on the owner's cards.
+filled_settings() {
+  printf '%s\n' '# Settings for qft8-bridge.service.' 'QFT8_TX_VOLUME=10' 'QFT8_BRIDGE_NAME=TX-500MP' \
+    'QFT8_CAT_DEVICE=/dev/serial/by-id/usb-Silicon_Labs_CP2102N-if00-port0' 'QFT8_SPEAKER_LEVEL=100%' \
+    'QFT8_CAPTURE_LEVEL=100%' 'QFT8_CAT_BAUD=9600' 'QFT8_RX_COMMAND=RX;' 'QFT8_SOUND_CARD=Device' \
+    'QFT8_LEVEL_CONTROL=Speaker' 'QFT8_CAPTURE_CONTROL=Mic' > "$1"
+}
+root10="$tmp/root10"
+fresh "$root10"; mkdir -p "$root10/etc/link705"
+filled_settings "$root10/etc/link705/qft8-bridge.env"; cp "$root10/etc/link705/qft8-bridge.env" "$tmp/settings.kept"
+install "$root10"
+[ "$rc" -eq 0 ] || fail "kept settings: exit $rc: $(cat "$tmp/err")"
+cmp -s "$tmp/settings.kept" "$root10/etc/link705/qft8-bridge.env" || fail "kept settings: changed: $(diff "$tmp/settings.kept" "$root10/etc/link705/qft8-bridge.env")"
+ok "a settings file from earlier, with the radio's keys filled, is kept byte for byte"
+
+# An older settings file that names a port but predates the radio keys keeps its RX;.
+root11="$tmp/root11"
+fresh "$root11"; mkdir -p "$root11/etc/link705"
+printf '%s\n' 'QFT8_TX_VOLUME=10' 'QFT8_BRIDGE_NAME=TX-500MP' \
+  'QFT8_CAT_DEVICE=/dev/serial/by-id/usb-Silicon_Labs_CP2102N-if00-port0' 'QFT8_SPEAKER_LEVEL=85%' > "$root11/etc/link705/qft8-bridge.env"
+install "$root11"
+[ "$rc" -eq 0 ] || fail "older settings with a port: exit $rc: $(cat "$tmp/err")"
+for kv in 'QFT8_RX_COMMAND=RX;' 'QFT8_CAT_BAUD=9600' 'QFT8_SOUND_CARD=Device' 'QFT8_LEVEL_CONTROL=Speaker' \
+  'QFT8_CAPTURE_CONTROL=Mic' 'QFT8_CAPTURE_LEVEL=100%' 'QFT8_SPEAKER_LEVEL=85%' 'QFT8_TX_VOLUME=10'; do
+  grep -q -x -F "$kv" "$root11/etc/link705/qft8-bridge.env" || fail "older settings with a port: no line $kv: $(cat "$root11/etc/link705/qft8-bridge.env")"
+done
+grep -q -F 'added QFT8_RX_COMMAND=RX;' "$tmp/out" || fail "older settings with a port: the added RX line is not said: $(cat "$tmp/out")"
+ok "an older settings file with a port and no radio keys gains RX; and the TX-500MP's other former values, said on the output"
+
+# --- the access point ---
+want "$ap" 600
+grep -q -x "$ap_ssid" "$root/$ap" || fail "ap: not Link-705: $(cat "$root/$ap")"
+grep -q -x "$ap_uuid_line" "$root/$ap" || fail "ap: no fixed uuid line"
+ok "the access point's file is created with Link-705"
+
+# --- fstab ---
+cmp -s "$root/etc/fstab.link705-orig" <(printf '%s\n' "$stock_fstab") || fail "fstab: the original is not kept: $(cat "$root/etc/fstab.link705-orig")"
+grep -q -E '^PARTUUID=1234abcd-02 +/ +ext4 +defaults,noatime,ro ' "$root/etc/fstab" || fail "fstab: / not read-only: $(cat "$root/etc/fstab")"
+grep -q -E '^PARTUUID=1234abcd-01 +/boot/firmware +vfat +defaults,ro ' "$root/etc/fstab" || fail "fstab: /boot/firmware not read-only"
+grep -q '^tmpfs /var/log tmpfs' "$root/etc/fstab" || fail "fstab: no /var/log in memory"
+cp "$root/etc/fstab" "$tmp/fstab.1"
+ok "fstab is converted and the original kept as fstab.link705-orig"
+
+# --- resolv.conf ---
+[ -L "$root/etc/resolv.conf" ] || fail "resolv.conf: not a link"
+[ "$(readlink "$root/etc/resolv.conf")" = /run/NetworkManager/resolv.conf ] || fail "resolv.conf: points to $(readlink "$root/etc/resolv.conf")"
+[ "$(cat "$root/etc/resolv.conf.link705-orig")" = 'nameserver 192.168.1.1' ] || fail "resolv.conf: the original is not kept"
+ok "resolv.conf: the plain file is kept as resolv.conf.link705-orig and becomes a link to NetworkManager's copy in /run"
+
+# --- the sudo rule ---
+rules=$(grep -v -E '^[[:space:]]*(#|$)' "$root/etc/sudoers.d/link705-web.unchecked")
+[ "$(printf '%s\n' "$rules" | wc -l | tr -d ' ')" = 9 ] || fail "sudo: not nine rules: $rules"
+printf '%s\n' "$rules" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
+  fail "sudo: a line of another form: $(printf '%s\n' "$rules" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
+names=$(printf '%s\n' "$rules" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
+[ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound wifi " ] || fail "sudo: helpers named: $names"
+for n in $names; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
+ok "the sudo rule: nine lines of the one form (factory-reset and bridge-name among them), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+
+# --- nothing that changes a running system ---
+grep -q -E '^(apt-get|dpkg-query|useradd|usermod|groupadd|loginctl|visudo|systemctl|systemd-tmpfiles|nmcli|findmnt|mount|umount|amixer|alsactl|chown|pkill) ' "$tmp/calls" &&
+  fail "files-only: called $(calls)"
+ok "--files-only --root calls none of apt-get, useradd, systemctl, nmcli, loginctl, visudo, findmnt, mount, pkill"
+
+# --- a second run ---
+listing "$root" > "$tmp/list.1"
+: > "$tmp/calls"
+install "$root"
+[ "$rc" -eq 0 ] || fail "second run: exit $rc: $(cat "$tmp/err")"
+listing "$root" > "$tmp/list.2"
+diff "$tmp/list.1" "$tmp/list.2" > "$tmp/diff" || fail "second run changed: $(cat "$tmp/diff")"
+cmp -s "$tmp/fstab.1" "$root/etc/fstab" || fail "second run: fstab changed"
+cmp -s "$root/etc/fstab.link705-orig" <(printf '%s\n' "$stock_fstab") || fail "second run: fstab.link705-orig changed"
+grep -q -E '^(apt-get|useradd|loginctl|visudo|systemctl|nmcli|mount) ' "$tmp/calls" && fail "second run: called $(calls)"
+ok "a second run changes no file at all, fstab and fstab.link705-orig included"
+
+# --- hand changes are kept ---
+sed 's|"cat_device": ""|"cat_device": "/dev/serial/by-id/usb-test"|' "$root/etc/link705/config.json" > "$tmp/c" &&
+  cat "$tmp/c" > "$root/etc/link705/config.json"
+cp "$root/etc/link705/config.json" "$tmp/config.1"
+install "$root"
+[ "$rc" -eq 0 ] || fail "after a config change: exit $rc"
+cmp -s "$tmp/config.1" "$root/etc/link705/config.json" || fail "config: the hand change was undone: $(cat "$root/etc/link705/config.json")"
+ok "a second run after changing cat_device by hand leaves the change in place"
+
+printf 'correct horse\n' | LINK705_ROOT="$root" LINK705_LIB="$root/$lib" LINK705_RUN="$tmp/run" \
+  bash "$root/$lib/wifi" ap-save MyCard >/dev/null 2>"$tmp/err" || fail "ap-save: $(cat "$tmp/err")"
+grep -q -x 'ssid=77;121;67;97;114;100;' "$root/$ap" || fail "ap-save did not write MyCard"
+cp "$root/$ap" "$tmp/ap.saved"
+install "$root"
+[ "$rc" -eq 0 ] || fail "after ap-save: exit $rc"
+cmp -s "$tmp/ap.saved" "$root/$ap" || fail "ap: the saved network was replaced: $(cat "$root/$ap")"
+ok "a second run after wifi ap-save leaves the changed access point"
+
+# An access point file from before pmf=1 (a changed name and password kept):
+# the line goes in after key-mgmt=wpa-psk, and nothing else changes.
+grep -q -x 'pmf=1' "$tmp/ap.saved" || fail "pmf: ap-save wrote no pmf=1 line"
+grep -v -x 'pmf=1' "$tmp/ap.saved" > "$root/$ap"; chmod 600 "$root/$ap"
+cmp -s "$tmp/ap.saved" "$root/$ap" && fail "pmf: the older file still has the line"
+install "$root"
+[ "$rc" -eq 0 ] || fail "pmf: exit $rc: $(cat "$tmp/err")"
+cmp -s "$tmp/ap.saved" "$root/$ap" || fail "pmf: the file is not the older one with pmf=1 after key-mgmt: $(cat "$root/$ap")"
+[ "$(mode "$root/$ap")" = 600 ] || fail "pmf: mode $(mode "$root/$ap")"
+ls -A "$(dirname "$root/$ap")" | grep -q -v -x -F "$(basename "$ap")" && fail "pmf: a file is left beside it: $(ls -A "$(dirname "$root/$ap")")"
+grep -q 'pmf=1' "$tmp/out" || fail "pmf: not said: $(cat "$tmp/out")"
+install "$root"
+[ "$rc" -eq 0 ] || fail "pmf, second run: exit $rc"
+cmp -s "$tmp/ap.saved" "$root/$ap" || fail "pmf, second run: changed: $(cat "$root/$ap")"
+grep -q 'pmf=1' "$tmp/out" && fail "pmf, second run: said it added the line again: $(cat "$tmp/out")"
+grep -v -x -E 'pmf=1|key-mgmt=wpa-psk' "$tmp/ap.saved" > "$root/$ap"; chmod 600 "$root/$ap"; cp "$root/$ap" "$tmp/ap.nokm"
+install "$root"
+[ "$rc" -eq 0 ] || fail "pmf, no key-mgmt: exit $rc"
+cmp -s "$tmp/ap.nokm" "$root/$ap" || fail "pmf, no key-mgmt: the file was changed: $(cat "$root/$ap")"
+grep -q 'no key-mgmt=wpa-psk' "$tmp/out" || fail "pmf, no key-mgmt: not said: $(cat "$tmp/out")"
+cp "$tmp/ap.saved" "$root/$ap"; chmod 600 "$root/$ap"
+ok "a kept access point file without pmf=1 gains it after key-mgmt=wpa-psk, nothing else changes, mode 600; a second run changes nothing; one with no key-mgmt line is left alone and said so"
+
+printf '[connection]\nid=link705-ap\ntype=wifi\n\n[wifi]\nmode=ap\nssid=77;121;\n' > "$root/$ap"
+install "$root"
+[ "$rc" -eq 0 ] || fail "ap without uuid: exit $rc"
+grep -q -x "$ap_uuid_line" "$root/$ap" && grep -q -x "$ap_ssid" "$root/$ap" || fail "ap without uuid: not replaced: $(cat "$root/$ap")"
+ok "an access point file without the fixed uuid line is replaced with the shipped one"
+
+# A new extra path later: the table is converted again, the original kept.
+printf '/var/lib/extra-test\n' >> "$src/deploy/readonly-extras.conf"
+install "$root"
+[ "$rc" -eq 0 ] || fail "new extra path: exit $rc"
+grep -q '^tmpfs /var/lib/extra-test tmpfs' "$root/etc/fstab" || fail "new extra path: not in fstab: $(cat "$root/etc/fstab")"
+cmp -s "$root/etc/fstab.link705-orig" <(printf '%s\n' "$stock_fstab") || fail "new extra path: fstab.link705-orig changed: $(cat "$root/etc/fstab.link705-orig")"
+cp "$repo/deploy/readonly-extras.conf" "$src/deploy/readonly-extras.conf"
+ok "fstab.link705-orig is kept once: a later conversion leaves it as it was"
+
+# resolv.conf made a plain file again later: replaced again, the first original kept.
+rm "$root/etc/resolv.conf"; printf 'nameserver 10.0.0.1\n' > "$root/etc/resolv.conf"
+install "$root"
+[ "$rc" -eq 0 ] || fail "resolv.conf again: exit $rc"
+[ "$(readlink "$root/etc/resolv.conf")" = /run/NetworkManager/resolv.conf ] || fail "resolv.conf again: not a link"
+[ "$(cat "$root/etc/resolv.conf.link705-orig")" = 'nameserver 192.168.1.1' ] || fail "resolv.conf again: the first original was replaced"
+ok "resolv.conf.link705-orig is kept once"
+
+root4="$tmp/root4"
+fresh "$root4"; rm "$root4/etc/resolv.conf"; ln -s ../run/systemd/resolve/stub-resolv.conf "$root4/etc/resolv.conf"
+install "$root4"
+[ "$rc" -eq 0 ] || fail "resolv.conf link: exit $rc"
+[ "$(readlink "$root4/etc/resolv.conf")" = ../run/systemd/resolve/stub-resolv.conf ] || fail "resolv.conf link: changed to $(readlink "$root4/etc/resolv.conf")"
+[ -e "$root4/etc/resolv.conf.link705-orig" ] && fail "resolv.conf link: an original was kept"
+ok "a resolv.conf that is a link already, whatever it points to, is left alone"
+
+# --- swap: in memory only where the system has rpi-swap ---
+root6="$tmp/root6"
+fresh "$root6"; mkdir -p "$root6/etc/rpi" "$root6/var"
+printf '[Main]\nMechanism=zram+file\n' > "$root6/etc/rpi/swap.conf"; cp "$root6/etc/rpi/swap.conf" "$tmp/swap.conf.1"
+head -c 4096 /dev/zero > "$root6/var/swap"
+install "$root6"
+[ "$rc" -eq 0 ] || fail "rpi-swap: exit $rc: $(cat "$tmp/err")"
+[ "$(cat "$root6/etc/rpi/swap.conf.d/link705.conf" 2>/dev/null)" = '[Main]
+Mechanism=zram' ] || fail "rpi-swap: the drop-in is: $(cat "$root6/etc/rpi/swap.conf.d/link705.conf" 2>/dev/null)"
+[ "$(mode "$root6/etc/rpi/swap.conf.d/link705.conf")" = 644 ] || fail "rpi-swap: the drop-in is not mode 644"
+[ "$(wc -l < "$root6/etc/rpi/swap.conf.d/link705.conf" | tr -d ' ')" = 2 ] || fail "rpi-swap: the drop-in is not two lines"
+[ -e "$root6/var/swap" ] && fail "rpi-swap: var/swap is still there"
+cmp -s "$tmp/swap.conf.1" "$root6/etc/rpi/swap.conf" || fail "rpi-swap: swap.conf itself was changed"
+listing "$root6" > "$tmp/list6.1"
+install "$root6"
+[ "$rc" -eq 0 ] || fail "rpi-swap, second run: exit $rc"
+listing "$root6" > "$tmp/list6.2"
+diff "$tmp/list6.1" "$tmp/list6.2" > "$tmp/diff" || fail "rpi-swap, second run changed: $(cat "$tmp/diff")"
+root7="$tmp/root7"
+fresh "$root7"; mkdir -p "$root7/var"; head -c 4096 /dev/zero > "$root7/var/swap"
+install "$root7"
+[ "$rc" -eq 0 ] || fail "no rpi-swap: exit $rc"
+[ -e "$root7/etc/rpi" ] && fail "no rpi-swap: something was written under etc/rpi: $(find "$root7/etc/rpi")"
+[ -e "$root7/var/swap" ] || fail "no rpi-swap: var/swap was removed"
+ok "rpi-swap: a drop-in sets Mechanism=zram and var/swap goes; without rpi-swap neither; a second run changes nothing"
+
+root8="$tmp/root8"
+fresh "$root8"; mkdir -p "$root8/etc/rpi" "$root8/var/swap"; printf '[Main]\n' > "$root8/etc/rpi/swap.conf"
+install "$root8"
+[ "$rc" -ne 0 ] || fail "swap file cannot be removed: exit 0"
+grep -q -x -F "install-card: could not remove the swap file $root8/var/swap" "$tmp/err" || fail "swap file cannot be removed: not said: $(cat "$tmp/err")"
+ok "a swap file that cannot be removed: said in one line, and the installer stops with a non-zero exit"
+
+# --- cloud-init: switched off where the system has it ---
+root9="$tmp/root9"
+fresh "$root9"; mkdir -p "$root9/etc/cloud"
+install "$root9"
+[ "$rc" -eq 0 ] || fail "cloud-init: exit $rc: $(cat "$tmp/err")"
+[ -f "$root9/etc/cloud/cloud-init.disabled" ] || fail "cloud-init: no etc/cloud/cloud-init.disabled"
+[ ! -s "$root9/etc/cloud/cloud-init.disabled" ] || fail "cloud-init: cloud-init.disabled is not empty"
+[ "$(mode "$root9/etc/cloud/cloud-init.disabled")" = 644 ] || fail "cloud-init: cloud-init.disabled has mode $(mode "$root9/etc/cloud/cloud-init.disabled")"
+grep -q 'cloud-init' "$tmp/out" || fail "cloud-init: nothing said: $(cat "$tmp/out")"
+listing "$root9" > "$tmp/list9.1"
+install "$root9"
+[ "$rc" -eq 0 ] || fail "cloud-init, second run: exit $rc"
+listing "$root9" > "$tmp/list9.2"
+diff "$tmp/list9.1" "$tmp/list9.2" > "$tmp/diff" || fail "cloud-init, second run changed: $(cat "$tmp/diff")"
+[ -e "$root/etc/cloud" ] && fail "cloud-init: something was made under etc/cloud on a root without it: $(find "$root/etc/cloud")"
+ok "cloud-init: an empty etc/cloud/cloud-init.disabled (0644) is made where etc/cloud exists, and said; a second run changes nothing; without etc/cloud nothing is made"
+
+for u in logrotate.timer fstrim.timer e2scrub_all.timer apt-daily.timer apt-daily-upgrade.timer man-db.timer dpkg-db-backup.timer; do
+  grep -q -x "$u" "$repo/deploy/readonly-units.conf" || fail "readonly-units.conf does not list $u"
+done
+ok "readonly-units.conf lists the seven timers that write to the card, logrotate, fstrim and e2scrub_all among them"
+
+# --- a refused fstab ---
+root2="$tmp/root2"
+fresh "$root2"
+printf 'proc /proc proc defaults 0 0\n' > "$root2/etc/fstab"
+cp "$root2/etc/fstab" "$tmp/fstab.odd"
+install "$root2"
+[ "$rc" -eq 0 ] || fail "refused fstab: exit $rc: $(cat "$tmp/err")"
+cmp -s "$tmp/fstab.odd" "$root2/etc/fstab" || fail "refused fstab: changed: $(cat "$root2/etc/fstab")"
+[ -e "$root2/etc/fstab.link705-orig" ] && fail "refused fstab: fstab.link705-orig made"
+grep -q 'fstab' "$tmp/err" || fail "refused fstab: nothing said: $(cat "$tmp/err")"
+[ -e "$root2/usr/local/bin/link705d" ] && [ -e "$root2/$ap" ] || fail "refused fstab: the run did not carry on"
+ok "a refused fstab is left as it was, said loudly, and the run still succeeds"
+
+# --- refused arguments ---
+: > "$tmp/calls"
+mkdir "$tmp/root3"
+for args in "--root $tmp/root3" "--root $tmp/root3 --no-live" "--files-only --no-live --root $tmp/root3" "--root" "--bogus"; do
+  # shellcheck disable=SC2086
+  bash "$src/scripts/install-card.sh" $args >/dev/null 2>"$tmp/err"; rc=$?
+  [ "$rc" -eq 2 ] || fail "args '$args': exit $rc"
+  [ -s "$tmp/err" ] || fail "args '$args': no message"
+done
+[ -n "$(ls -A "$tmp/root3")" ] && fail "refused args: something was written: $(ls -A "$tmp/root3")"
+[ -s "$tmp/calls" ] && fail "refused args: called $(calls)"
+ok "--root without --files-only, both part flags, and unknown arguments are refused"
+
+# --- a missing VERSION stops the installer, as a missing shipped file does ---
+mv "$src/VERSION" "$tmp/VERSION.away"
+root12="$tmp/root12"; fresh "$root12"
+install "$root12"
+mv "$tmp/VERSION.away" "$src/VERSION"
+[ "$rc" -eq 1 ] || fail "no VERSION: exit $rc"
+grep -q 'VERSION is missing' "$tmp/err" || fail "no VERSION: not said: $(cat "$tmp/err")"
+[ -e "$root12/usr/local/bin/link705d" ] && fail "no VERSION: files were installed all the same"
+grep -q -E '^	rsync .*VERSION .*\$\(CARD_INSTALL_DIR\)/VERSION' "$repo/Makefile" || fail "card-install does not copy VERSION to the Pi"
+ok "a missing VERSION stops the installer before anything is installed; card-install copies it to the Pi"
+
+# --- provision-pi.sh is retired ---
+[ -e "$repo/scripts/provision-pi.sh" ] && fail "scripts/provision-pi.sh still exists"
+grep -q provision "$repo/Makefile" && fail "the Makefile still mentions provision: $(grep -n provision "$repo/Makefile")"
+grep -q -E '^card-install:' "$repo/Makefile" || fail "the Makefile has no card-install target"
+ok "provision-pi.sh is gone, the Makefile has card-install and no provision"
+grep -q "command -v rsync >/dev/null || { sudo apt-get update && sudo apt-get install -y rsync; }" "$repo/Makefile" || fail "card-install does not make sure of rsync first, after apt-get update"
+[ "$(grep -n 'command -v rsync' "$repo/Makefile" | cut -d: -f1)" -lt "$(grep -n '^	rsync ' "$repo/Makefile" | head -1 | cut -d: -f1)" ] ||
+  fail "card-install: the rsync check is not before the first rsync"
+ok "card-install makes sure the Pi has rsync (apt-get update first) before the first rsync"
+
+# The other Makefile targets that write to the card.
+recipe() { awk -v t="$1:" '$1 == t { on = 1; next } on && /^\t/ { print; next } on { exit }' "$repo/Makefile"; }
+recipe deploy | grep -q -F '$(CARD_RUN) sudo $$r sh -c "install -m 0755 '"'"'"$$d"'"'"'/* /usr/local/bin/ && systemctl try-restart link705d"' || fail "deploy: copy and restart are not inside one opened card: $(recipe deploy)"
+[ "$(recipe use-bridge)" = '	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode bridge' ] || fail "use-bridge: $(recipe use-bridge)"
+[ "$(recipe use-link705d)" = '	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode emulator' ] || fail "use-link705d: $(recipe use-link705d)"
+grep -q -x 'QFT8_STAGING = /var/lib/link705/staging-manual' "$repo/Makefile" || fail "bridge-install: does not stage in staging-manual"
+ok "make deploy copies and restarts in one opened card; use-bridge and use-link705d go through set-mode; bridge-install stages apart from qft8-fetch"
+
+# ===== The system and live parts, and opening and closing the card =====
+# No --root here: LINK705_ROOT puts every path under a stand-in (as for the
+# helpers) and LINK705_RUN the card's shared state. Every program that would
+# change the running system is a fake, checked below before any run; id says
+# root.
+real_python=$(PATH="${PATH#"$tmp/bin:"}" command -v python3)
+fake id 'case "$*" in -u) echo 0 ;; "-nu 1000") echo pi ;; "-nu 1001") echo guest ;; *) exit 1 ;; esac'
+fake findmnt "cat $tmp/opts"
+# mount: a remount to read-only fails when $tmp/ro-fails exists.
+fake mount 'case "$*" in *remount,rw*) echo rw,noatime > '"$tmp"'/opts ;; *remount,ro*) [ -e '"$tmp"'/ro-fails ] && exit 32; echo ro,noatime > '"$tmp"'/opts ;; esac'
+# apt-get notes how many held the card while the run was under way.
+fake apt-get 'echo "  card.users during the run: $(cat '"$tmp"'/run/card.users 2>/dev/null)" >> '"$tmp"'/calls'
+# systemctl, systemd-tmpfiles and nmcli: the live part's steps fail when $tmp/live-fails exists.
+fake systemctl '[ "$*" = "is-active --quiet link705-web" ] && [ -e '"$tmp"'/web-dead ] && exit 3
+[ "$*" = "is-active --quiet user@1001.service" ] && exit 3
+[ "$1 $2" = "--user -M" ] && [ -e '"$tmp"'/user-stop-fails ] && exit 1
+[ "$1 $2" = "--global mask" ] && [ -e '"$tmp"'/mask-fails ] && exit 1
+[ -e '"$tmp"'/live-fails ] && case "$1" in daemon-reload|restart|try-restart) exit 1 ;; esac; exit 0'
+fake systemd-tmpfiles '[ -e '"$tmp"'/live-fails ] && exit 1; exit 0'
+fake nmcli '[ -e '"$tmp"'/live-fails ] && exit 1; exit 0'
+fake visudo '[ -e '"$tmp"'/visudo-refuses ] && { echo "parse error" >&2; exit 1; }; exit 0'
+# loginctl fails when $tmp/loginctl-fails exists (a card where no services run).
+fake loginctl '[ -e '"$tmp"'/loginctl-fails ] && exit 1; exit 0'
+# pkill exits with what $tmp/pkill-rc holds: 0 (one was running; the
+# default), 1 (none was) or 3 (it failed).
+fake pkill 'exit "$(cat '"$tmp"'/pkill-rc 2>/dev/null || echo 0)"'
+fake sleep
+printf '#!/bin/sh\ncase "$1 $2" in "-m compileall") printf "%%s\\n" "python3 $*" >> "%s/calls"; exit 0 ;; esac\nexec "%s" "$@"\n' \
+  "$tmp" "$real_python" > "$tmp/bin/python3"
+chmod 0755 "$tmp/bin/"*
+for f in id findmnt mount umount apt-get dpkg-query useradd usermod groupadd chown loginctl visudo systemctl \
+  systemd-tmpfiles nmcli amixer alsactl sleep python3 flock pkill; do
+  [ "$(command -v "$f")" = "$tmp/bin/$f" ] || fail "setup: $f is not the fake"
+done
+# Without --root, an installer that ignored LINK705_ROOT would write to this
+# machine's own /usr/local and /etc: never run one.
+grep -q -x '  R=${LINK705_ROOT:-}' "$src/scripts/install-card.sh" || fail "setup: install-card.sh does not honour LINK705_ROOT; not running it without --root"
+
+sys="$tmp/sys"
+# full [args]: a run on a converted, read-only card whose card.was is still
+# "ro" from an earlier page action; output in $tmp/out and $tmp/err. Only a
+# test may give LINK705_ROOT without --root, and says so.
+full() {
+  LINK705_INSTALL_TEST=1 LINK705_ROOT="$sys" LINK705_RUN="$tmp/run" bash "$src/scripts/install-card.sh" "$@" >"$tmp/out" 2>"$tmp/err"; rc=$?
+}
+fresh_sys() {
+  fresh "$sys"; rm -rf "$tmp/run" "$tmp/web-dead" "$tmp/visudo-refuses" "$tmp/ro-fails" "$tmp/live-fails" "$tmp/loginctl-fails" \
+    "$tmp/mask-fails" "$tmp/pkill-rc" "$tmp/user-stop-fails"; mkdir -p "$tmp/run"
+  echo ro > "$tmp/run/card.was"; echo 0 > "$tmp/run/card.users"; echo ro,noatime > "$tmp/opts"
+}
+# line_of <regex>: the number of the first call that matches.
+line_of() { grep -n -E "$1" "$tmp/calls" | head -1 | cut -d: -f1; }
+
+fresh_sys
+full
+[ "$rc" -eq 0 ] || fail "full run: exit $rc: $(cat "$tmp/err")"
+[ "$(grep -c '^findmnt' "$tmp/calls")" = 1 ] || fail "full run: findmnt called other than once (a helper looked at the card itself): $(calls)"
+[ "$(grep '^mount' "$tmp/calls" | tr '\n' '|')" = "mount -o remount,rw /|mount -o remount,ro /|" ] || fail "full run: mounts were: $(calls)"
+grep -q '^  card.users during the run: 1$' "$tmp/calls" || fail "full run: the installer did not hold the card during the run: $(calls)"
+[ "$(grep -c -x 'flock 9' "$tmp/calls")" = 4 ] || fail "full run: the card was not opened and closed by the installer and by the nested wifi: $(calls)"
+[ "$(line_of '^mount -o remount,ro')" -gt "$(line_of '^systemctl try-restart link705d')" ] || fail "full run: read-only again before the end: $(calls)"
+[ "$(cat "$tmp/run/card.users")" = 0 ] || fail "full run: card.users is $(cat "$tmp/run/card.users") after the close"
+[ "$(cat "$tmp/run/card.was")" = ro ] || fail "full run: card.was is $(cat "$tmp/run/card.was") after the close"
+[ "$(cat "$tmp/opts")" = ro,noatime ] || fail "full run: the card was left writable"
+grep -q -x "$ap_uuid_line" "$sys/$ap" || fail "full run: no access point file"
+[ "$(grep -v '^[[:space:]]*#' "$src/scripts/install-card.sh" | grep -c 'LINK705_CARD_HELD=1')" = 1 ] || fail "full run: LINK705_CARD_HELD=1 is set other than once (only for --files-only --root)"
+ok "a read-only card is held with card_open for the run (card.users 1), the nested wifi ap-default opens and closes under that hold, and the installer's close makes it read-only at the end"
+
+live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
+want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|"
+[ "$live" = "$want_live" ] || fail "live part: calls were $live"
+grep -q -x "no sound card is named in $sys/etc/link705/qft8-bridge.env: sound levels left as they are" "$tmp/out" ||
+  fail "live part, no sound card named: the skip is not said plainly: $(cat "$tmp/out")"
+grep -q -i -E 'warning|empty|!!!' "$tmp/out" "$tmp/err" && fail "live part, no sound card named: an alarming line: $(cat "$tmp/out" "$tmp/err")"
+ok "the live part on a fresh card: daemon-reload, tmpfiles, nmcli reload, levels left alone and said plainly, restart and check the pages, try-restart the bridge, then the emulator, in that order"
+
+# A card whose settings name the sound card: the levels are set and stored, as before.
+fresh_sys; mkdir -p "$sys/etc/link705"; filled_settings "$sys/etc/link705/qft8-bridge.env"
+full
+[ "$rc" -eq 0 ] || fail "filled settings: exit $rc: $(cat "$tmp/err")"
+live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
+[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|" ] ||
+  fail "filled settings: live calls were $live"
+ok "the live part on a card whose settings name the sound card: the transmit and receive levels set then stored, between nmcli reload and the pages' restart"
+
+# A settings file with the capture keys empty: only the transmit level is set.
+# (A file that lacks them and names a port gains Mic and 100%, as bridge-env-update's
+# tests show; empty keys are someone's choice and are kept.)
+fresh_sys; mkdir -p "$sys/etc/link705"; filled_settings "$sys/etc/link705/qft8-bridge.env"
+sed 's/^\(QFT8_CAPTURE_[A-Z]*\)=.*/\1=/' "$sys/etc/link705/qft8-bridge.env" > "$tmp/nocap" && cat "$tmp/nocap" > "$sys/etc/link705/qft8-bridge.env"
+full
+[ "$rc" -eq 0 ] || fail "no capture keys: exit $rc: $(cat "$tmp/err")"
+grep -q -E '^QFT8_CAPTURE_[A-Z]+=.' "$sys/etc/link705/qft8-bridge.env" && fail "no capture keys: the stand-in settings file has them filled"
+[ "$(grep -E '^(amixer|alsactl)' "$tmp/calls" | tr '\n' '|')" = "amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|alsactl store Device|" ] ||
+  fail "no capture keys: calls were $(grep -E '^(amixer|alsactl)' "$tmp/calls" | tr '\n' '|')"
+grep -q 'receive level' "$tmp/out" || fail "no capture keys: the skip is not said: $(cat "$tmp/out")"
+ok "without the capture keys only the transmit level is set and stored, and the skip is said"
+
+fresh_sys; : > "$tmp/live-fails"
+full
+[ "$rc" -ne 0 ] || fail "live steps fail: exit 0"
+live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
+[ "$live" = "$want_live" ] || fail "live steps fail: not every step ran: $live"
+for step in 'systemctl daemon-reload' 'systemd-tmpfiles --create' 'nmcli connection reload' 'systemctl restart link705-web' 'systemctl try-restart qft8-bridge' 'systemctl try-restart link705d'; do
+  grep -q "^install-card: failed: $step" "$tmp/err" || fail "live steps fail: '$step' not reported on its own line: $(cat "$tmp/err")"
+done
+[ "$(cat "$tmp/opts")" = ro,noatime ] || fail "live steps fail: the card was left writable"
+ok "live steps that fail: every step still runs, each failure on its own line, non-zero exit, card closed"
+
+for u in link705-web link705-net; do
+  grep -q -x "systemctl enable $u.service" "$tmp/calls" || fail "system: $u not enabled: $(calls)"
+done
+grep -q -E '^systemctl enable( .*)? link705-qft8-(fetch|remove)' "$tmp/calls" && fail "system: the qFT8 download or removal is enabled: $(calls)"
+grep -q -x 'systemctl disable link705-qft8-fetch.service' "$tmp/calls" || fail "system: the qFT8 download an earlier install enabled is not disabled: $(calls)"
+grep -q -E '^systemctl start( .*)? link705-qft8-fetch|qft8-fetch (run|start)' "$tmp/calls" && fail "system: a download was started: $(calls)"
+grep -q -E '^systemctl (enable|disable|mask|unmask)( .*)? (qft8-bridge|link705d)(\.service)?( |$)' "$tmp/calls" && fail "system: a mode was enabled or disabled: $(calls)"
+grep -q -x 'useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin link705web' "$tmp/calls" || fail "system: link705web not made as a system user: $(calls)"
+grep -q -x 'usermod -G  link705web' "$tmp/calls" || fail "system: link705web's supplementary groups not emptied: $(calls)"
+grep -E '^usermod ' "$tmp/calls" | grep 'link705web' | grep -v -q -x 'usermod -G  link705web' && fail "system: link705web given a group: $(grep link705web "$tmp/calls")"
+grep -q -x "python3 -m compileall -q $sys/opt/link705/web" "$tmp/calls" || fail "system: the web program was not compiled: $(calls)"
+for p in dnsmasq-base curl avahi-daemon; do
+  grep -q -x "dpkg-query -W -f=\${Status} $p" "$tmp/calls" || fail "system: $p is not in the package list: $(grep '^dpkg-query' "$tmp/calls")"
+  grep '^apt-get install' "$tmp/calls" | grep -q " $p\( \|$\)" || fail "system: $p not installed: $(grep '^apt-get' "$tmp/calls")"
+done
+ok "the pages and the network choice are enabled, the qFT8 download is not (and is disabled if an earlier install enabled it), no download is started, no mode is touched, link705web has no supplementary groups, the pages are compiled; dnsmasq-base, curl and avahi-daemon are installed"
+
+# A card where the disable fails (an older systemd, a unit it does not know): never fatal.
+fresh_sys
+cp "$tmp/bin/systemctl" "$tmp/systemctl.saved"
+fake systemctl '[ "$*" = "disable link705-qft8-fetch.service" ] && exit 1; exit 0'; chmod 0755 "$tmp/bin/systemctl"
+full
+cp "$tmp/systemctl.saved" "$tmp/bin/systemctl"
+[ "$rc" -eq 0 ] || fail "disable fails: exit $rc: $(cat "$tmp/err")"
+grep -q -x 'systemctl disable link705-qft8-fetch.service' "$tmp/calls" || fail "disable fails: not tried: $(calls)"
+ok "a disable of the qFT8 download that fails does not stop the install"
+fresh_sys
+full
+
+grep -q -x "visudo -cf $sys/etc/sudoers.d/link705-web.unchecked" "$tmp/calls" || fail "sudo: not checked under its waiting name: $(calls)"
+[ "$(line_of '^visudo')" -lt "$(line_of '^apt-get')" ] || fail "sudo: checked after the packages"
+[ -e "$sys/etc/sudoers.d/link705-web.unchecked" ] && fail "sudo: the waiting file is still there"
+cmp -s "$repo/deploy/link705-web.sudoers" "$sys/etc/sudoers.d/link705-web" || fail "sudo: the checked rule is not live"
+[ "$(mode "$sys/etc/sudoers.d/link705-web")" = 440 ] || fail "sudo: the live rule is not 0440"
+grep -q -x "chown -R root:root $sys/usr/local/lib/link705 $sys/usr/local/share/link705 $sys/opt/link705 $sys/var/lib/link705" "$tmp/calls" ||
+  fail "system: the share directory (with version) is not given to root:root: $(grep '^chown' "$tmp/calls")"
+cmp -s "$repo/VERSION" "$sys/usr/local/share/link705/version" && [ "$(mode "$sys/usr/local/share/link705/version")" = 644 ] || fail "system: version not installed 0644"
+ok "the sudo rule is checked by visudo under a name sudo ignores, then made live; the version file is root:root 0644"
+
+# The bridge needs no sound server (bench, 2026-12-01): none is installed, and
+# qft8 no longer lingers, so a card set up earlier loses its user manager and
+# sound server at the next boot. Nothing is uninstalled.
+fresh_sys
+full
+[ "$rc" -eq 0 ] || fail "no sound server: exit $rc: $(cat "$tmp/err")"
+for p in pipewire-audio pulseaudio-utils; do
+  grep -q -E "^(dpkg-query|apt-get) .*[ }]$p( |$)" "$tmp/calls" && fail "no sound server: $p is still in the package list: $(grep -E '^(dpkg-query|apt-get)' "$tmp/calls")"
+done
+grep -q -x 'loginctl disable-linger qft8' "$tmp/calls" || fail "no sound server: linger for qft8 not switched off: $(calls)"
+grep -q 'enable-linger' "$tmp/calls" && fail "no sound server: linger switched on: $(calls)"
+grep -q -E '^apt-get (remove|purge|autoremove)' "$tmp/calls" && fail "no sound server: something was uninstalled: $(calls)"
+fresh_sys; : > "$tmp/loginctl-fails"
+mkdir -p "$sys/var/lib/systemd/linger"; : > "$sys/var/lib/systemd/linger/qft8"; : > "$sys/var/lib/systemd/linger/pi"
+full
+[ "$rc" -eq 0 ] || fail "no sound server, no loginctl: exit $rc: $(cat "$tmp/err")"
+[ -e "$sys/var/lib/systemd/linger/qft8" ] && fail "no sound server, no loginctl: the linger file for qft8 is still there"
+[ -e "$sys/var/lib/systemd/linger/pi" ] || fail "no sound server, no loginctl: another user's linger file was removed"
+ok "no sound server: pipewire-audio and pulseaudio-utils are not installed, nothing is uninstalled, linger for qft8 is switched off (or its file removed)"
+
+# No user runs a sound server either: the login user's own (it lingers, for
+# Raspberry Pi Connect) would put its saved levels on the radio's sound card.
+# Masked for every user, and the ones running now are ended; never fatal.
+sound_units='pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service'
+fresh_sys
+full
+[ "$rc" -eq 0 ] || fail "sound servers: exit $rc: $(cat "$tmp/err")"
+grep -q -x "systemctl --global mask $sound_units" "$tmp/calls" || fail "sound servers: not masked for every user: $(calls)"
+for p in pipewire pipewire-pulse wireplumber; do
+  grep -q -x "pkill -x $p" "$tmp/calls" || fail "sound servers: $p not ended: $(calls)"
+done
+[ "$(grep -c '^pkill' "$tmp/calls")" = 3 ] || fail "sound servers: pkill calls: $(grep '^pkill' "$tmp/calls")"
+grep -q -E 'disable-linger (pi|root)|terminate-user' "$tmp/calls" && fail "sound servers: the login user's linger or session was touched: $(calls)"
+grep -q 'PipeWire' "$tmp/out" || fail "sound servers: nothing said: $(cat "$tmp/out")"
+ok "no sound server for any user: PipeWire and WirePlumber masked for every user, the running ones ended by name; the login user keeps its linger"
+
+fresh_sys; : > "$tmp/mask-fails"; echo 3 > "$tmp/pkill-rc"
+full
+[ "$rc" -eq 0 ] || fail "sound servers, failures: exit $rc: $(cat "$tmp/err")"
+grep -q -x "systemctl --global mask $sound_units" "$tmp/calls" || fail "sound servers, failures: mask not tried: $(calls)"
+[ "$(grep -c '^pkill' "$tmp/calls")" = 3 ] || fail "sound servers, failures: not every pkill tried: $(grep '^pkill' "$tmp/calls")"
+grep -q 'mask' "$tmp/err" && grep -q 'pkill\|end' "$tmp/err" || fail "sound servers, failures: not said: $(cat "$tmp/err")"
+grep -q '^systemctl try-restart qft8-bridge' "$tmp/calls" || fail "sound servers, failures: the rest of the live part did not run: $(calls)"
+grep -q -x 'systemctl enable link705-web.service' "$tmp/calls" || fail "sound servers, failures: the system part stopped: $(calls)"
+fresh_sys; echo 1 > "$tmp/pkill-rc"
+full
+[ "$rc" -eq 0 ] || fail "sound servers, none running: exit $rc: $(cat "$tmp/err")"
+[ ! -s "$tmp/err" ] || fail "sound servers, none running: said something: $(cat "$tmp/err")"
+ok "a mask or a pkill that fails is said and does not stop the install; none running is no failure"
+
+# Each running user manager stops its own PipeWire and WirePlumber, sockets
+# first, so that a socket cannot start them again before the reboot; then the
+# ones left are ended, WirePlumber first.
+user_units='pipewire.socket pipewire-pulse.socket wireplumber.service pipewire-pulse.service pipewire.service'
+sound_calls() { grep -E '^(systemctl --user|systemctl is-active --quiet user@|pkill)' "$tmp/calls" | tr '\n' '|'; }
+fresh_sys; mkdir -p "$sys/run/user/1000" "$sys/run/user/1001"
+full
+[ "$rc" -eq 0 ] || fail "user managers: exit $rc: $(cat "$tmp/err")"
+[ "$(sound_calls)" = "systemctl is-active --quiet user@1000.service|systemctl --user -M pi@ stop $user_units|systemctl is-active --quiet user@1001.service|pkill -x wireplumber|pkill -x pipewire-pulse|pkill -x pipewire|" ] ||
+  fail "user managers: calls were $(sound_calls)"
+[ "$(line_of '^systemctl --global mask')" -lt "$(line_of '^systemctl --user -M')" ] || fail "user managers: stopped before the mask"
+fresh_sys; mkdir -p "$sys/run/user/1000"; : > "$tmp/user-stop-fails"; echo 3 > "$tmp/pkill-rc"
+full
+[ "$rc" -eq 0 ] || fail "user managers, failures: exit $rc: $(cat "$tmp/err")"
+grep -q 'pi' "$tmp/err" || fail "user managers, failures: the failed stop is not said: $(cat "$tmp/err")"
+[ "$(grep -c '^pkill' "$tmp/calls")" = 3 ] && grep -q '^systemctl try-restart qft8-bridge' "$tmp/calls" || fail "user managers, failures: the rest did not run: $(calls)"
+fresh_sys
+full
+[ "$(sound_calls)" = "pkill -x wireplumber|pkill -x pipewire-pulse|pkill -x pipewire|" ] || fail "no user manager: calls were $(sound_calls)"
+ok "PipeWire and WirePlumber are stopped in each running user manager (sockets first), never fatally, then the ones left ended in the order wireplumber, pipewire-pulse, pipewire; with no user manager only the kills"
+
+# A helper still at work when the run ends keeps its writable card: it
+# opened the card (rw now, card.was ro) and its own close puts it back.
+fresh_sys
+echo 1 > "$tmp/run/card.users"; echo rw,noatime > "$tmp/opts"
+full
+[ "$rc" -eq 0 ] || fail "card in use: exit $rc: $(cat "$tmp/err")"
+grep -q '^mount' "$tmp/calls" && fail "card in use: remounted under a helper: $(calls)"
+grep -q -i 'helper' "$tmp/err" || fail "card in use: nothing said: $(cat "$tmp/err")"
+[ "$(cat "$tmp/opts")" = rw,noatime ] || fail "card in use: the card is not writable"
+[ "$(cat "$tmp/run/card.users")" = 1 ] || fail "card in use: card.users is $(cat "$tmp/run/card.users"), not the helper's 1"
+[ "$(cat "$tmp/run/card.was")" = ro ] || fail "card in use: card.was is $(cat "$tmp/run/card.was"): the helper's close would not put the card back"
+ok "with a helper holding the card, the installer's close leaves it to that helper's close, and says so"
+
+fresh_sys; : > "$tmp/ro-fails"
+full
+[ "$rc" -ne 0 ] || fail "close fails: exit 0"
+grep -q 'could NOT be made read-only' "$tmp/err" || fail "close fails: not said loudly: $(cat "$tmp/err")"
+ok "a final close that fails is said loudly and makes the exit non-zero"
+
+# LINK705_ROOT without --root is a test's; anywhere else it is refused.
+: > "$tmp/calls"; mkdir -p "$tmp/root5"
+LINK705_ROOT="$tmp/root5" LINK705_RUN="$tmp/run5" bash "$src/scripts/install-card.sh" >/dev/null 2>"$tmp/err"; rc=$?
+[ "$rc" -eq 2 ] || fail "LINK705_ROOT without --root: exit $rc"
+grep -q 'LINK705_ROOT' "$tmp/err" || fail "LINK705_ROOT without --root: no message: $(cat "$tmp/err")"
+[ -s "$tmp/calls" ] && fail "LINK705_ROOT without --root: called $(calls)"
+[ -n "$(ls -A "$tmp/root5")" ] && fail "LINK705_ROOT without --root: wrote $(ls -A "$tmp/root5")"
+[ -e "$tmp/run5" ] && fail "LINK705_ROOT without --root: made the run directory"
+ok "LINK705_ROOT without --root is refused (exit 2) unless LINK705_INSTALL_TEST=1"
+
+fresh_sys
+full --no-live
+[ "$rc" -eq 0 ] || fail "--no-live: exit $rc: $(cat "$tmp/err")"
+grep -q -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|pkill)' "$tmp/calls" && fail "--no-live: live calls: $(calls)"
+grep -q -x 'systemctl enable link705-web.service' "$tmp/calls" || fail "--no-live: the system part did not run"
+[ "$(cat "$tmp/opts")" = ro,noatime ] || fail "--no-live: the card was left writable"
+ok "--no-live makes none of the live part's calls"
+
+fresh_sys
+: > "$tmp/visudo-refuses"
+full
+[ "$rc" -eq 1 ] || fail "visudo refuses: exit $rc"
+{ [ -e "$sys/etc/sudoers.d/link705-web" ] || [ -e "$sys/etc/sudoers.d/link705-web.unchecked" ]; } && fail "visudo refuses: a sudo rule is left: $(ls -A "$sys/etc/sudoers.d")"
+grep -q visudo "$tmp/err" || fail "visudo refuses: nothing said: $(cat "$tmp/err")"
+grep -q '^apt-get' "$tmp/calls" && fail "visudo refuses: the run went on: $(calls)"
+[ "$(cat "$tmp/opts")" = ro,noatime ] || fail "visudo refuses: the card was left writable"
+ok "a sudo rule visudo refuses is removed, never made live, and the run fails with the card closed"
+
+fresh_sys
+: > "$tmp/web-dead"
+full
+[ "$rc" -ne 0 ] || fail "pages down: exit 0"
+grep -q 'journalctl -u link705-web' "$tmp/err" || fail "pages down: no word on how to read why: $(cat "$tmp/err")"
+grep -q '^systemctl try-restart qft8-bridge' "$tmp/calls" || fail "pages down: the rest of the live part did not run"
+[ "$(cat "$tmp/opts")" = ro,noatime ] || fail "pages down: the card was left writable"
+ok "pages that are not running after the restart: said loudly, the rest runs, non-zero exit"

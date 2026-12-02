@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#8fd3ff">
+{% block refresh %}{% endblock %}
+<title>Link-705</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
+<link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='icon-32.png') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+</head>
+<body>
+<main class="page">
+<header class="head"><h1 class="brand"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="34" height="34">Link-705</h1>{% if head %}<p class="sub">{{ head }}</p>{% endif %}</header>
+{% if head %}
+{% if tab or tabs %}<nav class="tabs">
+  <a href="/"{% if tab == "main" %} class="on" aria-current="page"{% endif %}>Main</a>
+  <a href="/wifi"{% if tab == "wifi" %} class="on" aria-current="page"{% endif %}>Wi-Fi</a>
+  <a href="/sound"{% if tab == "sound" %} class="on" aria-current="page"{% endif %}>Sound</a>
+  {% if emulator_ready %}<a href="/initialize"{% if tab == "initialize" %} class="on" aria-current="page"{% endif %}>Initialize</a>{% endif %}
+  <a href="/qft8"{% if tab == "qft8" %} class="on" aria-current="page"{% endif %}>qFT8</a>
+</nav>{% endif %}
+{% endif %}
+{% block content %}{% endblock %}
+<footer class="foot">{% if version %}{{ version }} {% endif %}{{ callsign }} ©{{ copyright_year }}</footer>
+</main>
+</body>
+</html>

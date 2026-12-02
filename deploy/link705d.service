@@ -1,0 +1,13 @@
+[Unit]
+Description=link705d Icom IC-705 network emulator for a Lab599 TX-500MP
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=link705
+ExecStart=/usr/local/bin/link705d -config /etc/link705/config.json
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+
+<div class="box first">
+  <h2>Your network</h2>
+  <form method="post" action="/wifi/scan">
+    <button class="btn plain small">Scan again</button>
+  </form>
+  {% if net.on == "ap" %}
+  <p class="note">While the card is its own network it may not be able to look for others; the list is then from when it started.</p>
+  {% endif %}
+  <form method="post" action="/wifi/save">
+    {% if net.nearby %}
+    <fieldset class="picks">
+      <legend>Found nearby</legend>
+      {% for ssid in net.nearby %}
+      <label class="pick"><input type="radio" name="pick" value="{{ ssid }}"><span class="ssid">{{ ssid }}</span>
+        {%- if ssid[:1] == " " or ssid[-1:] == " " %} <span class="hint">(has a space at the start or end)</span>{% endif %}</label>
+      {% endfor %}
+    </fieldset>
+    {% else %}
+    <p>No networks found yet.</p>
+    {% endif %}
+    <label class="field">or type its name
+      <input type="text" name="name" maxlength="32" autocomplete="off"
+        autocapitalize="none" spellcheck="false">
+    </label>
+    <label class="field">Password
+      <input type="password" name="password" minlength="8" maxlength="63" required autocomplete="off">
+    </label>
+    <button class="btn">Save and reboot</button>
+  </form>
+  <p class="note">{{ leaving }} Join your own network on the phone and open <b>link705.local</b>. If the card cannot join it (a wrong password, out of range), it comes back as "{{ net.ap_name or "Link-705" }}".</p>
+</div>
+
+<div class="box">
+  <h2>The card's own network</h2>
+  <div class="kv"><span>Name now</span><span>{{ net.ap_name }}</span></div>
+  <div class="kv"><span>Password now</span><span>{{ net.ap_password }}</span></div>
+  {% if net.ap_default_password %}
+  <p class="warning">This is the password the card was shipped with, and anyone who has the image knows it: change it.</p>
+  {% endif %}
+  <form method="post" action="/wifi/ap">
+    <label class="field">New name
+      <input type="text" name="name" value="{{ net.ap_name }}" maxlength="32" required autocomplete="off"
+        autocapitalize="none" spellcheck="false">
+    </label>
+    <label class="field">New password
+      <input type="password" name="password" minlength="8" maxlength="63" required autocomplete="new-password">
+    </label>
+    <button class="btn plain">Save and reboot</button>
+  </form>
+</div>
+
+<div class="box">
+  <h2>Saved networks</h2>
+  {% for s in net.saved %}
+  <div class="kv"><span>{{ s.ssid or "(no name)" }}</span>
+    <form method="post" action="/wifi/forget">
+      <input type="hidden" name="id" value="{{ s.id }}">
+      <button class="link">{{ "Forget and reboot" if s.active else "Forget" }}</button>
+    </form>
+  </div>
+  {% else %}
+  <p>None.</p>
+  {% endfor %}
+</div>
+{% endblock %}

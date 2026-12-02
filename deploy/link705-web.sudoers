@@ -1,0 +1,15 @@
+# The web pages' only way to root: the helpers they run, each named in full,
+# with no arguments fixed here (each helper checks its own). Nothing else.
+# Installed as /etc/sudoers.d/link705-web, mode 0440, checked with visudo.
+# radio-save and find-ports (the Initialize page) come back here with the
+# Initialize page, once the IC-705 emulator is built: until then that page's
+# routes answer 404 and nothing runs them (find-ports opens serial ports).
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/card-state
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/set-mode
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/power
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/bridge-password
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/wifi
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/qft8-fetch
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/sound
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/factory-reset
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/bridge-name

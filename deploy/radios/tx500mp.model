@@ -1,0 +1,14 @@
+NAME=Lab599 TX-500MP
+DEFAULT_BAUD=9600
+BAUDS=9600
+RX_COMMAND=RX;
+ID_COMMAND=ID;
+ID_REPLY=ID019;
+SOUND_CARD=Device
+LEVEL_CONTROL=Speaker
+CAPTURE_CONTROL=Mic
+CAPTURE_LEVEL=100%
+AUDIO_DEVICE=hw:CARD=Device,DEV=0
+QFT8_RADIO_TYPE=TX-500
+NOTE_1=On the radio, select DIG by hand. qFT8 never selects a mode with the TX-500 type.
+NOTE_2=Never select a CW mode in qFT8. The radio transmits continuously in CW and CW-R.

@@ -1,0 +1,158 @@
+PI ?= pi@link705.local
+# Extra benchprobe flags for make probe, e.g. PROBE_ARGS='-dtr=true -allow-tx'
+# (a raised DTR/RTS line may key the radio while a port is open: dummy load first).
+PROBE_ARGS ?=
+
+# qFT8 runs on the Pi as a bridge for qFT8 on the phone. The program is not
+# committed: it is downloaded to downloads/ and checked against deploy/qft8.sha256.
+QFT8_VERSION ?= $(shell cat deploy/qft8.version)
+QFT8_TARBALL = qFT8-v$(QFT8_VERSION)-linux-arm64.tar.gz
+QFT8_URL = https://github.com/lquesada/qFT8/releases/download/v$(QFT8_VERSION)/$(QFT8_TARBALL)
+# Where the archive is put on the Pi before installing: on the card's disk, not
+# in /tmp or /var/tmp, which are held in memory on the read-only card. The
+# archive is deleted once installed. Not qft8-fetch's staging directory, which
+# that empties whenever it runs.
+QFT8_STAGING = /var/lib/link705/staging-manual
+
+# Where card-install puts the installer and its files on the Pi for the run.
+CARD_INSTALL_DIR = /var/tmp/link705-install
+
+# Starts a command line run on the Pi that writes to the card. It sets $r to
+# card-run, which opens the card, runs a command and puts the card back as it
+# found it, or to nothing on a card set up before card-run existed (which is
+# writable). Use it as: ssh $(PI) '$(CARD_RUN) sudo $$r <command>'.
+CARD_RUN = r=/usr/local/lib/link705/card-run; [ -x $$r ] || r=;
+
+.PHONY: test test-sh test-web test-linux build card-install deploy logs probe bridge-fetch bridge-install \
+	use-bridge use-link705d bridge-logs bridge-password bridge-cat image sync-public
+
+test: test-sh test-web
+	go test ./...
+
+# The pages' tests need Flask and pytest, kept in a virtual environment.
+test-web:
+	test -x .venv/bin/pytest || { python3 -m venv .venv && .venv/bin/pip install -q -r web/requirements-dev.txt; }
+	.venv/bin/pytest -q web/tests
+
+test-sh:
+	bash scripts/install-qft8_test.sh
+	bash scripts/qft8-bridge-run_test.sh
+	bash scripts/bridge-env-update_test.sh
+	bash scripts/bridge-precheck_test.sh
+	bash scripts/qft8-bridge-unit_test.sh
+	bash scripts/bridge-levels_test.sh
+	bash scripts/card-lib_test.sh
+	bash scripts/card-lock_linux_test.sh
+	bash scripts/readonly-fstab_test.sh
+	bash scripts/set-mode_test.sh
+	bash scripts/bridge-password_test.sh
+	bash scripts/qft8-fetch_test.sh
+	bash scripts/factory-reset_test.sh
+	bash scripts/bridge-once_test.sh
+	bash scripts/radio-save_test.sh
+	bash scripts/find-ports_test.sh
+	bash scripts/wifi_test.sh
+	bash scripts/net-choose_test.sh
+	bash scripts/install-card_test.sh
+	bash scripts/helpers-env_test.sh
+	bash scripts/sound_test.sh
+	bash scripts/bridge-name_test.sh
+
+# The shell tests on Linux, in a Debian container, where flock is real (this
+# Mac has none, so card-lock_linux_test.sh skips here). The repository is
+# mounted read-only and copied inside, so nothing is written back. Not part
+# of make test: it needs Docker.
+test-linux:
+	docker run --rm -v "$(CURDIR)":/src:ro debian:trixie bash -c \
+		'apt-get update -qq && apt-get install -y -qq --no-install-recommends make bash util-linux python3 >/dev/null && cp -a /src /work && cd /work && make test-sh'
+
+build:
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux-arm64/ ./cmd/...
+
+# Installs everything on the card, or brings it up to date: the programs, the
+# helpers, the web pages, the units, the settings files if missing, and the
+# read-only card from the next reboot (scripts/install-card.sh). Safe to run
+# again.
+card-install: build
+	ssh $(PI) 'command -v rsync >/dev/null || { sudo apt-get update && sudo apt-get install -y rsync; }'
+	ssh $(PI) mkdir -p $(CARD_INSTALL_DIR)/web $(CARD_INSTALL_DIR)/scripts
+	rsync -a --delete bin/linux-arm64/ $(PI):$(CARD_INSTALL_DIR)/bin/
+	rsync -a --delete deploy/ $(PI):$(CARD_INSTALL_DIR)/deploy/
+	rsync -a --delete --exclude __pycache__ --exclude .pytest_cache web/link705web/ $(PI):$(CARD_INSTALL_DIR)/web/link705web/
+	rsync -a VERSION $(PI):$(CARD_INSTALL_DIR)/VERSION
+	rsync -a --delete scripts/install-card.sh scripts/install-qft8.sh scripts/bridge-env-update.sh \
+		scripts/watch-cat.sh $(PI):$(CARD_INSTALL_DIR)/scripts/
+	ssh -t $(PI) "sudo bash $(CARD_INSTALL_DIR)/scripts/install-card.sh"
+
+# The copy and the restart run inside one opened card: a running link705d
+# holds its old program open until it is restarted, and the card cannot be
+# made read-only while it does.
+deploy: build
+	d=$$(ssh $(PI) mktemp -d) && \
+	scp bin/linux-arm64/* $(PI):$$d/ && \
+	ssh -t $(PI) '$(CARD_RUN) sudo $$r sh -c "install -m 0755 '"$$d"'/* /usr/local/bin/ && systemctl try-restart link705d"'
+
+logs:
+	ssh $(PI) journalctl -u link705d -f -n 50
+
+probe:
+	ssh $(PI) 'rm -rf /tmp/bench && benchprobe all -out /tmp/bench $(PROBE_ARGS)'
+	stamp=$$(date +%Y%m%d-%H%M); \
+	mkdir -p bench/$$stamp && \
+	rsync -a $(PI):/tmp/bench/ bench/$$stamp/ && \
+	echo "saved bench/$$stamp/"
+
+bridge-fetch:
+	mkdir -p downloads
+	test -f downloads/$(QFT8_TARBALL) || curl -fL -o downloads/$(QFT8_TARBALL) $(QFT8_URL)
+	cd downloads && grep ' $(QFT8_TARBALL)$$' ../deploy/qft8.sha256 | shasum -a 256 -c -
+
+# The archive goes straight onto the card's disk through ssh; the checksum and
+# the install script are small and go to /tmp.
+bridge-install: bridge-fetch
+	d=$$(ssh $(PI) mktemp -d) && \
+	scp deploy/qft8.sha256 scripts/install-qft8.sh $(PI):$$d/ && \
+	ssh $(PI) '$(CARD_RUN) sudo $$r sh -c "mkdir -p $(QFT8_STAGING) && cat > $(QFT8_STAGING)/$(QFT8_TARBALL)"' \
+		< downloads/$(QFT8_TARBALL) && \
+	ssh -t $(PI) '$(CARD_RUN) sudo $$r bash '"$$d"'/install-qft8.sh $(QFT8_STAGING)/$(QFT8_TARBALL) '"$$d"'/qft8.sha256; rc=$$?; sudo $$r rm -f $(QFT8_STAGING)/$(QFT8_TARBALL); exit $$rc'
+
+# The bridge and link705d never hold the radio together. These two targets
+# choose which one runs now and at boot, through set-mode, as the Main page
+# does: the radio lock, the bridge's pre-start check (its message is shown
+# here), and the card opened only for the unit links.
+use-bridge:
+	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode bridge
+
+use-link705d:
+	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode emulator
+
+bridge-logs:
+	ssh $(PI) journalctl -u qft8-bridge -f -n 50
+
+# Prints the bridge's password in force, to be typed into qFT8 on the phone:
+# a password of one's own if one is set on the Main page, otherwise the one
+# the bridge made at its first start. Keep it out of the repository. (qFT8's
+# own --show-password is not used: it prints the password and then tries to
+# start a second bridge.)
+bridge-password:
+	ssh $(PI) sudo /usr/local/lib/link705/bridge-password show
+
+# Shows every CAT command qFT8 sends to the radio and every reply, live.
+# It only watches. Stop with Ctrl-C.
+bridge-cat:
+	ssh -t $(PI) sudo /usr/local/lib/link705/watch-cat
+
+# Builds the SD card image into dist/ with image/docker-build.sh: in a
+# privileged Debian container with Go, since the build needs Linux, root and
+# loop devices. On an arm64 Mac it runs at full speed. The stock image is
+# downloaded into .image-work/ once and reused. IMAGE_ARGS passes options to
+# image/build-image.sh, e.g. IMAGE_ARGS='--wifi-country DE'.
+IMAGE_ARGS ?=
+image:
+	bash image/docker-build.sh $(IMAGE_ARGS)
+
+# Copies the public part of this repository to ../Link705 (branch dev-AC8L),
+# committed and pushed; see scripts/sync-public.sh. Commit here first: only
+# committed files are synced.
+sync-public:
+	bash scripts/sync-public.sh --push

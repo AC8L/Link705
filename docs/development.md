@@ -1,0 +1,61 @@
+# Development notes
+
+The card in detail, for people working on it: what each part does, the repository layout and the `make` targets. The project's front page is the [README](../README.md).
+
+
+A Raspberry Pi Zero 2 W that puts the Lab599 TX-500MP on Wi-Fi for apps on an iPhone. The Pi does two jobs, one at a time:
+
+- **qFT8's own bridge**, for qFT8 on the phone. This is qFT8's Linux build run with `--bridge`; nothing of it is in this repository. It needs no radio settings: it passes every radio plugged into the card through to the phone, and qFT8 on the phone chooses the radio's type, port and sound device. With a TX-500MP: select DIG on the radio by hand, and **never select a CW mode in qFT8**, in which the radio transmits continuously (`docs/pi-setup.md`, "Phone settings").
+- **`link705d`, an IC-705 network emulator**, for RadioMail 2. So far a skeleton, with the harness, bench bring-up and captures around it.
+
+Only one of the two holds the radio: `make use-bridge` and `make use-link705d` switch.
+
+The card's Main page shows what to enter in qFT8: the bridge's name (on a fresh card its own, `qFT8-bridge-` and four digits made from the board's serial number, so that two cards differ; it can be changed there), its password, and "In qFT8, choose your radio's type, its port and its sound device. The card passes every radio that is plugged in through to the phone." On a fresh card the bridge's settings file (`/etc/link705/qft8-bridge.env`) has its radio keys empty, and the card sends nothing to any radio; before every start it raises the receive level of a USB sound device that is at zero. Filling in the radio keys makes the card look after one radio: it sends that radio's return-to-receive command (`RX;`) before every start of the bridge and after every stop, and sets its sound levels. `docs/pi-setup.md` ("The radio the card looks after") gives the keys for a TX-500MP and how to set them by hand. The Initialize page, which chooses that one radio, is hidden with the IC-705 emulator until the emulator is built.
+
+The qFT8 page installs, updates and removes qFT8, with a progress bar while it works. **Remove qFT8** keeps the bridge password and the settings, so installing it again needs nothing new on the phones. **Factory reset** on the Main page (in red, beside Reboot and Shut down; type RESET to confirm) puts the card back as a freshly made card is, without reflashing the SD card: qFT8, the bridge password, every saved Wi-Fi network, the sound levels and all settings go, and the card restarts as its own network "Link-705" with the password "abcdefgh". The card's software, its users and their SSH access stay. `docs/pi-setup.md` describes every page. Every page ends with a strip showing the card's version, the owner's callsign and the year (`1.0-Beta1 AC8L ©2026`); the version is the repository's `VERSION` file.
+
+## Layout
+
+- `cmd/link705d/` - daemon skeleton
+- `cmd/benchprobe/` - bench tool for the Pi: finds the CAT and GPS serial ports, surveys CAT replies, logs GPS, checks audio, guarded PTT test
+- `cmd/capdump/` - decodes Icom LAN packets from a pcap/pcapng capture
+- `internal/cat/` - Kenwood TS-2000 CAT client (`cattest/`: fake radio for tests)
+- `internal/nmea/` - NMEA sentence checks and GGA parsing
+- `internal/icomlan/` - Icom LAN packet headers and CI-V frames
+- `internal/capread/` - reads UDP datagrams from capture files
+- `internal/probe/` - the logic behind benchprobe
+- `internal/config/` - JSON config loading
+- `deploy/` - systemd units for `link705d`, the qFT8 bridge, the web pages, the boot-time network choice, and the qFT8 download and removal (started from the qFT8 page, never at boot), and example settings for `link705d` and the bridge; the bridge's launcher (`qft8-bridge-run.sh`), the card's own name for the bridge, `qFT8-bridge-` and four digits from the board's serial number, used while none is set (`bridge-name.sh`), pre-start check, return to receive and levels for a radio the card looks after (`qft8-bridge-radio.sh`), and the step that raises a USB sound device's receive level from zero (`qft8-bridge-levels.sh`); the sudo rule for the pages; `remount`; the read-only card's lists; and the version of qFT8 the card was tested with and its checksum (`qft8.version`, `qft8.sha256`)
+- `deploy/helpers/` - the small programs behind the pages, for modes, power, the bridge's password and name, the radio settings and ports, Wi-Fi, the sound levels, the network choice at boot, installing, updating, going back to an earlier and removing qFT8, the factory reset, the card's state, and opening and closing the read-only card. The pages run nine of them as root through sudo (`card-state`, `set-mode`, `power`, `bridge-password`, `bridge-name`, `wifi`, `qft8-fetch`, `sound`, `factory-reset`); `radio-save` and `find-ports` belong to the Initialize page and come back into the sudo rule with it, once the IC-705 emulator is built; the others are run by a unit (`net-choose`), by other helpers (`bridge-once`, the shared `card-lib.sh`), by the `make` targets (`card-run`) or by the installer (`readonly-fstab`)
+- `deploy/radios/` - one file per radio model (`tx500mp.model`): baud rates, the return-to-receive and ID commands, the sound card and its controls, qFT8's radio type
+- `web/` - the card's web pages (Main, Wi-Fi, Sound, qFT8, and Initialize once the emulator is built), a Flask program in `web/link705web/`, with their tests in `web/tests/`
+- `scripts/` - the card installer (`install-card.sh`), the qFT8 installer, the bridge's settings updater, the CAT watcher, capture and debugging scripts, and the shell tests
+- `docs/` - Pi setup and these notes (in the maintainer's working tree also design specs, plans, bench results and a capture checklist, which are not published)
+- `image/` - the SD card image builder (`build-image.sh`, `docker-build.sh`), the stock image it starts from (`base-image.conf`) and the card's first-boot step
+- `install.sh` - installs or updates Link705 on a running Raspberry Pi OS Lite (64-bit) card
+- `downloads/` - the qFT8 archive, fetched by `make bridge-fetch`; not committed
+
+## Targets
+
+- `make test` - run all tests: the shell tests, the pages' tests and the Go tests
+- `make test-web` - only the pages' tests (makes `.venv/` with Flask and pytest the first time)
+- `make test-linux` - the shell tests in a Debian container, where `flock` is real (this Mac has none); needs Docker and is not part of `make test`. It does not pass as a whole yet: older tests assume a Mac or a non-root user. The lock test in it passes.
+- `make build` - cross-build for linux/arm64 into `bin/linux-arm64/`
+- `make image` - build the SD card image into `dist/` in Docker (`image/docker-build.sh`)
+- `make sync-public` - copy the public part of the maintainer's working tree to the public repository (`scripts/sync-public.sh`)
+- `make card-install` - set up the card from a stock Raspberry Pi OS Lite system, or bring it up to date; safe to run again, also on a read-only card (`PI ?= pi@link705.local`)
+- `make deploy` - build, install `link705d` and `benchprobe` on the Pi and restart `link705d` if it is running
+- `make logs` - follow the daemon's journal on the Pi
+- `make probe` - run `benchprobe all` on the Pi and copy the results to `bench/<YYYYMMDD-HHMM>/` (extra flags: `PROBE_ARGS=...`)
+
+qFT8 bridge:
+
+- `make bridge-fetch` - download the pinned qFT8 build to `downloads/` and check it against `deploy/qft8.sha256`
+- `make bridge-install` - copy it to the Pi and install it under `/opt/qft8/` (the card itself installs qFT8 only from the qFT8 page, never by itself)
+- `make use-bridge` - stop `link705d`, then start (or restart) the bridge and make it the one that starts at boot, as the Main page's switch does
+- `make use-link705d` - the reverse
+- `make bridge-logs` - follow the bridge's journal on the Pi
+- `make bridge-password` - print the bridge's password in force, to type into qFT8 on the phone: a password of one's own if one is set on the Main page, otherwise the one qFT8 made itself
+- `make bridge-cat` - show live every CAT command qFT8 sends to the radio, and the replies
+
+See `docs/pi-setup.md` for the Pi, the card's pages, the read-only card, the bench session and the qFT8 bridge.

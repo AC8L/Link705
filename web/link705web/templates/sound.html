@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{# One part of a control: its level as a number field, its switch as a box. #}
+{% macro part(i, c, level, switch, field, sw, label) %}
+<td>
+  {% if c[level] is not none %}<input type="number" name="c{{ i }}_{{ field }}" min="0" max="100" step="1" value="{{ c[level] }}" aria-label="{{ c.name }}: {{ label }}">{% endif %}
+  {% if c[switch] is not none %}<label class="check"><input type="checkbox" name="c{{ i }}_{{ sw }}" value="on"{{ ' checked' if c[switch] }}>on</label>{% endif %}
+</td>
+{% endmacro %}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+
+{% if devices is not none %}
+<p class="note">Playback is the sound going to the radio (the transmit level); capture is the sound coming from it. Too much playback distorts the signal on the air: change it with the radio on a dummy load. Levels are kept across reboots.</p>
+{% if not devices %}<div class="box"><p>No USB sound device is plugged in.</p></div>{% endif %}
+{% for d in devices %}
+<div class="box">
+  <div class="name">{{ d.name }}</div>
+  <p class="hint">{{ d.card }} · USB port {{ d.port }}</p>
+  {% if d.rows %}
+  <form method="post" action="/sound/save">
+    <input type="hidden" name="card" value="{{ d.card }}">
+    <table class="levels">
+      <tr><th>Control</th>{% if d.has_playback %}<th>Playback %</th>{% endif %}{% if d.has_capture %}<th>Capture %</th>{% endif %}</tr>
+      {% for i, c in d.rows %}
+      <tr>
+        <td>{{ c.name }}<input type="hidden" name="c{{ i }}_name" value="{{ c.name }}"><input type="hidden" name="c{{ i }}_index" value="{{ c.index }}"></td>
+        {% if d.has_playback %}{{ part(i, c, "playback", "playback_switch", "playback", "pswitch", "Playback %") }}{% endif %}
+        {% if d.has_capture %}{{ part(i, c, "capture", "capture_switch", "capture", "cswitch", "Capture %") }}{% endif %}
+      </tr>
+      {% endfor %}
+    </table>
+    <button class="btn">Save</button>
+  </form>
+  {% else %}
+  <p class="hint">Nothing on this device can be set here.</p>
+  {% endif %}
+</div>
+{% endfor %}
+{% endif %}
+
+<div class="box">
+  <h2>qFT8's own transmit level</h2>
+  <form method="post" action="/sound/tx-level" class="row">
+    <label class="field">Level, 1 to 100
+      <input type="number" name="level" min="1" max="100" step="1" value="{{ tx_volume if tx_volume is not none else '' }}">
+    </label>
+    <button class="btn">Save</button>
+  </form>
+  <p class="note">qFT8 sets the playback level of the sound device it uses to this each time it starts transmitting, where the device lets it. Where it cannot (the LiNK500MP's sound chip is one), the device's own level above is what counts. qFT8's usual is 70; QRP Labs radios want 100. Saving restarts the bridge if it is running.</p>
+</div>
+{% endblock %}

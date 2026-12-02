@@ -1,0 +1,69 @@
+"""The pages take their colours from the icon: a sky header, water blue for the controls."""
+import re
+from pathlib import Path
+
+from test_logo import BRAND, pages
+
+WEB = Path(__file__).resolve().parent.parent / "link705web"
+CSS = (WEB / "static" / "style.css").read_text()
+
+
+def test_every_kind_of_page_has_the_sky_header(client):
+    for kind, r in pages(client).items():
+        text = r.get_data(as_text=True)
+        assert '<header class="head">' + BRAND in text, kind
+        assert '<meta name="theme-color" content="#8fd3ff">' in text, kind
+        assert text.index('<header class="head">') < text.index("</header>"), kind
+
+
+def test_the_header_holds_the_line_under_the_title_and_the_tabs_follow_it(client):
+    text = client.get("/").get_data(as_text=True)
+    header = text[text.index('<header class="head">'):text.index("</header>")]
+    assert '<p class="sub">' in header
+    assert '<nav class="tabs">' not in header
+    assert text.index("</header>") < text.index('<nav class="tabs">')
+
+
+def test_a_page_without_a_line_under_the_title_still_has_the_header(client):
+    # a foreign host is refused with a message page drawn without state
+    r = client.get("/", headers={"Host": "evil.example"})
+    assert r.status_code == 403
+    text = r.get_data(as_text=True)
+    assert '<header class="head">' + BRAND + "</header>" in text
+    assert '<p class="sub">' not in text
+    assert '<nav class="tabs">' not in text
+
+
+def test_the_style_sheet_has_the_icons_colours():
+    assert "#2a6fb5" in CSS
+    assert "linear-gradient(#8fd3ff, #e6f5ff)" in CSS
+    for old in ("#1a56a8", "#1c1c1c", "#ededed", "#f4f4f4", "#c9c9c9",
+                "#e9e9e9", "#bdbdbd", "#666", "#d5d5d5", "#a9a9a9", "#e4e4e4",
+                "#dcdcdc", "#555"):
+        assert old not in CSS, old
+    for kept in ("#33dd33", "#e02020", "#a01010"):
+        assert kept in CSS, kept
+    assert "#d9432b" not in CSS.lower()
+
+
+def test_no_template_holds_an_inline_style_or_a_script():
+    for path in (WEB / "templates").glob("*.html"):
+        text = path.read_text().lower()
+        assert "style=" not in text, path.name
+        assert "<script" not in text, path.name
+
+
+def test_the_strip_takes_the_pages_colours():
+    rule = re.search(r'footer\.foot\s*\{([^}]*)\}', CSS)
+    assert rule, "no rule for the strip"
+    body = rule.group(1)
+    colours = re.findall(r'#[0-9a-fA-F]{3,6}\b', body)
+    assert sorted(colours) == sorted(["#eef5fb", "#bdd3e6", "#51647a"]), colours
+    rest = CSS.replace(rule.group(0), "")
+    for c in colours:
+        assert c in rest, c
+    for want in ("background: #eef5fb", "border-top: 1px solid #bdd3e6", "color: #51647a", "font-size: 12.5px",
+                 "padding: 8px 12px", "margin: 18px -14px -24px", "white-space: nowrap"):
+        assert want in body, want
+    page = re.search(r'\.page\s*\{([^}]*)\}', CSS).group(1)
+    assert "padding: 16px 14px 24px" in page   # the strip's margins reach its edges

@@ -1,0 +1,10 @@
+[Unit]
+Description=Link-705: remove qFT8 from the card
+# Started by the Remove qFT8 button on the qFT8 page (qft8-fetch
+# start-remove), never at boot: it is not enabled. Running it as a unit lets
+# the removal outlive the page's request, so that the page can show it while
+# it runs. The bridge password and the settings are kept.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/link705/qft8-fetch remove

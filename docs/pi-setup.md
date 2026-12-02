@@ -1,0 +1,381 @@
+# Pi setup
+
+The Raspberry Pi Zero 2 W does two jobs, one at a time. It runs qFT8's own bridge, so that qFT8 on the phone can work the Lab599 TX-500MP over Wi-Fi (section "qFT8 bridge" below). And it runs `link705d`, which presents the radio to the network as an Icom IC-705, for RadioMail 2. The Pi has no compilers: binaries are cross-compiled on the Mac and copied over SSH. The card is set up with `make card-install` (section 4) and then run from its web pages (section 5).
+
+## 1. SSH key on the Mac
+
+The Pi accepts SSH logins by key only, so the Mac needs a key pair before the card is flashed. Skip this if `~/.ssh/id_ed25519.pub` already exists.
+
+```
+ssh-keygen -t ed25519 -C "mac-to-link705"      # accept the default location, set a passphrase
+ssh-add --apple-use-keychain ~/.ssh/id_ed25519  # store the passphrase in the Keychain
+```
+
+- `~/.ssh/id_ed25519` is the private key. It never leaves the Mac and is never committed.
+- `~/.ssh/id_ed25519.pub` is the public key. This is the file Imager puts on the Pi.
+
+To have the key load from the Keychain after a reboot, add this at the end of `~/.ssh/config`:
+
+```
+Host *
+  AddKeysToAgent yes
+  UseKeychain yes
+```
+
+The key must be loaded (`ssh-add -l` lists it), because `make card-install`, `make deploy`, `make logs` and `make probe` all run `ssh` and would otherwise stop at a passphrase prompt.
+
+## 2. Flash the card
+
+Use Raspberry Pi Imager (version 2 or newer) with these choices:
+
+- Device: Raspberry Pi Zero 2 W
+- OS: Raspberry Pi OS Lite (64-bit)
+- Hostname: `link705`
+- Username: `pi`
+- Wi-Fi: your home network (enter the name and password in Imager only; they are never stored in this repository)
+- Remote access: enable SSH with **public-key authentication only** (no password login). Imager looks in `~/.ssh` and offers the `.pub` files it finds; choose `id_ed25519.pub`, or browse to it.
+- Raspberry Pi Connect: optional, see below.
+
+Boot the Pi and wait a minute or two for it to join the network.
+
+### Raspberry Pi Connect (optional)
+
+Raspberry Pi Connect gives a shell on the Pi from a browser at connect.raspberrypi.com, signed in with a Raspberry Pi ID. On Raspberry Pi OS Lite it offers the remote shell only, with no screen sharing. Imager can sign the Pi in while flashing.
+
+- Use it as a way in when `link705.local` does not resolve or SSH is not working. The `make` targets do not use it; they need SSH.
+- It reaches the Pi from the internet through Raspberry Pi's service. The emulator itself is meant for the home network only, so treat Connect as an admin back door and turn it off when it is not needed.
+- On the Pi: `rpi-connect status` shows whether it is signed in, `rpi-connect off` and `rpi-connect on` disable and enable it, `rpi-connect signout` removes the Pi from the account.
+- The remote shell runs as the `pi` user's own service. If it is unavailable while nobody is logged in, run `loginctl enable-linger` once on the Pi. That linger does not bring a sound server with it: the card runs none, and the installer switches PipeWire and WirePlumber off for every user (masked, and the running ones ended), so that no user's sound server sets its own level on the radio's sound card.
+
+### Managing the key later
+
+- On the Pi the allowed keys are in `/home/pi/.ssh/authorized_keys`, one line per key. Deleting a line revokes that key.
+- Another computer: create a key there, then append its `.pub` line to that file from a machine that already has access.
+- Replacing the key: create the new one, `ssh-copy-id -i ~/.ssh/<new>.pub pi@link705.local`, confirm it logs in, then delete the old line on the Pi.
+- A lost private key locks SSH out, because password login is off. Raspberry Pi Connect, if enabled, still gives a shell to add a new key; otherwise re-flash the card. Keep `~/.ssh` in the Mac's backup.
+- After a re-flash the Pi has a new host identity and `ssh` warns that the host changed. Clear the old entry with `ssh-keygen -R link705.local`.
+
+## 3. Verify
+
+```
+ssh pi@link705.local uname -m
+```
+
+Expected output: `aarch64`.
+
+## 4. The loop
+
+```
+make card-install         # set up the card, or bring it up to date; then reboot it once
+make deploy               # build + install link705d and benchprobe, restart link705d if it is running
+make logs                 # follow the journal; expect "link705d starting" and "transmit disabled"
+make probe                # run the bench probe on the Pi, copy results to bench/<YYYYMMDD-HHMM>/
+```
+
+The targets run `sudo` on the Pi over SSH, some of them with no terminal to type a password into. Cards written with Imager 2 ask for a password for `sudo` by default (see `docs/bench-results.md`, "Surprises"); passwordless `sudo` for `pi` was set by hand on the cards used so far.
+
+`make card-install` builds the arm64 programs, copies them, `deploy/`, the web program, the scripts it needs and the card's version (`VERSION`) to `/var/tmp/link705-install` on the Pi, and runs the installer, `scripts/install-card.sh`, there as root. On a stock Raspberry Pi OS Lite card it:
+
+- installs the programs (`link705d`, `benchprobe`), the helpers the pages use, the web pages, the systemd units and a `sudo` rule for the pages (checked with `visudo` before it is put in force);
+- installs the packages it needs and makes the users `link705`, `qft8` (the bridge) and `link705web` (the pages); `pi` joins the `dialout` and `audio` groups;
+- switches the sound server off for every user: PipeWire and WirePlumber are masked for all users, stopped in each user manager that runs (sockets first, so that nothing starts them again before the reboot) and the ones still running are ended (the card needs none, and a user's own would set its level on the radio's sound card);
+- makes `/etc/link705/config.json` and `/etc/link705/qft8-bridge.env` from the examples if they are not there;
+- writes the card's own network, `Link-705` (section 5);
+- sets up the read-only card, which takes effect at the next reboot (section 6);
+- sets the sound card's transmit and receive levels and stores them, on a card whose settings name the sound card (a fresh card's do not: it says "no sound card is named ...: sound levels left as they are");
+- starts the pages, and restarts a bridge or emulator that is running.
+
+It switches neither mode on: a new card starts in standby, and the bridge is switched on from the Main page once qFT8 is installed. The bridge needs no radio settings. qFT8 is not installed by it, and nothing downloads qFT8 by itself: install it with the button on the qFT8 page (section 5). Reboot the card once afterwards; from then on it is read-only.
+
+`make card-install` is safe to run again, also on a card that is already set up and read-only. It makes the card writable for the run and read-only again at the end, printing "The card was read-only: writable for this run." and "The card is read-only again.". It keeps the settings, the saved networks, the card's own network as saved on it, the chosen mode, qFT8 and the bridge's password, and adds any settings key a newer version needs. On the spare card the second run took 69 seconds. It leaves its copy in `/var/tmp/link705-install` on the Pi (20 to 30 MB). Log out and back in on the Pi after the first run so `pi` picks up its new groups; `make probe` needs them to open the serial ports and the sound card.
+
+`make deploy` builds the arm64 programs, installs them to `/usr/local/bin/` and restarts `link705d` if it is running. On the read-only card it makes the card writable for the copy and read-only again after. The `PI` variable (default `pi@link705.local`) can be overridden: `make logs PI=pi@192.0.2.10`.
+
+## 5. The pages
+
+The card has four web pages, Main, Wi-Fi, Sound and qFT8, for a phone or a computer on the same network as the card. There is no login: anyone on that network can use them. A fifth, Initialize, chooses the one radio the IC-705 emulator talks to; it is hidden with the emulator until the emulator is built, and its address answers "This page comes back with the IC-705 emulator.".
+
+- **On the home network:** `http://link705.local`, or the card's address on that network.
+- **On the card's own network:** `http://10.42.0.1`, or `http://link705.local`.
+
+The pages answer only under the card's own names (`link705.local` and its addresses). Under any other name they refuse and list the names to use. The pages carry the card's mark, a suspension bridge, as the title's picture and the tab icon; adding a page to a phone's home screen uses it as the icon.
+
+### The card's own network
+
+At every boot the card joins one of the Wi-Fi networks it has saved. If it has none, or has joined none of them after 60 seconds, it becomes a network of its own instead, until the next boot:
+
+- name `Link-705`, password `abcdefgh` as shipped (WPA2, channel 6); the card is at `10.42.0.1` and gives the phone an address;
+- no internet on it; qFT8 on the phone still works the bridge over it.
+
+The shipped password is public: anyone who has the image knows it. The Wi-Fi page says so and asks for it to be changed. The card stays on the network it chose until the next boot.
+
+Every page ends with a strip showing the card's version, the owner's callsign and the year, for example `1.0-Beta1 AC8L ©2026`; the version is the repository's `VERSION` file, installed as `/usr/local/share/link705/version`.
+
+### Main page
+
+- The line under the title says which network the card is on, and whether the card is read-only.
+- **qFT8 Bridge** ("for qFT8 on the phone"), with a status light and a switch. "Off = standby: nothing holds the radio. The choice is kept across reboots." A bridge that has failed is red, with its reason, and offers "Switch off" and "Try again". The IC-705 emulator's row is hidden until the emulator is built.
+- The bridge's switch is greyed out while qFT8 is not installed ("install it on the qFT8 page"; "qFT8 is being installed" or "qFT8 is being removed" while it is), and for nothing else.
+- **Enter in qFT8 on the phone:** the bridge's name, its password (behind "Show"), and "In qFT8, choose your radio's type, its port and its sound device. The card passes every radio that is plugged in through to the phone. Sound levels are on the Sound page." What to choose for a TX-500MP is under "Phone settings" below, with its two warnings: select DIG by hand, and never select a CW mode.
+- **The bridge's password:** "Show" shows it. "New password" asks first, then qFT8 makes a new one and the old one stops working: every phone has to be given the new one. "Set password" takes a password of one's own: "8 to 64 characters: letters, digits and - _ . + = @ % : , / ! ? * ^ ~". qFT8 does not keep a password it is given, so the card keeps it (in `/etc/link705/bridge-password.env`, readable by root only) and gives it to qFT8 at every start; "New password" forgets it. For either, the bridge is stopped and started again if it was running. "New password" and "Set password" stay disabled until qFT8 is installed.
+- **The bridge's name:** "Bridge name" under the password forms, filled with the name set, or empty with the card's own name (`qFT8-bridge-` and four digits from the board's serial number) shown in grey; "Set name" saves it: "1 to 32 letters, digits, - _ or . Leave it empty for the card's own name (...). The bridge restarts, and in qFT8 on the phone the bridge is then found under its new name." Saving restarts a running bridge (its stop returns the radio to receive); one that is off stays off. No question is asked first, and the form is there whether or not qFT8 is installed. It is refused, with the card unchanged, while qFT8 is being installed or removed.
+- **Reboot** and **Shut down**, each asked first. After a shutdown the card stays off until its power is unplugged and plugged in again.
+- **Factory reset** (in red, beside them) puts the card back as a freshly made card is, without reflashing the SD card, and restarts it as its own network "Link-705" with the password "abcdefgh". Its own page asks first: type RESET (in capital letters) and press "Reset the card". The answer comes before the card restarts; join "Link-705" about a minute later and open http://10.42.0.1. It cannot be undone.
+  - It removes: qFT8 and its bridge password; a password of one's own; the radio check; the stored sound levels; every saved Wi-Fi network, whatever its file is called (in `/etc/NetworkManager/system-connections`, all but the card's own network); every netplan file that holds a Wi-Fi network (the one set in Raspberry Pi Imager among them); Imager's `/boot/firmware/network-config` and cloud-init's copies of it in `/var/lib/cloud/instances/*/` (`network-config.json`, `obj.pkl`), which hold that network's password; and half-written copies of the settings files left by a power cut. The bridge's settings and `config.json` are put back as shipped.
+  - It keeps: the card's software, its users and their SSH access (Imager's `user-data` and `meta-data` included), the read-only setup, the rest of cloud-init's files, and netplan files without a Wi-Fi network (a wired network).
+  - It removes files; it does not wipe the card's free space, so someone with tools could still find old contents. To hand a card to a stranger, flash it again.
+
+### Wi-Fi page
+
+- **Your network:** the networks found nearby, strongest first, to pick from, or "or type its name" for one that is not listed; its password (8 to 63 characters); "Save and reboot". "Scan again" looks for networks now. While the card is its own network it may not be able to look for others, and the list is then from when it started. After a boot onto a saved network the list is short (one name on the spare card) until "Scan again" is pressed. If the card cannot join the network (a wrong password, out of range), it comes back as its own network.
+- **The card's own network:** its name and password now, and a form for a new name and password, in force after the reboot that follows.
+- **Saved networks:** each with "Forget", which takes about ten seconds. For the network the card is on now the button is "Forget and reboot": the card restarts, then joins another saved network or puts up its own.
+
+### Sound page
+
+The levels of every USB sound device that is plugged in, read from the device each time the page is opened. A radio's sound device works both ways: **playback** is the sound going to the radio, which the radio transmits (the transmit level), and **capture** is the sound coming from the radio, which qFT8 decodes (the receive level). Too much playback distorts the signal on the air: change it with the radio on a dummy load.
+
+- **One box per device:** its name, its ALSA id and the USB port it is plugged into (for example "Device · USB port 1-1.2"), and a row for each control that has something to set: a number from 0 to 100 for its playback level and for its capture level, and an "on" box for each of its switches. **Save** sets them all and keeps them across reboots.
+- **The LiNK500MP's sound chip** (ALSA id `Device`, "USB PnP Sound Device") has three controls: `Speaker`, a playback level and switch, which is the transmit level; `Mic`, a playback level and switch and a capture level and switch, whose capture level is the receive level (on the spare card it received with the capture at 100 % and its switch on); and `Auto Gain Control`, a switch only. If decodes are poor, try `Auto Gain Control` both ways.
+- **The first Save on a card whose settings name the bridge's own levels** (a card set up before 2026-12-01, or by hand: see "The radio the card looks after") empties the five keys `QFT8_SOUND_CARD`, `QFT8_LEVEL_CONTROL`, `QFT8_CAPTURE_CONTROL`, `QFT8_SPEAKER_LEVEL` and `QFT8_CAPTURE_LEVEL`, and says "sound: from now on the levels on this page are the ones in force; the bridge no longer sets its own before a start". Without that, the bridge would set its own levels again at its next start. The return to receive (`QFT8_RX_COMMAND`, `QFT8_CAT_DEVICE`, `QFT8_CAT_BAUD`) is never touched.
+- **qFT8's own transmit level** (1 to 100, `QFT8_TX_VOLUME`): "qFT8 sets the playback level of the sound device it uses to this each time it starts transmitting, where the device lets it. Where it cannot (the LiNK500MP's sound chip is one), the device's own level above is what counts. qFT8's usual is 70; QRP Labs radios want 100. Saving restarts the bridge if it is running."
+- If the page says "The sound devices have changed since the page was drawn. Look again.", a device was plugged in or out: open the page again. Nothing was changed.
+
+### Initialize page
+
+The Initialize page is not shown until the IC-705 emulator is built; the bridge does not use it. It comes back with the emulator: the radio's model, its CAT port, its baud rate and its GPS port, for the emulator.
+
+### qFT8 page
+
+qFT8 is not in this repository, not installed by `make card-install`, and never downloaded by the card by itself. This page installs it, on a network with internet (the card's own network has none: join one on the Wi-Fi page first).
+
+- **qFT8 on this card:** the version installed (or "not installed"), the latest release on qFT8's own release page with when it was looked up, and the version this card was tested with (`deploy/qft8.version`). The page looks the latest release up when it is opened and its answer is more than 15 minutes old (a minute, when the last lookup failed); "Check again" looks now.
+- **Install**, or **Update to <version>** when a newer release is out, downloads the latest release, checks it, installs it, and runs the bridge once so that qFT8 unpacks itself (and, on a first install, makes its password). An update asks first. A bridge that is running is off for the whole install or update, a few minutes, and is started again afterwards, also when it fails; one that is off stays off; the password stays the same. Until it is done the bridge cannot be switched on from the Main page. "Downloading qFT8…", "Checking the download…" and "Installing qFT8…" are shown while it runs, and the page refreshes itself. A failure is shown with its reason, and a failed update leaves the card on the version it had.
+- **The check:** the tested version is checked against the SHA-256 in `deploy/qft8.sha256`; any other against the checksum list of its own release, which is fetched first, before the bridge is stopped. That list catches a damaged download, but not a release that was changed at its source. When the latest release is newer than the tested version, the page says so.
+- **Go back to <version>:** the card keeps the version an update replaced, and nothing older; the older ones are removed once the bridge is stopped, never while it runs. This button returns to it (asked first; the bridge is stopped for about a minute). Nothing is removed by it.
+- **Remove qFT8:** shown when anything of qFT8 is on the card (also a qFT8 whose install never finished), below the other buttons, and asked first. It switches the bridge off (standby), ends any qFT8 still running outside the bridge, and deletes qFT8 from the card. It runs in the background: the page says "Removing qFT8…" with a busy bar until it is done, then "not installed" and Install. The bridge password and the settings are kept, so installing it again needs nothing new on the phones. If it fails, the page says "Removing qFT8 failed: <why>".
+- **While qFT8 is downloaded, installed or removed** the page says which ("Downloading qFT8 <version>…", "Checking the download…", "Installing qFT8…", "Removing qFT8…"), shows a bar under it, and looks again every 3 seconds. While downloading the bar shows how far, for example "42 of 101 MB" (or "42 MB so far" when the release page did not say the size); otherwise it only shows that the card is busy.
+- **Finish installing:** if the power went during an install's or update's last step, the run of the bridge in which qFT8 unpacks itself, the page says "qFT8 <version> has not finished installing." and offers this button instead (not asked first). It does that run alone, with a bridge that is running stopped for it and started again; nothing is downloaded and no internet is needed, whatever the latest version is. Until then the bridge cannot unpack itself on the read-only card and keeps restarting.
+
+`make bridge-install` still installs the tested version by hand from the Mac (section "qFT8 bridge").
+
+### The reset file
+
+A file named `link705-reset` on the card's boot partition, the partition any computer shows when the card is in its reader (`/boot/firmware` on the running card). What is in it does not matter. At the next boot the card skips its saved networks: its own network goes back to `Link-705` with `abcdefgh` and comes up at once, and the file is removed. The saved networks are kept. If the shipped network cannot be written, the file is kept and the next boot tries again.
+
+Use it when the card cannot be reached otherwise: the card's own password was changed and forgotten with no saved network in range, or the card joined a network on which the phone cannot reach it. It has not yet been tried on a card (design acceptance step 7).
+
+## 6. The read-only card
+
+From the first reboot after `make card-install`, the card's two partitions, `/` and `/boot/firmware`, are mounted read-only, like DigiPi's. The installer keeps the original file table as `/etc/fstab.link705-orig`.
+
+- Held in memory, and empty after every reboot: `/tmp`, `/var/tmp`, `/var/log` and `/var/lib/NetworkManager`.
+- `/etc/resolv.conf` is a link to NetworkManager's copy in `/run` (the original is kept as `/etc/resolv.conf.link705-orig`).
+- Swap is in memory only; the swap file `/var/swap` is removed.
+- The system's periodic jobs that write to the card are switched off (the list is `deploy/readonly-units.conf`), and so is cloud-init, which Imager uses for the first boot only.
+
+The pages and the `make` targets (`card-install`, `deploy`, `bridge-install`, `use-bridge`, `use-link705d`) make the card writable when they need to write and read-only again afterwards, by themselves. Nothing has to be done by hand for them.
+
+To change a file by hand:
+
+```
+sudo remount        # The card is writable until the next reboot. Run 'remount ro' to lock it again.
+sudo remount ro     # The card is read-only.
+```
+
+Both also open and close `/boot/firmware`. `sudo remount ro` is refused while a page or a `make` target is writing ("remount: card in use by a helper; try again in a moment"); try again a moment later. A reboot makes the card read-only again in any case. While the card is writable through `sudo remount`, the pages leave it writable.
+
+NetworkManager cannot write on the read-only card, not even while the card is writable for a helper, because it runs with a view of the file system of its own. So `nmcli connection modify` and `nmcli connection delete` fail. The pages write and remove the network files themselves, and NetworkManager only reads them.
+
+## Bench warning: dummy load first
+
+Opening a serial port on Linux briefly pulses the RTS and DTR lines, and some CAT interfaces key the transmitter from those lines. **The radio must be on a dummy load before the first `make probe`.**
+
+`benchprobe` never transmits on purpose, except `benchprobe ptt -allow-tx`, which a person must run explicitly. Holding DTR or RTS high (`-dtr=true`, `-rts=true`) may also key the radio while a port is open, so those flags are refused unless `-allow-tx` is given too.
+
+## Bench session
+
+Everything below runs from the Mac, in the repository, with the card set up by `make card-install` (section 4). Nothing here changes a menu setting on the radio, and nothing in it should: leave the TX-500MP's menus exactly as they are.
+
+### Wiring
+
+- [ ] Pi: the LiNK500MP's USB cable goes through a micro-USB OTG adapter into the Pi's inner micro-USB port, the one marked "USB". Power goes into the outer port, marked "PWR".
+- [ ] TX-500MP: on a dummy load, at minimum power, left in its current TS-2000 CAT mode.
+- [ ] GPS antenna: placed with a view of the sky.
+
+### First probe
+
+```
+make probe
+```
+
+- [ ] Watch the radio's TX indicator for the whole run, and write down whether it flickers. Linux briefly raises DTR and RTS each time a serial port is opened, and `benchprobe all` opens each port at most twice; a flicker means the box keys the radio from one of those lines.
+- [ ] Identification writes `ID;` and `FA;` to every serial port that is not a GPS, including any TNC or other serial port the LiNK500MP may have. Nothing else is written, and never `TX;`.
+- [ ] Open `bench/<YYYYMMDD-HHMM>/report.md`. Under "Serial ports" it names the CAT port and the GPS port (with the device each one resolves to), and states the DTR/RTS levels used.
+
+### When every port is `unknown`
+
+Some USB serial devices send nothing until DTR is raised. A raised DTR line can key the radio for as long as a port is open, so benchprobe refuses `-dtr=true` without `-allow-tx` (on `ports`, `cat`, `gps` and `all` that flag only permits the raised line; they still never send `TX;`). The radio must be on the dummy load, at minimum power; watch its TX indicator, and press Ctrl-C if it transmits:
+
+```
+make probe PROBE_ARGS='-dtr=true -allow-tx'
+```
+
+- [ ] If the report has a warning about by-path names, two identical USB serial adapters share one `/dev/serial/by-id` name. The tool then probes the hidden one by its `/dev/serial/by-path` name, and `cat_device` and `gps_device` in the config must use by-path names too.
+- [ ] Compare by hand with `picocom` (installed by `make card-install`; it raises DTR and RTS when it opens the port): `ssh -t pi@link705.local picocom -b 9600 --echo /dev/serial/by-id/<name>`, type `ID;`, and look for a reply such as `ID019;`. Leave picocom with Ctrl-A Ctrl-X.
+
+### Transmit test
+
+Only with the dummy load connected and the power at minimum. Use the CAT port from the report, so no port is probed again:
+
+```
+ssh -t pi@link705.local benchprobe ptt -port /dev/serial/by-id/<cat-port> -allow-tx -seconds 1
+```
+
+- [ ] The tool keys only if the port answers `ID;` or `IF;` and the radio is not already transmitting. Afterwards it asks `IF;` and expects "radio reports receive".
+- [ ] If it prints that the radio STILL REPORTS TRANSMIT, or that receive could not be confirmed, look at the radio at once and, if it is transmitting, press its own PTT or switch it off.
+- [ ] Ctrl-C (or a dropped SSH session) stops keying and sends `RX;`.
+
+### Mode numbers
+
+The TS-2000 mode digits the TX-500MP reports have to be read off the radio, one mode at a time:
+
+1. Select a mode on the radio's front panel (LSB, USB, FM, AM, DIG). **Do not select CW or CW-R:** with this setup connected the radio transmits continuously in those modes (see `docs/bench-results.md`). If it has to be done, only on a dummy load at the lowest power setting.
+2. Run `ssh pi@link705.local benchprobe cat -port /dev/serial/by-id/<cat-port>`.
+3. Write down the `MD;` line next to the mode name.
+
+Repeat for every mode, then put the radio back in the mode it started in.
+
+## qFT8 bridge
+
+qFT8 on the phone controls the radio through qFT8's own bridge running on the Pi. The bridge is qFT8's Linux build started with `--bridge`: it has no window, does no decoding, and passes CAT bytes and audio between the radio and the phone. The design is in `docs/2026-11-29-qft8-bridge-design.md`; what was measured is in `docs/bench-results.md` under "qFT8 bridge".
+
+### Install (once, and again for a new qFT8 version)
+
+`make card-install` sets up everything the bridge needs except qFT8 itself: the `qft8` user, the service and its settings file, and `benchprobe` (which sends `RX;` to a radio the card looks after). qFT8 is then installed from the qFT8 page (section 5). No sound server is needed: the bridge opens the sound card directly. To install qFT8 by hand from the Mac:
+
+```
+make bridge-install       # download the pinned build, check it, install it under /opt/qft8/ on the Pi
+make use-bridge           # start the bridge (and restart it after installing a new version)
+```
+
+- **The bridge needs no radio settings.** It passes every radio that is plugged in through to the phone; qFT8 on the phone chooses the radio type, port, baud rate and sound device. A fresh card's `/etc/link705/qft8-bridge.env` has the radio keys empty, and then nothing is sent to any radio by the card.
+- **Before every start** the bridge's service raises the receive (capture) level of any USB sound device that is at 0 % to 100 %, and says so in the bridge's log (`make bridge-logs`): "bridge-levels: the receive level of sound card 0 (Device), control Mic, was at zero: set to 100 %". A fresh card's LiNK500MP sound chip comes up that way, and the bridge then receives nothing. Transmit levels, and capture levels above zero, are left alone.
+- **The bridge refuses to start** without its settings file or qFT8, and, on a card whose settings name a return-to-receive command, while `QFT8_CAT_DEVICE` or `QFT8_CAT_BAUD` is empty or `benchprobe` is not installed; it says which.
+
+#### The radio the card looks after (by hand, for a TX-500MP)
+
+A fresh card returns no radio to receive if the bridge program itself dies in mid-transmission: what remains is qFT8's own fail-safe when a phone's session breaks, and its longest-transmission limit of 600 seconds. A card that is used with one TX-500MP and its LiNK500MP can be given the old protection, and its sound levels, by hand. Find the radio's CAT port first (`make probe`, the radio on a dummy load, section "First probe"). On the Pi, `sudo remount`, then `sudo nano /etc/link705/qft8-bridge.env`, fill in these keys (the port is the radio's own, from `make probe`), save, and `sudo remount ro`. Then restart the bridge: `make use-bridge` from the Mac, or switch the bridge off and on again on the Main page.
+
+```
+QFT8_CAT_DEVICE=/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_...-if00-port0
+QFT8_CAT_BAUD=9600
+QFT8_RX_COMMAND=RX;
+QFT8_SOUND_CARD=Device
+QFT8_LEVEL_CONTROL=Speaker
+QFT8_CAPTURE_CONTROL=Mic
+QFT8_SPEAKER_LEVEL=100%
+QFT8_CAPTURE_LEVEL=100%
+```
+
+From then on the card sends `RX;` to that port before every start of the bridge and after every stop, sets the transmit and receive levels at every start, and refuses to start the bridge without that port, the baud rate or `benchprobe`. `make card-install` keeps the file as it is. A card set up before 2026-12-01 has these values already if its settings file names the radio's port; if it names the port but lacks some of these keys, the next `make card-install` adds them with the values above (and says so). A card whose file names no port has no return to receive until the keys are filled in by hand.
+
+- The download is kept in `downloads/` on the Mac and checked against `deploy/qft8.sha256`. For a new tested version, change `deploy/qft8.version` and add the new file's line to `deploy/qft8.sha256`. The qFT8 page's Update takes the latest release whatever these say.
+- `make bridge-install` has not yet been tried on a read-only card.
+- The bridge runs as the user `qft8` (home `/var/lib/qft8`). qFT8 unpacks itself there on first start, about 190 MB.
+
+### Choose who holds the radio
+
+The bridge and `link705d` both need the radio's CAT port and sound card, so only one runs. Starting either stops the other. The switches on the Main page do this; so do these targets:
+
+```
+make use-bridge           # the bridge runs now and at every boot
+make use-link705d         # link705d runs now and at every boot
+make bridge-logs          # follow the bridge's log
+```
+
+`make use-bridge` restarts a bridge that is already running. Use it after changing the settings file.
+
+On a card whose settings name a radio (above), whenever the bridge stops, and again before it starts, the Pi sends `RX;` to that radio; on a fresh card it sends nothing. After any exit the bridge restarts by itself after two seconds; only switching it off (on the Main page, or `make use-link705d`), or `systemctl stop`, keeps it down.
+
+### Password
+
+The bridge's password is on the Main page, behind "Show", where it can also be changed (section 5). Type it into qFT8 once. Do not put it in this repository.
+
+qFT8 makes its own password (8 characters) at its first run, which the install from the qFT8 page does, and keeps it in `/var/lib/qft8/.qft8-bridge/password`; an update keeps it. A password of one's own, set on the Main page, is kept by the card in `/etc/link705/bridge-password.env` (root only) and is the one in force while that file is there. `make bridge-password` prints the password in force, as "Show" on the Main page does.
+
+qFT8's own `--show-password` is not used: it insists on `--tx-volume`, and after printing the password it goes on to start a bridge, which fails while the service holds the port.
+
+### Phone settings
+
+Found to work on 2026-11-29 with qFT8 on an Android phone. The iPhone and macOS apps connect with the same settings; the iPhone app's audio did not keep up in 3.39, see `docs/bench-results.md`, "qFT8 on the iPhone, after the power cycle".
+
+- [ ] Phone on the same network as the Pi: the home Wi-Fi, or the card's own network `Link-705`.
+
+The card does not choose a radio: everything below is chosen in qFT8 on the phone. These are the settings for a TX-500MP with a LiNK500MP, and the Main page no longer shows them. **Two of them protect the radio: read them first.**
+
+- [ ] **On the radio: select DIG by hand.** qFT8 never selects a mode with the TX-500 type, so the radio stays in DIG across band changes, and stays in whatever else it was left in.
+- [ ] **Never select a CW mode in qFT8.** With this setup the radio transmits continuously in CW and CW-R.
+- [ ] qFT8: Settings, DEVICE CONFIGURATION, Radio connection: "qFT8 bridge". Pick the bridge by its name (`Link-705` on a fresh card; `TX-500MP` on a card set up before 2026-12-01) and enter the password.
+- [ ] Radio type: **TX-500**. The app has no TX-500MP entry, and TX-500 works with the radio left in its Kenwood TS-2000 CAT mode. Do **not** use "Kenwood TS-2000": it sends `MD2;` with every frequency change, which takes the radio out of DIG.
+- [ ] Radio port on the bridge: choose the CAT port by hand, never AUTO. It is the entry containing `709d3b5f`. The other two are the GPS and the LiNK500MP's TNC.
+- [ ] Speed 9600. Keying by CAT.
+- [ ] Sound device on the bridge, receive and transmit: the entry named `Device`, for example `Device [plughw:0,0]`. The number changes between boots. `alsa_playback.java [default]` is not the one. With no sound server (since 2026-12-01) the bridge lists both `Device [default]` and `Device [plughw:0,0]`; on the spare card the phone used `Device [default]`, and qFT8 warns that it cannot set the transmit level of that one.
+- [ ] Check again that the radio is in DIG, and that no CW mode is selected in qFT8.
+
+Things to know:
+
+- qFT8 sets the radio's clock to UTC when it connects, and again every few minutes.
+- qFT8's option to stop transmitting on high SWR probably cut two transmissions short on the dummy load.
+- The transmit audio level on the LiNK500MP is the sound card's Speaker level on the Pi, not what qFT8 asks for. Set it on the Sound page; it is kept across reboots. On a card whose settings still name the sound card (above), the bridge sets `QFT8_SPEAKER_LEVEL` (100 %) at every start instead, until the first Save on the Sound page empties those keys.
+- The receive audio level is the sound card's `Mic` capture control. A card on which it was never set starts at 0 % and receives nothing: on the spare card the phone connected and CAT worked, but there was no audio. The bridge's service raises it to 100 % at every start when it is at zero, and on a card whose settings name it sets `QFT8_CAPTURE_LEVEL` too. The Sound page shows it (the `Mic` row's Capture %; 100 with its box on on the spare card) and sets it. On the spare card, after the level was changed by hand, the phone had to disconnect from the bridge and connect again before it received.
+- If the bridge dies while the radio is transmitting, on a card whose settings name the radio the Pi sends `RX;` within about two and a half seconds; on a fresh card nothing does, and qFT8's own fail-safe and its 600-second limit are what remain. If the Pi itself loses power while the radio is keyed, nothing sends it: use the radio's PTT or power switch.
+
+### Watching what qFT8 sends
+
+```
+make bridge-cat           # every CAT command qFT8 writes, and every reply, live; Ctrl-C to stop
+```
+
+It writes nothing to the port, but it does slow the bridge: it runs `strace` on it, which pauses the bridge briefly at every read and write. Use it on the dummy load to see what is sent, and do not leave it running on the air. It needs the bridge running and the LiNK500MP plugged in. It watches the port named in `QFT8_CAT_DEVICE`, so on a card whose settings name no radio it stops with "watch-cat: QFT8_CAT_DEVICE is empty": give it the port first, in `/etc/link705/qft8-bridge.env` (`sudo remount`, set `QFT8_CAT_DEVICE=` to the radio's `/dev/serial/by-id/...` port from `make probe`, `sudo remount ro`). A port without `QFT8_RX_COMMAND` sends the radio nothing; it is only used by the watcher.
+
+## Config fields
+
+`/etc/link705/config.json` (template: `deploy/config.example.json`). Unknown fields are rejected, so a typo stops the daemon at start. Save on the Initialize page writes `radio_model`, `cat_device`, `cat_baud`, `gps_device` and `audio_device`; the installer makes the file once and never changes it.
+
+| Field | Meaning | Default / example |
+| --- | --- | --- |
+| `cat_device` | Serial device for the TX-500MP CAT port (TS-2000 mode) | empty; set by Save on the Initialize page |
+| `cat_baud` | CAT baud rate (8N1) | 9600 |
+| `gps_device` | Serial device that delivers NMEA from the GPS | empty; set by Save on the Initialize page (empty for none) once the emulator is built; until then Save keeps it |
+| `audio_device` | ALSA device of the radio's sound card | empty; set by Save on the Initialize page, from the radio's model file |
+| `username` | Login the Icom LAN client must present | placeholder; change it |
+| `password` | Password the Icom LAN client must present | placeholder; change it |
+| `control_port` | Icom LAN control port | 50001 |
+| `civ_port` | Icom LAN CI-V port | 50002 |
+| `audio_port` | Icom LAN audio port | 50003 |
+| `allow_tx` | Allow the daemon to transmit | `false`; leave it off until you mean it |
+| `radio_model` | Which radio model file the card uses: a file in `deploy/radios/`, installed in `/usr/local/share/link705/radios/`. Set by Save on the Initialize page. | `tx500mp` |
+
+On the read-only card, edit between `sudo remount` and `sudo remount ro`. After editing, `sudo systemctl restart link705d` on the Pi (or `make deploy`). The log shows `transmit disabled` or `TRANSMIT ENABLED`.
+
+The qFT8 bridge has its own settings file, `/etc/link705/qft8-bridge.env` (template: `deploy/qft8-bridge.env.example`). The installer creates it once, adds any key a newer template has, and never changes a value that is set. A settings file that was already on the card and names a radio port (`QFT8_CAT_DEVICE`, or `cat_device` in `config.json`) gains any radio key it lacks with the TX-500MP's former value (`QFT8_CAT_BAUD=9600`, `QFT8_RX_COMMAND=RX;`, `QFT8_SOUND_CARD=Device`, `QFT8_LEVEL_CONTROL=Speaker`, `QFT8_CAPTURE_CONTROL=Mic`, `QFT8_SPEAKER_LEVEL=100%`, `QFT8_CAPTURE_LEVEL=100%`), so a card that names a port keeps or gains the return to receive; a key that is there, even empty, is kept. A file that names no port, and a fresh card's, gets them empty. On a fresh card the eight radio keys below are empty, and the bridge needs none of them; filling them in makes the card look after one radio (see "The radio the card looks after"). With the emulator built, Save on the Initialize page writes the radio's keys, from the radio's model file: `QFT8_CAT_DEVICE`, `QFT8_CAT_BAUD`, `QFT8_RX_COMMAND`, `QFT8_SOUND_CARD`, `QFT8_LEVEL_CONTROL` and `QFT8_CAPTURE_CONTROL` every time, and `QFT8_CAPTURE_LEVEL` only when the file has none.
+
+| Field | Meaning | On a fresh card / for a TX-500MP |
+| --- | --- | --- |
+| `QFT8_TX_VOLUME` | Required by qFT8, 1 to 100: the level qFT8 tries to set for transmitting. On the LiNK500MP's sound card it has no effect: qFT8 reports that the level it sets "reads 100 %", and the real transmit level is the sound card's Speaker control (see "Phone settings"). Set on the Sound page, which restarts a running bridge. | `70` (qFT8's own usual level); cards set up earlier have `10` |
+| `QFT8_BRIDGE_NAME` | Name the phone sees when it looks for bridges. Empty or missing: the card's own name, `qFT8-bridge-` and four digits made from the board's serial number (the last four hexadecimal characters as a number, modulo 10000), so that two cards made from one image differ and a card keeps its name. Set on the Main page (empty there: the card's own name again), which restarts a running bridge. The installer never adds or changes this key on a card that has one; a factory reset empties it. | empty (the card's own name, for example `qFT8-bridge-3517`); cards set up earlier keep theirs: `TX-500MP`, or `Link-705` on a card installed from this branch before 2026-12-01 |
+| `QFT8_RX_COMMAND` | The command that returns the radio to receive. When it is filled in, it is sent to `QFT8_CAT_DEVICE` when the bridge stops and before it starts, and the bridge will not start without the port, the baud rate or `benchprobe`. Empty: nothing is sent to any radio. | empty / `RX;` |
+| `QFT8_CAT_DEVICE` | The radio's CAT serial port, for the RX command, and for `make bridge-cat`. Ignored without an RX command. | empty / the radio's `/dev/serial/by-id/...` port (the installer also fills it from `cat_device` in `config.json` while it is empty) |
+| `QFT8_CAT_BAUD` | CAT baud rate, for the RX command. Ignored without one. | empty / `9600` |
+| `QFT8_SOUND_CARD` | ALSA name of the radio's sound card. Empty: no level is set from this file. | empty / `Device` |
+| `QFT8_LEVEL_CONTROL` | The sound card's transmit level control (see `QFT8_SPEAKER_LEVEL`) | empty / `Speaker` |
+| `QFT8_SPEAKER_LEVEL` | Transmit audio level: set on the level control at every bridge start, when the card and the control are named too. | empty / `100%` |
+| `QFT8_CAPTURE_CONTROL` | The sound card's capture control (see `QFT8_CAPTURE_LEVEL`) | empty / `Mic` |
+| `QFT8_CAPTURE_LEVEL` | Receive audio level: set on the capture control at every bridge start, when the card and the control are named too. (Whatever this says, a USB sound device's capture level at zero is raised to 100 % at every start.) | empty / `100%` |
+
+A Save on the Sound page empties `QFT8_SOUND_CARD`, `QFT8_LEVEL_CONTROL`, `QFT8_CAPTURE_CONTROL`, `QFT8_SPEAKER_LEVEL` and `QFT8_CAPTURE_LEVEL` when any of them is filled in, once its levels are kept, so that the bridge no longer sets its own levels over the page's; it leaves every other line as it was. Save on the Initialize page (with the emulator built) fills the first three in again; with the two levels empty, the bridge still sets none.
+
+Edit it between `sudo remount` and `sudo remount ro`, then `make use-bridge`.
+
+A password of one's own for the bridge is not in this file: the Main page keeps it in `/etc/link705/bridge-password.env` (root only, one line `QFT8_BRIDGE_PASSWORD=...`), which the bridge's service reads too.

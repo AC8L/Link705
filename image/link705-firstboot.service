@@ -1,0 +1,15 @@
+[Unit]
+Description=Link-705: finish the first boot of a card from the image, then make it read-only
+# Only on a card that has not had its first boot yet (the image build leaves
+# this file; the script removes it).
+ConditionPathExists=/etc/link705/firstboot-pending
+After=network-online.target link705-net.service link705-web.service
+
+[Service]
+# Simple, not oneshot: the script waits for cloud-init, which itself waits for
+# multi-user.target (see link705-firstboot.sh).
+Type=simple
+ExecStart=/usr/local/lib/link705/firstboot
+
+[Install]
+WantedBy=multi-user.target

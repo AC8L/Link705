@@ -1,0 +1,20 @@
+[Unit]
+Description=Link-705: the web pages (Main, Wi-Fi, Sound, qFT8) on port 80
+# Up whichever mode holds the radio, and in standby: it conflicts with
+# nothing. It changes nothing itself; the helpers it runs through sudo do.
+After=network.target
+
+[Service]
+User=link705web
+WorkingDirectory=/opt/link705/web
+ExecStart=/usr/bin/python3 -m waitress --listen=*:80 --threads=4 --call link705web.app:create_app
+# Port 80 without root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+# No NoNewPrivileges: the helpers are reached through sudo. The default
+# KillMode is kept, so a helper still running when this stops gets TERM
+# with the rest of the group and cleans up after itself.
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

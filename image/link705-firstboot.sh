@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# link705-firstboot: runs once, on the first boot of a card flashed from the
+# Link705 image (link705-firstboot.service), and then never again.
+#
+# The image is built with the card still writable and cloud-init still on, so
+# that the stock first boot can do its work: grow the system to the size of
+# the SD card, make the SSH host keys and the machine id, and apply what was
+# set in Raspberry Pi Imager (user, SSH key, Wi-Fi network, country,
+# hostname), which arrives through cloud-init. Once that is done, this makes
+# the card what install-card.sh makes it on a running card:
+#   - /etc/fstab read-only from the next boot (deploy/helpers/readonly-fstab),
+#   - cloud-init off (it cannot write its state on a read-only card),
+# and restarts the card. From the second boot on the card is read-only.
+#
+# It waits for cloud-init itself rather than being ordered after it:
+# cloud-final.service comes after multi-user.target, so a unit wanted by that
+# target cannot also come after it. The unit is Type=simple for the same
+# reason: the boot does not wait for this script.
+#
+# A fault is said in the journal and the card is left writable: a writable
+# card still works, a card that cannot boot does not.
+set -u
+marker=/etc/link705/firstboot-pending
+lib=/usr/local/lib/link705
+share=/usr/local/share/link705
+fstab=/etc/fstab
+
+[ -e "$marker" ] || { echo "link705-firstboot: nothing to do (no $marker)"; exit 0; }
+
+# Imager's settings come through cloud-init. Wait for it to finish (at most
+# ten minutes), so that the user and the Wi-Fi network are in place before
+# the card turns read-only.
+if command -v cloud-init >/dev/null 2>&1 && [ ! -e /etc/cloud/cloud-init.disabled ]; then
+  echo "link705-firstboot: waiting for cloud-init to finish"
+  timeout 600 cloud-init status --wait >/dev/null 2>&1 ||
+    echo "link705-firstboot: cloud-init did not report done within ten minutes; going on" >&2
+fi
+
+if bash "$lib/readonly-fstab" "$fstab" "$share/readonly-extras.conf" > "$fstab.link705-new"; then
+  [ -e "$fstab.link705-orig" ] || cp -p "$fstab" "$fstab.link705-orig"
+  chmod 644 "$fstab.link705-new"
+  sync
+  mv -f "$fstab.link705-new" "$fstab"
+  echo "link705-firstboot: $fstab set up for a read-only card (the original is $fstab.link705-orig)"
+else
+  rm -f "$fstab.link705-new"
+  echo "link705-firstboot: readonly-fstab refused $fstab; the card stays WRITABLE" >&2
+fi
+
+if [ -d /etc/cloud ]; then
+  : > /etc/cloud/cloud-init.disabled
+  echo "link705-firstboot: cloud-init is off from the next boot"
+fi
+
+rm -f "$marker"
+sync
+echo "link705-firstboot: first boot done; restarting into the read-only card"
+systemctl --no-block reboot

@@ -1,0 +1,122 @@
+/* The card's pages: plain, phone width first. No fonts or files from elsewhere. */
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: #fff; color: #14263a;
+  font: 15px/1.4 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+.page { max-width: 480px; margin: 0 auto; padding: 16px 14px 24px; }
+a { color: #2a6fb5; }
+
+h1 { margin: 0; font-size: 21px; font-weight: 700; }
+.brand { display: flex; align-items: center; gap: 9px; }
+.brand img { flex: none; }
+/* The header: the icon's sky, reaching the edges of .page (negative margins equal
+   to its padding), a water-blue line under it. */
+.head { margin: -16px -14px 12px; padding: 12px 12px 9px; border-bottom: 3px solid #2a6fb5;
+  background: linear-gradient(#8fd3ff, #e6f5ff); }
+.head .sub { margin: 2px 0 0; color: #33506b; }
+h2 { margin: 0 0 4px; font-size: 12px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .04em; color: #51647a; }
+.sub { font-size: 12.5px; color: #51647a; margin: 2px 0 10px; }
+
+/* The tabs */
+.tabs { display: flex; border: 1px solid #bdd3e6; border-radius: 8px; overflow: hidden; margin-bottom: 12px; }
+.tabs a { flex: 1; text-align: center; padding: 7px 0; font-size: 14px; color: #2a6fb5;
+  background: #eef5fb; border-right: 1px solid #bdd3e6; text-decoration: none; }
+.tabs a:last-child { border-right: 0; }
+.tabs a.on { background: #2a6fb5; color: #fff; font-weight: 600; }
+/* Five tabs (Initialize with the emulator) fit 360 pixels; below that, smaller text. */
+@media (max-width: 359px) { .tabs a { font-size: 12.5px; } }
+
+/* The modes: a status cell, a name, a switch */
+.modes { width: 100%; border-collapse: separate; border-spacing: 0 5px; }
+.modes td { background: #e6f0f8; padding: 11px 10px; vertical-align: middle; }
+.modes td.status { width: 14px; padding: 0; }
+.modes td.status.running { background: #33dd33; }
+.modes td.status.off { background: lightgrey; }
+.modes td.status.failed { background: #e02020; }
+.modes td.sw { width: 60px; text-align: right; }
+.modes td.sw.failed { width: auto; }
+.modes td.sw.failed .btn { white-space: nowrap; }
+.name { font-size: 17px; }
+.hint { font-size: 12px; color: #51647a; }
+.reason, .text, .notice { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reason { font: 12px/1.35 ui-monospace, Menlo, monospace; color: #a01010; margin-top: 4px; }
+
+.switch { display: inline-block; width: 50px; height: 28px; border: 0; border-radius: 14px;
+  background: #a9bccd; position: relative; vertical-align: middle; padding: 0; cursor: pointer; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+  border-radius: 50%; background: #fff; }
+.switch.on { background: #2a6fb5; }
+.switch.on::after { left: 25px; }
+.switch.dis, .switch:disabled { opacity: .45; cursor: default; }
+
+/* Boxes, lines of settings, fields */
+.box { border: 1px solid #bdd3e6; border-radius: 8px; padding: 9px 10px; margin-top: 10px; font-size: 13.5px; }
+.box p { margin: 6px 0; }
+.kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.kv > :last-child { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; text-align: right;
+  overflow-wrap: anywhere; }
+.field { display: block; flex: 1; font-size: 12.5px; color: #51647a; font-weight: 600; }
+.field input, .field select { display: block; width: 100%; margin-top: 3px; border: 1px solid #8fa9c0;
+  border-radius: 6px; padding: 8px 9px; background: #fff; color: #14263a; font: inherit;
+  font-size: 14.5px; font-weight: 400; }
+.box .field, .form .field { margin-top: 11px; }
+.box.first { margin-top: 0; }
+.box b { color: #14263a; }
+p.hint { margin: 3px 0 0; }
+form { margin: 0; }
+.row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+
+/* The networks found nearby: one row per name, large enough to tap. */
+.picks { border: 0; margin: 8px 0 0; padding: 0; min-width: 0; }
+.picks legend { padding: 0; font-size: 12.5px; color: #51647a; font-weight: 600; }
+.pick { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 4px;
+  border-bottom: 1px solid #dbe7f1; font-size: 14.5px; cursor: pointer; }
+.pick input { width: 20px; height: 20px; margin: 0; flex: none; }
+/* pre-wrap: a space at either end of a name is drawn, so two names that
+   differ only by it do not look the same. */
+.pick .ssid { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.btn { display: inline-block; border: 0; border-radius: 7px; padding: 9px 14px; font: inherit;
+  font-size: 14.5px; font-weight: 600; background: #2a6fb5; color: #fff; margin-top: 13px;
+  text-decoration: none; cursor: pointer; }
+.btn.plain { background: #e6f0f8; color: #14263a; border: 1px solid #a9bccd; font-weight: 500; }
+.btn.small { padding: 5px 10px; font-size: 13px; margin-top: 6px; }
+/* A button that deletes for good (the factory reset): the failure red on white. */
+.btn.danger { background: #fff; color: #a01010; border: 1px solid #a01010; font-weight: 500; }
+.btn:disabled { opacity: .45; cursor: default; }
+button.link { border: 0; background: none; padding: 0 0 0 6px; font: inherit; color: #2a6fb5;
+  text-decoration: underline; cursor: pointer; }
+
+.note { font-size: 12.5px; color: #51647a; margin-top: 8px; }
+.notice { border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; font-size: 13.5px; }
+.notice.error { background: #fde8e8; border: 1px solid #e0a0a0; }
+.notice.ok { background: #e6f6e6; border: 1px solid #99cc99; }
+.notice.wait { background: #fff6d8; border: 1px solid #e0c870; }
+.warning { background: #fff6d8; border: 1px solid #e0c870; border-radius: 8px; padding: 8px 10px;
+  margin: 0 0 10px; font-size: 13.5px; }
+hr { border: 0; border-top: 1px solid #dbe7f1; margin: 14px 0 4px; }
+.foot { display: flex; gap: 8px; margin-top: 4px; }
+
+/* The Sound page: one row per control, its levels and switches. */
+.levels { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.levels th { text-align: left; font-size: 12px; font-weight: 600; color: #51647a; padding: 2px 4px; }
+.levels td { padding: 6px 4px; border-top: 1px solid #dbe7f1; vertical-align: middle; overflow-wrap: anywhere; }
+.levels input[type=number] { width: 4.4em; border: 1px solid #8fa9c0; border-radius: 6px; padding: 6px 7px;
+  background: #fff; color: #14263a; font: inherit; font-size: 14.5px; }
+.levels .check { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; white-space: nowrap; }
+.levels .check input { width: 20px; height: 20px; margin: 0; }
+
+/* The qFT8 page while qFT8 is downloaded, installed or removed: a bar as wide
+   as its box, and how far beside it. */
+.progress { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 12.5px; color: #51647a; }
+.progress span { flex: none; }
+progress { display: block; width: 100%; height: 14px; accent-color: #2a6fb5; }
+
+/* The strip at the bottom of every page (base.html): the card's version, the
+   owner's callsign, the year. It reaches the edges of .page as the header
+   does (negative margins equal to its padding) and stays on one line. */
+footer.foot { display: block; gap: 0; margin: 18px -14px -24px; padding: 8px 12px; background: #eef5fb;
+  border-top: 1px solid #bdd3e6; color: #51647a; font-size: 12.5px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }

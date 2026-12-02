@@ -1,0 +1,196 @@
+"""Shared test pieces for the web program: a stand-in for the card and a client.
+
+FakeCard has the methods of link705web.card.Card and runs nothing. Its state
+is a plain dict (state_value), the answers of its helpers are set in results,
+and every call is recorded in calls as a tuple: ("set_mode", "bridge").
+Its sound devices (what `sound list` prints) are a plain list (sound_value):
+the LiNK500MP's sound chip as measured on 2026-12-01, unless a test says
+otherwise.
+"""
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+WEB = Path(__file__).resolve().parents[1]
+if str(WEB) not in sys.path:
+    sys.path.insert(0, str(WEB))
+
+from link705web.card import Result  # noqa: E402
+
+HOME_UUID = "11111111-2222-3333-4444-555555555555"
+CAT = ("/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_"
+       "709d3b5fcc29f111ba05a67efa551895-if00-port0")
+GPS = ("/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_"
+       "d2bb464dc629f111bd0bb37efa551895-if00-port0")
+
+
+def default_state():
+    """A card that is set up and idle: qFT8 installed and up to date (looked
+    up 30 seconds ago), a radio port saved, both modes off, on its own network."""
+    return {
+        "card": "ro",
+        "hosts": ["link705.local", "10.42.0.1"],
+        "radio": {"model": "tx500mp", "cat_device": CAT, "cat_baud": 9600,
+                  "gps_device": GPS, "check": "answered"},
+        "models": [{
+            "id": "tx500mp", "name": "Lab599 TX-500MP", "default_baud": 9600, "bauds": [9600],
+            "qft8_radio_type": "TX-500",
+            "notes": ["On the radio, select DIG by hand. qFT8 never selects a mode with the TX-500 type.",
+                      "Never select a CW mode in qFT8. The radio transmits continuously in CW and CW-R."]}],
+        "ports": [
+            {"path": CAT, "label": "CP2102N USB to UART Bridge …709d3b5f", "present": True},
+            {"path": GPS, "label": "CP2102N USB to UART Bridge …d2bb464d", "present": True},
+        ],
+        "modes": {"bridge": "inactive", "emulator": "inactive",
+                  "bridge_error": "", "emulator_error": ""},
+        "bridge": {"name": "TX-500MP", "name_own": "qFT8-bridge-3517", "name_set": True,
+                   "has_password": True, "tx_volume": 70},
+        "qft8": {"installed": True, "fetch": "done", "fetch_reason": "", "version": "3.39",
+                 "previous": "", "tested": "3.39", "latest": "3.39", "latest_age": 30,
+                 "unpacked": True, "fetch_bytes": None, "fetch_total": None, "present": True},
+        "network": {"on": "ap", "name": "Link-705", "ap_name": "Link-705",
+                    "ap_password": "abcdefgh", "ap_default_password": True,
+                    "saved": [{"id": HOME_UUID, "ssid": "HomeWiFi", "active": False}],
+                    "nearby": ["HomeWiFi"]},
+    }
+
+
+def default_sound():
+    """What `sound list` prints with the LiNK500MP plugged in: its sound chip,
+    as amixer showed it on the spare card (2026-12-01)."""
+    return [{"card": "Device", "name": "USB PnP Sound Device", "usbid": "0d8c:013c", "port": "1-1.2",
+             "controls": [
+                 {"name": "Speaker", "index": 0, "playback": 100, "capture": None,
+                  "playback_switch": True, "capture_switch": None},
+                 {"name": "Mic", "index": 0, "playback": 0, "capture": 100,
+                  "playback_switch": False, "capture_switch": True},
+                 {"name": "Auto Gain Control", "index": 0, "playback": None, "capture": None,
+                  "playback_switch": True, "capture_switch": None}]}]
+
+
+class FakeCard:
+    def __init__(self, state_value=None, results=None, sound_value=None):
+        # state_value may also be an exception, which state() then raises.
+        self.state_value = default_state() if state_value is None else state_value
+        self.results = {} if results is None else results
+        self.sound_value = default_sound() if sound_value is None else sound_value
+        self.calls = []
+
+    def _call(self, name, *args):
+        self.calls.append((name, *args))
+        return self.results.get(name, Result(True, "", ""))
+
+    def state(self, clear_failed=False):
+        self.calls.append(("state", clear_failed))
+        if isinstance(self.state_value, BaseException):
+            raise self.state_value
+        return copy.deepcopy(self.state_value)
+
+    def set_mode(self, mode):
+        return self._call("set_mode", mode)
+
+    def bridge_password(self, action, password=None):
+        if password is None:
+            return self._call("bridge_password", action)
+        return self._call("bridge_password", action, password)
+
+    def qft8_fetch(self):
+        return self._call("qft8_fetch")
+
+    def qft8_check(self):
+        return self._call("qft8_check")
+
+    def qft8_back(self):
+        return self._call("qft8_back")
+
+    def qft8_remove(self):
+        return self._call("qft8_remove")
+
+    def factory_reset(self):
+        return self._call("factory_reset")
+
+    def power(self, action):
+        return self._call("power", action)
+
+    def wifi_save(self, name, password):
+        return self._call("wifi_save", name, password)
+
+    def wifi_forget(self, connection_uuid):
+        return self._call("wifi_forget", connection_uuid)
+
+    def wifi_scan(self):
+        return self._call("wifi_scan")
+
+    def ap_save(self, name, password):
+        return self._call("ap_save", name, password)
+
+    def radio_save(self, model, radio_port, baud, gps_port):
+        return self._call("radio_save", model, radio_port, baud, gps_port)
+
+    def find_ports(self):
+        return self._call("find_ports")
+
+    def sound_list(self):
+        # A result set by the test wins; otherwise sound_value, printed as JSON.
+        self.calls.append(("sound_list",))
+        if "sound_list" in self.results:
+            return self.results["sound_list"]
+        return Result(True, json.dumps(self.sound_value) + "\n", "")
+
+    def sound_set(self, card, lines):
+        return self._call("sound_set", card, list(lines))
+
+    def sound_tx_level(self, level):
+        return self._call("sound_tx_level", level)
+
+    def bridge_name(self, name):
+        return self._call("bridge_name", name)
+
+    def named(self, name):
+        """The recorded calls of one method."""
+        return [c for c in self.calls if c[0] == name]
+
+
+class Client:
+    """Flask's test client, sending the card's own Host and Origin unless a
+    test says otherwise. A header given as None is left out."""
+
+    DEFAULT = {"Host": "link705.local", "Origin": "http://link705.local"}
+
+    def __init__(self, app):
+        self._client = app.test_client()
+
+    def open(self, method, path, headers=None, **kw):
+        h = dict(self.DEFAULT)
+        h.update(headers or {})
+        h = {k: v for k, v in h.items() if v is not None}
+        return self._client.open(path, method=method, headers=h, **kw)
+
+    def get(self, path, **kw):
+        return self.open("GET", path, **kw)
+
+    def post(self, path, **kw):
+        return self.open("POST", path, **kw)
+
+
+@pytest.fixture
+def card():
+    return FakeCard()
+
+
+@pytest.fixture
+def make_client(card):
+    """make_client(emulator_ready=False): a client for a program on `card`."""
+    from link705web.app import create_app
+
+    def make(**kw):
+        return Client(create_app(card, **kw))
+    return make
+
+
+@pytest.fixture
+def client(make_client):
+    return make_client()

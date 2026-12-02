@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="box">
+  <h2>{{ title }}</h2>
+  <p>{{ text }}</p>
+  {% if names %}<ul>{% for name in names %}<li>{{ name }}</li>{% endfor %}</ul>{% endif %}
+</div>
+<p><a class="btn plain" href="/">Back to Main</a></p>
+{% endblock %}

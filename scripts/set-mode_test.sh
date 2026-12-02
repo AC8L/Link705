@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Tests for deploy/helpers/set-mode.sh and power.sh: which service runs, and
+# that the card is open while the unit links are changed.
+set -u
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$here/.."
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $1" >&2; exit 1; }
+ok() { echo "ok - $1"; }
+
+mkdir -p "$tmp/bin" "$tmp/lib"
+cp "$repo/deploy/helpers/card-lib.sh" "$tmp/lib/card-lib.sh"
+fake() { printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n%s\n' "$1" "$tmp" "${2:-exit 0}" > "$tmp/bin/$1"; }
+# systemctl logs; "reset-failed" fails as systemd does for a unit it has not
+# loaded when $tmp/rf-fails exists.
+fake systemctl 'case "$1" in reset-failed) [ -e '"$tmp"'/rf-fails ] && { echo "Failed to reset failed state of unit $2.service: Unit $2.service not loaded." >&2; exit 1; } ;; esac; exit 0'
+fake sync
+# systemd-run fails when $tmp/sdrun-fails exists.
+fake systemd-run '[ -e '"$tmp"'/sdrun-fails ] && exit 1; exit 0'
+# flock logs; for descriptor 8 (the radio lock) it says "taken" when $tmp/radio-busy exists.
+fake flock 'case "$*" in *" 8") [ -e '"$tmp"'/radio-busy ] && exit 1 ;; esac; exit 0'
+fake mount '[ -e '"$tmp"'/mount-slow ] && case "$*" in *remount,rw*) trap "" TERM; sleep 2 ;; esac; case "$*" in *remount,rw*) echo rw > '"$tmp"'/opts ;; *remount,ro*) [ -e '"$tmp"'/ro-fails ] && exit 1; echo ro > '"$tmp"'/opts ;; esac'
+fake findmnt "cat $tmp/opts"
+printf '#!/bin/sh\necho "bridge-precheck" >> "%s/calls"\nif [ -e "%s/precheck-fails" ]; then echo "bridge-precheck: no CAT device" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/bridge-precheck"
+chmod 0755 "$tmp/bin/"* "$tmp/lib/bridge-precheck"
+export PATH="$tmp/bin:$PATH" LINK705_ROOT="$tmp/root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
+reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
+calls() { tr '\n' '|' < "$tmp/calls"; }
+run() { bash "$repo/deploy/helpers/$1.sh" "${@:2}" >"$tmp/out" 2>"$tmp/err"; }
+
+reset
+run set-mode bridge || fail "bridge: exit $?: $(cat "$tmp/err")"
+want='flock -n 8|bridge-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now link705d|systemctl enable qft8-bridge|flock 9|sync |mount -o remount,ro /|systemctl reset-failed qft8-bridge|systemctl restart qft8-bridge|'
+[ "$(calls)" = "$want" ] || fail "bridge: calls were: $(calls)"
+ok "bridge: radio lock, precheck, card open only for link705d off and the bridge enabled, then closed, then the bridge started"
+
+reset
+run set-mode emulator || fail "emulator: exit $?"
+want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl enable link705d|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705d|systemctl start link705d|'
+[ "$(calls)" = "$want" ] || fail "emulator: calls were: $(calls)"
+ok "emulator: card open only for the bridge off and link705d enabled, then closed, then link705d started"
+
+reset
+run set-mode standby || fail "standby: exit $?"
+want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|flock 9|sync |mount -o remount,ro /|'
+[ "$(calls)" = "$want" ] || fail "standby: calls were: $(calls)"
+ok "standby: both off with the card open, then closed"
+
+for m in bridge emulator; do
+  reset; : > "$tmp/rf-fails"
+  run set-mode "$m" || fail "reset-failed fails, $m: exit $?: $(cat "$tmp/err")"
+  grep -q 'not loaded' "$tmp/err" && fail "reset-failed fails, $m: its message was shown: $(cat "$tmp/err")"
+  grep -q -x -E 'systemctl (restart qft8-bridge|start link705d)' "$tmp/calls" || fail "reset-failed fails, $m: not started: $(calls)"
+  [ "$(cat "$tmp/opts")" = ro ] || fail "reset-failed fails, $m: card left writable"
+done
+ok "reset-failed that fails (a unit systemd has not loaded, as in standby) is ignored: bridge and emulator still start"
+
+for m in bridge emulator; do
+  reset; : > "$tmp/ro-fails"
+  run set-mode "$m"; rc=$?
+  [ "$rc" -eq 1 ] || fail "close fails, $m: exit $rc"
+  grep -q 'read-only' "$tmp/err" || fail "close fails, $m: no message: $(cat "$tmp/err")"
+  grep -q -x -E 'systemctl (restart qft8-bridge|start link705d)' "$tmp/calls" || fail "close fails, $m: the start was not attempted: $(calls)"
+done
+reset; : > "$tmp/ro-fails"
+run set-mode standby; rc=$?
+[ "$rc" -eq 1 ] || fail "close fails, standby: exit $rc"
+ok "a close that fails is exit 1 with its message, after the start was still attempted"
+
+reset; : > "$tmp/precheck-fails"
+run set-mode bridge; rc=$?
+[ "$rc" -eq 1 ] || fail "precheck refusal: exit $rc"
+grep -q 'no CAT device' "$tmp/err" || fail "precheck message not on stderr"
+grep -q -E '^(systemctl|mount)' "$tmp/calls" && fail "precheck refusal changed things: $(calls)"
+ok "precheck refuses: exit 1, message on stderr, nothing changed"
+
+for args in "bogus" "" "bridge emulator"; do
+  reset
+  # shellcheck disable=SC2086
+  bash "$repo/deploy/helpers/set-mode.sh" $args >/dev/null 2>"$tmp/err"; rc=$?
+  [ "$rc" -eq 2 ] || fail "args '$args': exit $rc"
+  [ -s "$tmp/err" ] || fail "args '$args': no message"
+  [ ! -s "$tmp/calls" ] || fail "args '$args': calls: $(calls)"
+done
+ok "bad word, no word, two words: exit 2, no calls"
+
+reset
+run power reboot || fail "power reboot: exit $?"
+[ "$(calls)" = "systemd-run --on-active=2 --collect systemctl reboot|" ] || fail "reboot calls: $(calls)"
+reset
+run power poweroff || fail "power poweroff: exit $?"
+[ "$(calls)" = "systemd-run --on-active=2 --collect systemctl poweroff|" ] || fail "poweroff calls: $(calls)"
+reset
+bash "$repo/deploy/helpers/power.sh" halt >/dev/null 2>&1; [ $? -eq 2 ] || fail "power halt: not exit 2"
+[ ! -s "$tmp/calls" ] || fail "power halt made calls"
+ok "power: reboot and poweroff two seconds later (so the page that asked gets its answer), and halt refused"
+
+for a in reboot poweroff; do
+  reset; : > "$tmp/sdrun-fails"
+  run power "$a" || fail "power $a, systemd-run fails: exit $?"
+  [ "$(calls)" = "systemd-run --on-active=2 --collect systemctl $a|systemctl $a|" ] || fail "power $a, systemd-run fails: calls: $(calls)"
+done
+ok "power: when systemd-run fails, systemctl reboot or poweroff at once"
+
+for m in bridge emulator standby; do
+  reset; : > "$tmp/radio-busy"
+  run set-mode "$m"; rc=$?
+  [ "$rc" -eq 1 ] || fail "busy, $m: exit $rc"
+  grep -q 'set-mode: another action is in progress; try again in a moment' "$tmp/err" || fail "busy, $m: message: $(cat "$tmp/err")"
+  grep -q -E '^(systemctl|mount|findmnt|bridge-precheck)' "$tmp/calls" && fail "busy, $m: did something: $(calls)"
+done
+ok "radio busy: exit 1, 'another action is in progress', nothing checked, stopped or opened"
+
+reset; : > "$tmp/radio-busy"
+bash "$repo/deploy/helpers/set-mode.sh" bogus >/dev/null 2>&1; [ $? -eq 2 ] || fail "busy, bad word: not exit 2"
+bash "$repo/deploy/helpers/set-mode.sh" >/dev/null 2>&1; [ $? -eq 2 ] || fail "busy, no word: not exit 2"
+ok "radio busy and bad input: still exit 2"
+
+reset; : > "$tmp/radio-busy"
+run power reboot || fail "busy, power: exit $?"
+[ "$(calls)" = "systemd-run --on-active=2 --collect systemctl reboot|" ] || fail "busy, power: calls: $(calls)"
+ok "power takes no lock"
+
+reset; : > "$tmp/mount-slow"
+bash "$repo/deploy/helpers/set-mode.sh" standby >/dev/null 2>&1 &
+sp=$!
+sleep 0.5; kill -TERM "$sp"; wait "$sp" 2>/dev/null
+sleep 2
+[ "$(cat "$tmp/run/card.users" 2>/dev/null)" = 0 ] || fail "TERM during the open: card.users is $(cat "$tmp/run/card.users" 2>/dev/null)"
+[ "$(cat "$tmp/opts")" = "ro" ] || fail "TERM during the open: card left writable: $(cat "$tmp/opts")"
+grep -q '^systemctl' "$tmp/calls" && fail "TERM during the open: systemctl was called: $(calls)"
+ok "set-mode: a signal during the open leaves the card read-only and runs no systemctl"

@@ -1,0 +1,13 @@
+{
+  "cat_device": "",
+  "cat_baud": 9600,
+  "gps_device": "",
+  "audio_device": "",
+  "username": "CHANGE-ME-USERNAME",
+  "password": "CHANGE-ME-PASSWORD",
+  "control_port": 50001,
+  "civ_port": 50002,
+  "audio_port": 50003,
+  "allow_tx": false,
+  "radio_model": "tx500mp"
+}

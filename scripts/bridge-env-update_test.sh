@@ -18,7 +18,7 @@ run() { bash "$script" "$@" >"$tmp/out" 2>"$tmp/err"; }
 # 1. no settings file yet: created from the example, CAT device taken from the config
 run "$tmp/a.env" "$example" "$tmp/config-set.json" || fail "create: script failed: $(cat "$tmp/err")"
 [[ "$(get "$tmp/a.env" QFT8_CAT_DEVICE)" == "$DEV" ]] || fail "create: CAT device not filled"
-[[ "$(get "$tmp/a.env" QFT8_TX_VOLUME)" == 70 ]] && has "$tmp/a.env" QFT8_BRIDGE_NAME && [[ -z "$(get "$tmp/a.env" QFT8_BRIDGE_NAME)" ]] || fail "create: example values missing (QFT8_TX_VOLUME=70, QFT8_BRIDGE_NAME= empty)"
+[[ "$(get "$tmp/a.env" QFT8_TX_VOLUME)" == 100 ]] && has "$tmp/a.env" QFT8_BRIDGE_NAME && [[ -z "$(get "$tmp/a.env" QFT8_BRIDGE_NAME)" ]] || fail "create: example values missing (QFT8_TX_VOLUME=100, QFT8_BRIDGE_NAME= empty)"
 has "$tmp/a.env" QFT8_SPEAKER_LEVEL && [[ -z "$(get "$tmp/a.env" QFT8_SPEAKER_LEVEL)" ]] || fail "create: speaker level missing or filled"
 ok "missing file is created with the CAT device from the config"
 
@@ -123,3 +123,10 @@ for n in TX-500MP Link-705; do
   [[ "$(grep -c '^QFT8_BRIDGE_NAME=' "$tmp/n.env")" == 1 && "$(get "$tmp/n.env" QFT8_BRIDGE_NAME)" == "$n" ]] || fail "name $n: changed: $(cat "$tmp/n.env")"
 done
 ok "a bridge name that is set (TX-500MP, Link-705) is neither changed nor added again"
+
+# 7. qFT8's level: the example's is now 100 (2026-12-02), but a card that has
+# the key keeps its value, 70 (the former default, or the owner's choice) too.
+printf 'QFT8_TX_VOLUME=70\nQFT8_BRIDGE_NAME=\n' > "$tmp/v.env"
+run "$tmp/v.env" "$example" "$tmp/config-empty.json" || fail "level 70: script failed"
+[[ "$(grep -c '^QFT8_TX_VOLUME=' "$tmp/v.env")" == 1 && "$(get "$tmp/v.env" QFT8_TX_VOLUME)" == 70 ]] || fail "level 70: changed: $(cat "$tmp/v.env")"
+ok "a card whose settings have QFT8_TX_VOLUME=70 keeps it on an upgrade; only a new file gets the example's 100"

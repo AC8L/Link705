@@ -68,7 +68,7 @@ done < <(grep -n -E '(^|[^A-Za-z0-9_}])/(etc|usr|opt|var|run|boot)/' "$src/scrip
 mkdir -p "$tmp/bin"
 fake() { printf '#!/bin/sh\nprintf "%%s\\n" "%s $*" >> "%s/calls"\n%s\n' "$1" "$tmp" "${2:-exit 0}" > "$tmp/bin/$1"; }
 for f in apt-get dpkg-query useradd usermod groupadd loginctl visudo systemctl systemd-tmpfiles \
-  nmcli mount umount flock amixer alsactl chown pkill; do fake "$f"; done
+  nmcli mount umount flock amixer alsactl chown pkill udevadm; do fake "$f"; done
 fake findmnt 'echo rw,noatime'
 fake sync
 chmod 0755 "$tmp/bin/"*
@@ -117,7 +117,7 @@ done
 want "$lib/sound" 755 "$repo/deploy/helpers/sound.sh"
 want "$lib/qft8-bridge-run" 755 "$repo/deploy/qft8-bridge-run.sh"
 # The card's own name for the bridge, for the launcher and bridge-once.
-want "$lib/bridge-name-default" 755 "$repo/deploy/bridge-name.sh"
+want "$lib/bridge-name-default" 755 "$repo/deploy/bridge-name-default.sh"
 # The card's address follows the bridge's name: the program and its unit.
 want "$lib/mdns-name" 755 "$repo/deploy/mdns-name.sh"
 want "$lib/bridge-precheck" 755 "$repo/deploy/qft8-bridge-precheck.sh"
@@ -136,6 +136,7 @@ want "$share/readonly-units.conf" 644 "$repo/deploy/readonly-units.conf"
 want "$share/qft8-bridge.env.example" 644 "$repo/deploy/qft8-bridge.env.example"
 want "$share/config.example.json" 644 "$repo/deploy/config.example.json"
 want "$lib/factory-reset" 755 "$repo/deploy/helpers/factory-reset.sh"
+want "$lib/under-clean" 755 "$repo/deploy/helpers/under-clean.sh"
 want "$lib/bridge-name" 755 "$repo/deploy/helpers/bridge-name.sh"
 # The card's version, for the strip at the bottom of the pages.
 want "$share/version" 644 "$repo/VERSION"
@@ -145,9 +146,12 @@ done || exit 1
 (cd "$repo/web/link705web" && find . -type d ! -name __pycache__ ! -name .pytest_cache) | while IFS= read -r d; do
   want "opt/link705/web/link705web/${d#./}" 755
 done || exit 1
-for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name; do
+for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults; do
   want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
 done
+# The card's default sound levels when a USB sound device appears: the udev
+# rule that starts link705-sound-defaults.service.
+want etc/udev/rules.d/90-link705-sound-defaults.rules 644 "$repo/deploy/link705-sound-defaults.rules"
 # The address's unit runs again whenever avahi starts (WantedBy: started with
 # it). BindsTo: once the unit has finished it is stopped when avahi stops or
 # dies, and started again with avahi's next start. It never retries by itself.
@@ -186,9 +190,9 @@ for k in QFT8_CAT_DEVICE QFT8_CAT_BAUD QFT8_RX_COMMAND QFT8_SOUND_CARD QFT8_LEVE
   grep -q -x "$k=" "$root/etc/link705/qft8-bridge.env" || fail "settings: $k is not there and empty"
 done
 grep -q -x 'QFT8_BRIDGE_NAME=' "$root/etc/link705/qft8-bridge.env" || fail "settings: the bridge's name is not empty (the card's own)"
-grep -q -x 'QFT8_TX_VOLUME=70' "$root/etc/link705/qft8-bridge.env" || fail "settings: QFT8_TX_VOLUME is not 70"
+grep -q -x 'QFT8_TX_VOLUME=100' "$root/etc/link705/qft8-bridge.env" || fail "settings: QFT8_TX_VOLUME is not 100"
 grep -q -i 'warning' "$tmp/err" && fail "settings: a fresh card is warned about: $(cat "$tmp/err")"
-ok "config.json and the settings file are created; the settings name no radio (the radio keys empty, the bridge's name empty: the card's own, 70), and nothing is warned about"
+ok "config.json and the settings file are created; the settings name no radio (the radio keys empty, the bridge's name empty: the card's own, qFT8's level 100), and nothing is warned about"
 
 # A card set up earlier keeps its settings file, every radio key in it, byte for byte.
 # filled_settings <file>: the settings as on the owner's cards.
@@ -251,9 +255,60 @@ for n in $names; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"
 ok "the sudo rule: nine lines of the one form (factory-reset and bridge-name among them), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
 
 # --- nothing that changes a running system ---
-grep -q -E '^(apt-get|dpkg-query|useradd|usermod|groupadd|loginctl|visudo|systemctl|systemd-tmpfiles|nmcli|findmnt|mount|umount|amixer|alsactl|chown|pkill) ' "$tmp/calls" &&
+grep -q -E '^(apt-get|dpkg-query|useradd|usermod|groupadd|loginctl|visudo|systemctl|systemd-tmpfiles|nmcli|findmnt|mount|umount|amixer|alsactl|chown|pkill|udevadm) ' "$tmp/calls" &&
   fail "files-only: called $(calls)"
-ok "--files-only --root calls none of apt-get, useradd, systemctl, nmcli, loginctl, visudo, findmnt, mount, pkill"
+ok "--files-only --root calls none of apt-get, useradd, systemctl, nmcli, loginctl, visudo, findmnt, mount, pkill, udevadm"
+
+# --- the sound devices the owner saved (sound-saved) ---
+saved=etc/link705/sound-saved
+want "$saved" 644
+[ -s "$root/$saved" ] && fail "sound-saved: a fresh card's is not empty: $(cat "$root/$saved")"
+grep -q 'stored before' "$tmp/out" && fail "sound-saved: a fresh card's empty file is said as an upgrade: $(grep sound-saved "$tmp/out")"
+ok "a fresh card gets an empty sound-saved (0644): every USB sound device gets the card's defaults"
+
+r2="$tmp/root-saved"
+fresh "$r2"; mkdir -p "$r2/etc/link705" "$r2/var/lib/alsa"
+printf 'Device\nnot an id!' > "$r2/$saved"; chmod 600 "$r2/$saved"
+printf 'state.Other {\n}\n' > "$r2/var/lib/alsa/asound.state"
+cp -p "$r2/$saved" "$tmp/saved.before"
+install "$r2"
+[ "$rc" -eq 0 ] || fail "sound-saved kept: exit $rc: $(cat "$tmp/err")"
+cmp -s "$r2/$saved" "$tmp/saved.before" || fail "sound-saved kept: changed: $(cat "$r2/$saved")"
+[ "$(mode "$r2/$saved")" = 644 ] || fail "sound-saved kept: mode $(mode "$r2/$saved"), not 644 (the bridge, as qft8, must read it)"
+ok "an existing sound-saved is kept byte for byte, whatever asound.state holds, and made 0644 again"
+
+# A sound-saved that is a link, or not a regular file: left alone (its
+# target's mode unchanged), said in one line, and the install goes on.
+mkdir -p "$tmp/elsewhere"
+printf 'Device\n' > "$tmp/elsewhere/list"; chmod 600 "$tmp/elsewhere/list"
+fresh "$r2"; mkdir -p "$r2/etc/link705"
+ln -s "$tmp/elsewhere/list" "$r2/$saved"
+install "$r2"
+[ "$rc" -eq 0 ] || fail "sound-saved a link: exit $rc: $(cat "$tmp/err")"
+[ "$(mode "$tmp/elsewhere/list")" = 600 ] || fail "sound-saved a link: its target's mode changed to $(mode "$tmp/elsewhere/list")"
+[ -L "$r2/$saved" ] || fail "sound-saved a link: no longer a link"
+[ "$(cat "$tmp/out" "$tmp/err" | grep -c 'sound-saved')" = 1 ] && grep -h 'sound-saved' "$tmp/out" "$tmp/err" | grep -q 'as it is: it is a link' ||
+  fail "sound-saved a link: not said in one line: $(cat "$tmp/out" "$tmp/err")"
+fresh "$r2"; mkdir -p "$r2/etc/link705"
+ln -s "$tmp/elsewhere/nothing-here" "$r2/$saved"
+install "$r2"
+[ "$rc" -eq 0 ] || fail "sound-saved a dangling link: exit $rc: $(cat "$tmp/err")"
+[ -L "$r2/$saved" ] && [ ! -e "$tmp/elsewhere/nothing-here" ] || fail "sound-saved a dangling link: changed"
+fresh "$r2"; mkdir -p "$r2/$saved"
+install "$r2"
+[ "$rc" -eq 0 ] || fail "sound-saved a directory: exit $rc: $(cat "$tmp/err")"
+[ -d "$r2/$saved" ] || fail "sound-saved a directory: changed"
+ok "a sound-saved that is a link (to a file elsewhere, or dangling) or a directory is left as it is, its target's mode unchanged, said in one line; the install goes on, exit 0"
+
+fresh "$r2"; mkdir -p "$r2/var/lib/alsa"
+printf '%s\n' 'state.Device {' '\tcontrol.1 {' '\t\tiface MIXER' "\t\tname 'Speaker Playback Volume'" '\t}' '}' \
+  'state.Headset_2 {' '}' ' state.Indented {' '# state.Comment {' 'state.bad-id {' 'state.Device {' 'xstate.Other {' > "$r2/var/lib/alsa/asound.state"
+install "$r2"
+[ "$rc" -eq 0 ] || fail "upgrade: exit $rc: $(cat "$tmp/err")"
+[ "$(cat "$r2/$saved")" = $'Device\nHeadset_2' ] || fail "upgrade: sound-saved holds $(cat "$r2/$saved")"
+[ "$(mode "$r2/$saved")" = 644 ] || fail "upgrade: mode $(mode "$r2/$saved")"
+[ "$(grep -c 'sound-saved' "$tmp/out")" = 1 ] && grep -q 'stored before' "$tmp/out" || fail "upgrade: not said in one line: $(cat "$tmp/out")"
+ok "an upgrade (no sound-saved, an asound.state): every card id with a section at a line's start, once each, nothing else; said in one line"
 
 # --- a second run ---
 listing "$root" > "$tmp/list.1"
@@ -407,6 +462,40 @@ grep -q 'fstab' "$tmp/err" || fail "refused fstab: nothing said: $(cat "$tmp/err
 [ -e "$root2/usr/local/bin/link705d" ] && [ -e "$root2/$ap" ] || fail "refused fstab: the run did not carry on"
 ok "a refused fstab is left as it was, said loudly, and the run still succeeds"
 
+# --- the clock the next boots start from ---
+# mount prints a hint at every boot when fstab is newer than that clock, so
+# after the fstab is written the clock file is brought up to date.
+rootclk="$tmp/rootclk"
+fresh "$rootclk"
+mkdir -p "$rootclk/var/lib/systemd/timesync"
+touch -t 202001010000 "$rootclk/var/lib/systemd/timesync/clock"
+touch -t 202001010000 "$tmp/old-stamp"
+install "$rootclk"
+[ "$rc" -eq 0 ] || fail "clock: exit $rc: $(cat "$tmp/err")"
+clockf="$rootclk/var/lib/systemd/timesync/clock"
+[ "$clockf" -nt "$tmp/old-stamp" ] || fail "clock: not touched"
+[ ! "$rootclk/etc/fstab" -nt "$clockf" ] || fail "clock: older than fstab"
+ok "the fstab step brings the timesync clock file up to date, so it is not older than fstab"
+# fstab already as wanted (a second run), clock old: it is brought up to date.
+touch -t 202001010000 "$clockf"
+install "$rootclk"
+[ "$rc" -eq 0 ] || fail "clock, fstab kept: exit $rc: $(cat "$tmp/err")"
+[ "$clockf" -nt "$tmp/old-stamp" ] || fail "clock, fstab kept: not touched"
+[ ! "$rootclk/etc/fstab" -nt "$clockf" ] || fail "clock, fstab kept: older than fstab"
+ok "a run that keeps fstab as it is brings an old timesync clock file up to date too"
+rootnc="$tmp/rootnc"
+fresh "$rootnc"
+install "$rootnc"
+[ "$rc" -eq 0 ] || fail "no clock: exit $rc: $(cat "$tmp/err")"
+[ -e "$rootnc/etc/fstab.link705-orig" ] || fail "no clock: fstab was not changed in this run"
+[ ! -e "$rootnc/var/lib/systemd/timesync" ] || fail "no clock: the directory was made"
+ok "without a timesync clock file none is made, though fstab is changed"
+fb="$here/../image/link705-firstboot.sh"
+mv_line=$(grep -n -F 'mv -f "$fstab.link705-new" "$fstab"' "$fb" | cut -d: -f1)
+touch_line=$(grep -n -F 'touch /var/lib/systemd/timesync/clock' "$fb" | cut -d: -f1)
+[ -n "$mv_line" ] && [ -n "$touch_line" ] && [ "$touch_line" -gt "$mv_line" ] || fail "first boot: the clock is not touched after the fstab is written"
+ok "the image's first boot touches the timesync clock file after it writes fstab"
+
 # --- refused arguments ---
 : > "$tmp/calls"
 mkdir "$tmp/root3"
@@ -486,12 +575,15 @@ printf '#!/bin/sh\ncase "$1 $2" in "-m compileall") printf "%%s\\n" "python3 $*"
   "$tmp" "$real_python" > "$tmp/bin/python3"
 chmod 0755 "$tmp/bin/"*
 for f in id findmnt mount umount apt-get dpkg-query useradd usermod groupadd chown loginctl visudo systemctl busctl timeout \
-  systemd-tmpfiles nmcli amixer alsactl sleep python3 flock pkill; do
+  systemd-tmpfiles nmcli amixer alsactl sleep python3 flock pkill udevadm; do
   [ "$(command -v "$f")" = "$tmp/bin/$f" ] || fail "setup: $f is not the fake"
 done
 # Without --root, an installer that ignored LINK705_ROOT would write to this
 # machine's own /usr/local and /etc: never run one.
 grep -q -x '  R=${LINK705_ROOT:-}' "$src/scripts/install-card.sh" || fail "setup: install-card.sh does not honour LINK705_ROOT; not running it without --root"
+# under-clean (tested on its own in under-clean_test.sh) is a fake from here
+# on: it notes its call and whether the card was writable then.
+printf '#!/bin/sh\necho "under-clean $* card=$(cat %s/opts)" >> "%s/calls"\n' "$tmp" "$tmp" > "$src/deploy/helpers/under-clean.sh"
 
 sys="$tmp/sys"
 # full [args]: a run on a converted, read-only card whose card.was is still
@@ -522,6 +614,11 @@ grep -q '^  card.users during the run: 1$' "$tmp/calls" || fail "full run: the i
 grep -q -x "$ap_uuid_line" "$sys/$ap" || fail "full run: no access point file"
 [ "$(grep -v '^[[:space:]]*#' "$src/scripts/install-card.sh" | grep -c 'LINK705_CARD_HELD=1')" = 1 ] || fail "full run: LINK705_CARD_HELD=1 is set other than once (only for --files-only --root)"
 ok "a read-only card is held with card_open for the run (card.users 1), the nested wifi ap-default opens and closes under that hold, and the installer's close makes it read-only at the end"
+[ "$(grep -c '^under-clean' "$tmp/calls")" = 1 ] || fail "full run: under-clean not called once: $(calls)"
+grep -q -x 'under-clean  card=rw,noatime' "$tmp/calls" || fail "full run: under-clean not called with the card open: $(grep '^under-clean' "$tmp/calls")"
+[ "$(line_of '^under-clean')" -lt "$(line_of '^mount -o remount,ro')" ] || fail "full run: under-clean after the close: $(calls)"
+[ "$(line_of '^under-clean')" -lt "$(line_of '^visudo')" ] || fail "full run: under-clean not in the files part: $(calls)"
+ok "the first boot's files under the in-memory mounts are cleaned once per run (under-clean), in the files part, with the card open"
 
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
 want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl restart link705-mdns-name.service|"
@@ -531,6 +628,15 @@ grep -q -x "no sound card is named in $sys/etc/link705/qft8-bridge.env: sound le
 grep -q -i -E 'warning|empty|!!!' "$tmp/out" "$tmp/err" && fail "live part, no sound card named: an alarming line: $(cat "$tmp/out" "$tmp/err")"
 grep -q -x 'The card answers at http://link705.local (the bridge'"'"'s name with .local).' "$tmp/out" || fail "live part: the address is not said: $(tail -n 8 "$tmp/out")"
 ok "the live part on a fresh card: daemon-reload, tmpfiles, nmcli reload, levels left alone and said plainly, restart and check the pages, try-restart the bridge, then the emulator, then avahi told the bridge's name, in that order; the closing lines say the card's address"
+
+[ "$(grep -c '^udevadm' "$tmp/calls")" = 1 ] && grep -q -x 'udevadm control --reload' "$tmp/calls" || fail "full run: the udev rules are not reloaded once: $(calls)"
+[ "$(line_of '^udevadm control --reload$')" -gt "$(line_of '^systemctl daemon-reload$')" ] || fail "full run: udev reloaded before systemd: $(calls)"
+[ "$(grep -c -x 'systemctl start link705-sound-defaults.service' "$tmp/calls")" = 1 ] || fail "full run: the defaults not put in force once: $(calls)"
+[ "$(line_of '^systemctl start link705-sound-defaults.service$')" -gt "$(line_of '^udevadm control --reload$')" ] &&
+  [ "$(line_of '^systemctl start link705-sound-defaults.service$')" -lt "$(line_of '^systemctl restart link705-web$')" ] || fail "full run: the defaults' start out of place: $(calls)"
+grep -q -x 'systemctl enable link705-sound-defaults.service' "$tmp/calls" || fail "full run: link705-sound-defaults not enabled: $(calls)"
+grep -q -E '^udevadm (trigger|settle)' "$tmp/calls" && fail "full run: udev events replayed: $(calls)"
+ok "the live part reloads udev's rules (after systemd's), and puts the defaults in force now (link705-sound-defaults started once) before the pages' restart; no udev events are replayed; the unit is enabled"
 
 fresh_sys; : > "$tmp/mdns-fails"; : > "$tmp/avahi-down"
 full
@@ -612,6 +718,15 @@ grep -q -x "chown -R root:root $sys/usr/local/lib/link705 $sys/usr/local/share/l
   fail "system: the share directory (with version) is not given to root:root: $(grep '^chown' "$tmp/calls")"
 cmp -s "$repo/VERSION" "$sys/usr/local/share/link705/version" && [ "$(mode "$sys/usr/local/share/link705/version")" = 644 ] || fail "system: version not installed 0644"
 ok "the sudo rule is checked by visudo under a name sudo ignores, then made live; the version file is root:root 0644"
+grep -q -x "chown root:root $sys/etc/link705/sound-saved" "$tmp/calls" || fail "system: sound-saved not given to root:root: $(grep '^chown' "$tmp/calls")"
+fresh_sys; mkdir -p "$sys/etc/link705"
+ln -s "$tmp/elsewhere/nothing-here" "$sys/etc/link705/sound-saved"
+full
+[ "$rc" -eq 0 ] || fail "system, sound-saved a dangling link: exit $rc: $(cat "$tmp/err")"
+grep '^chown' "$tmp/calls" | grep -q 'sound-saved' && fail "system, sound-saved a link: chowned: $(grep '^chown' "$tmp/calls")"
+ok "the system part gives sound-saved to root:root, but not one that is a link"
+fresh_sys
+full
 
 # The bridge needs no sound server (bench, 2026-12-01): none is installed, and
 # qft8 no longer lingers, so a card set up earlier loses its user manager and
@@ -697,6 +812,35 @@ grep -q -i 'helper' "$tmp/err" || fail "card in use: nothing said: $(cat "$tmp/e
 [ "$(cat "$tmp/run/card.was")" = ro ] || fail "card in use: card.was is $(cat "$tmp/run/card.was"): the helper's close would not put the card back"
 ok "with a helper holding the card, the installer's close leaves it to that helper's close, and says so"
 
+# Under install.sh's own hold (it exports LINK705_OUTER_HOLD=1), the one hold
+# left at the end is install.sh's: no false alarm. With another helper's
+# hold beside it, the alarm stays.
+fresh_sys
+echo 1 > "$tmp/run/card.users"; echo rw,noatime > "$tmp/opts"
+LINK705_OUTER_HOLD=1 full
+[ "$rc" -eq 0 ] || fail "under install.sh's hold: exit $rc: $(cat "$tmp/err")"
+grep -q '!!!' "$tmp/out" "$tmp/err" && fail "under install.sh's hold: a false alarm: $(grep -h '!!!' "$tmp/out" "$tmp/err")"
+[ "$(cat "$tmp/run/card.users")" = 1 ] && [ "$(cat "$tmp/opts")" = rw,noatime ] || fail "under install.sh's hold: install.sh's hold was not left to it"
+fresh_sys
+echo 2 > "$tmp/run/card.users"; echo rw,noatime > "$tmp/opts"
+LINK705_OUTER_HOLD=1 full
+grep -q '!!! A helper is still using the card' "$tmp/err" || fail "install.sh's hold and a helper's: no alarm: $(cat "$tmp/err")"
+ok "under install.sh's own hold the installer says no false alarm; with a helper's hold besides, it still does"
+
+# install.sh itself (never run here): the trap is set before the card is
+# opened, and the whole script is one function called on its last line, so a
+# child reading standard input cannot eat the rest of a piped script.
+ish="$repo/install.sh"
+trap_line=$(grep -n -E '^[[:space:]]*trap finish EXIT' "$ish" | cut -d: -f1)
+open_line=$(grep -n -E '^[[:space:]]*card_open' "$ish" | cut -d: -f1)
+[ -n "$trap_line" ] && [ -n "$open_line" ] && [ "$trap_line" -lt "$open_line" ] || fail "install.sh: the trap is not set before card_open"
+[ "$(grep -v -E '^[[:space:]]*$' "$ish" | tail -n 1)" = 'main "$@"' ] || fail "install.sh: the last line is not main \"\$@\""
+main_line=$(grep -n -x 'main() {' "$ish" | cut -d: -f1)
+first_cmd=$(grep -n -v -E '^[[:space:]]*(#|$)' "$ish" | grep -v -E '^[0-9]+:(set -euo pipefail|main\(\) \{)$' | head -1 | cut -d: -f1)
+[ -n "$main_line" ] && [ "$first_cmd" -gt "$main_line" ] || fail "install.sh: something runs before main()"
+grep -q -E '^[[:space:]]*export LINK705_OUTER_HOLD=1' "$ish" || fail "install.sh: its hold is not marked for install-card"
+ok "install.sh: the trap before card_open, the body in main() called on the last line, its hold marked for install-card"
+
 fresh_sys; : > "$tmp/ro-fails"
 full
 [ "$rc" -ne 0 ] || fail "close fails: exit 0"
@@ -718,8 +862,13 @@ full --no-live
 [ "$rc" -eq 0 ] || fail "--no-live: exit $rc: $(cat "$tmp/err")"
 grep -q -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|pkill)' "$tmp/calls" && fail "--no-live: live calls: $(calls)"
 grep -q -x 'systemctl enable link705-web.service' "$tmp/calls" || fail "--no-live: the system part did not run"
+grep -q '^under-clean' "$tmp/calls" && fail "--no-live: under-clean was called: $(calls)"
+grep -q '^udevadm' "$tmp/calls" && fail "--no-live: udevadm was called: $(calls)"
+grep -q -E '^systemctl (start|restart|try-restart|reload)' "$tmp/calls" && fail "--no-live: a unit was started: $(calls)"
+grep -q -x 'systemctl enable link705-sound-defaults.service' "$tmp/calls" || fail "--no-live: link705-sound-defaults not enabled: $(calls)"
+[ -f "$sys/etc/udev/rules.d/90-link705-sound-defaults.rules" ] && [ -f "$sys/etc/link705/sound-saved" ] || fail "--no-live: the rule or sound-saved not installed"
 [ "$(cat "$tmp/opts")" = ro,noatime ] || fail "--no-live: the card was left writable"
-ok "--no-live makes none of the live part's calls"
+ok "--no-live makes none of the live part's calls: the udev rule and the sound defaults' unit are installed and enabled, udev is not told, and nothing is started"
 
 fresh_sys
 : > "$tmp/visudo-refuses"

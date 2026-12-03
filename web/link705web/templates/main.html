@@ -38,7 +38,7 @@
 
 <table class="modes">
 <tr class="mode" id="bridge">
-  {{ status(modes.bridge) }}
+  {{ status(shown.bridge) }}
   <td>
     <div class="name">qFT8 Bridge</div>
     {{ state_line("Bridge", shown.bridge, "" if bridge_block else "switch it on to use the radio from qFT8") }}

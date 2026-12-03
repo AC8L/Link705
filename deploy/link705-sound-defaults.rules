@@ -1,0 +1,16 @@
+# The card's default sound levels for a USB sound device, put in force when
+# it appears (at boot or when it is plugged in): installed by install-card.sh
+# as /etc/udev/rules.d/90-link705-sound-defaults.rules.
+#
+# The add of a sound card's control device (controlC<N>) under a USB device
+# asks systemd for link705-sound-defaults.service, which runs bridge-levels.
+# Nothing is run from here. The order after ALSA's own restore holds because:
+# - alsa-utils' 90-alsa-restore.rules restores the card (alsactl restore
+#   <N>, which for a card with no stored state runs ALSA's init) with RUN+=
+#   on this same event. udev runs the RUN programs of an event before it
+#   passes the event on, and systemd learns of the device, and starts what
+#   it wants, only from that passed-on event.
+# - systemd's own 99-systemd.rules has this event also want sound.target,
+#   which wants alsa-restore.service (the restore of every card, once per
+#   boot); the unit is ordered after it.
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC*", SUBSYSTEMS=="usb", TAG+="systemd", ENV{SYSTEMD_WANTS}+="link705-sound-defaults.service"

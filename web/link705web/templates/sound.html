@@ -1,16 +1,20 @@
 {% extends "base.html" %}
-{# One part of a control: its level as a number field, its switch as a box. #}
-{% macro part(i, c, level, switch, field, sw, label) %}
-<td>
+{# One line of a control: its level as a number field, its switch as a box,
+   and, beside them, which way the sound goes (a note) when there is one. #}
+{% macro line(i, c, level, switch, field, sw, label, note) %}
+<div class="line">
   {% if c[level] is not none %}<input type="number" name="c{{ i }}_{{ field }}" min="0" max="100" step="1" value="{{ c[level] }}" aria-label="{{ c.name }}: {{ label }}">{% endif %}
   {% if c[switch] is not none %}<label class="check"><input type="checkbox" name="c{{ i }}_{{ sw }}" value="on"{{ ' checked' if c[switch] }}>on</label>{% endif %}
-</td>
+  {% if note %}<span class="sub">{{ note }}</span>{% endif %}
+</div>
 {% endmacro %}
 {% block content %}
 {% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
 
 {% if devices is not none %}
-<p class="note">Playback is the sound going to the radio (the transmit level); capture is the sound coming from it. Too much playback distorts the signal on the air: change it with the radio on a dummy load. Levels are kept across reboots.</p>
+<p class="note">Playback is the sound going to the radio (the transmit level); capture is the sound coming from it. Too much playback distorts the signal on the air. The card's default of 100 % may be too much for a radio other than the TX-500MP: lower it with the radio on a dummy load; where qFT8 can set the device's level itself, qFT8's own transmit level below is the one to lower. Saved levels are kept across reboots.</p>
+<p class="note">A device whose levels were never saved is set to the card's defaults each time it is found: transmit (playback) 100 %, receive (capture) 100 %, Auto Gain Control off. Save makes the levels shown the ones kept from then on.</p>
+<p class="note">A device's monitor (the playback level of an input, which feeds the radio's receive sound back into the transmit sound) is not used here: the card keeps it off.</p>
 {% if not devices %}<div class="box"><p>No USB sound device is plugged in.</p></div>{% endif %}
 {% for d in devices %}
 <div class="box">
@@ -20,12 +24,16 @@
   <form method="post" action="/sound/save">
     <input type="hidden" name="card" value="{{ d.card }}">
     <table class="levels">
-      <tr><th>Control</th>{% if d.has_playback %}<th>Playback %</th>{% endif %}{% if d.has_capture %}<th>Capture %</th>{% endif %}</tr>
+      <tr><th>Control</th><th>Level %</th></tr>
       {% for i, c in d.rows %}
+      {% set has_p = c.playback is not none or c.playback_switch is not none %}
+      {% set has_c = c.capture is not none or c.capture_switch is not none %}
       <tr>
         <td>{{ c.name }}<input type="hidden" name="c{{ i }}_name" value="{{ c.name }}"><input type="hidden" name="c{{ i }}_index" value="{{ c.index }}"></td>
-        {% if d.has_playback %}{{ part(i, c, "playback", "playback_switch", "playback", "pswitch", "Playback %") }}{% endif %}
-        {% if d.has_capture %}{{ part(i, c, "capture", "capture_switch", "capture", "cswitch", "Capture %") }}{% endif %}
+        <td>
+          {% if has_p %}{{ line(i, c, "playback", "playback_switch", "playback", "pswitch", "Playback %", "to the radio (transmit)" if (c.playback is not none or has_c) else "") }}{% endif %}
+          {% if has_c %}{{ line(i, c, "capture", "capture_switch", "capture", "cswitch", "Capture %", "from the radio (receive)" if (c.capture is not none or has_p) else "") }}{% endif %}
+        </td>
       </tr>
       {% endfor %}
     </table>
@@ -46,6 +54,6 @@
     </label>
     <button class="btn">Save</button>
   </form>
-  <p class="note">qFT8 sets the playback level of the sound device it uses to this each time it starts transmitting, where the device lets it. Where it cannot (the LiNK500MP's sound chip is one), the device's own level above is what counts. qFT8's usual is 70; QRP Labs radios want 100. Saving restarts the bridge if it is running.</p>
+  <p class="note">qFT8 sets the playback level of the sound device it uses to this each time it starts transmitting, where the device lets it. Where it cannot (the LiNK500MP's sound chip is one), the device's own level above is what counts. The card's default is 100; qFT8's own usual is 70. Saving restarts the bridge if it is running.</p>
 </div>
 {% endblock %}

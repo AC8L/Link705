@@ -383,15 +383,16 @@ def sound_devices(result):
             if not (isinstance(c, dict) and isinstance(c.get("name"), str)
                     and type(c.get("index")) is int
                     and all(k in c and level(c[k]) for k in ("playback", "capture"))
-                    and all(k in c and switch(c[k]) for k in ("playback_switch", "capture_switch"))):
+                    and all(k in c and switch(c[k]) for k in ("playback_switch", "capture_switch"))
+                    and type(c.get("monitor")) is bool):
                 return None
+            # A monitor (the playback side of an input, which feeds the
+            # radio's receive sound back into the transmit sound) is not used
+            # on this card, which keeps it off: nothing of it is shown or sent.
+            if c["monitor"]:
+                c["playback"] = c["playback_switch"] = None
         d["rows"] = [(i, c) for i, c in enumerate(d["controls"])
                      if any(c[k] is not None for k, _, _ in SOUND_PARTS)]
-        # The table's columns: only those some row has something in.
-        d["has_playback"] = any(c["playback"] is not None or c["playback_switch"] is not None
-                                for _, c in d["rows"])
-        d["has_capture"] = any(c["capture"] is not None or c["capture_switch"] is not None
-                               for _, c in d["rows"])
     return data
 
 
@@ -509,6 +510,12 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         g.state = None
         return message("Something went wrong", "The card could not answer this. Look again in a minute.",
                        500, with_state=False)
+
+    @app.errorhandler(413)
+    def too_large(_error):
+        """A form too large for Flask's limits: the same strip as every page.
+        (A request line too long, 414, is answered by waitress before Flask.)"""
+        return message("Not possible", "This request is too large for the card.", 413, tabs=True)
 
     @app.errorhandler(404)
     def not_found(_error):
@@ -633,22 +640,27 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         # would lose its way on a redirect. Then this answer names the new
         # addresses instead; opened by IP (or with the address unchanged),
         # back to the Main page as before.
+        # The helper's words on a rename that went through (the address
+        # could not be changed now): shown, not lost in a redirect.
+        said = {"kind": "error", "text": result.err.strip()} if result.err.strip() else None
+        earlier = g.state
         try:
             # A plain read: a failed mode is cleared only by the Main page,
             # which shows its reason.
             g.state = card.state()
         except CardError:
-            return redirect("/", 303)
-        # The helper's words on a rename that went through (the address
-        # could not be changed now): shown, not lost in a redirect.
-        said = {"kind": "error", "text": result.err.strip()} if result.err.strip() else None
+            # The words still reach the page, with the state from before.
+            g.state = earlier
+            return main_page(said) if said else redirect("/", 303)
         host = host_name(request.headers.get("Host"))
         if host in [h.lower() for h in g.state.get("hosts", []) if isinstance(h, str)]:
             return main_page(said) if said else redirect("/", 303)
         mdns, ip = addresses(g.state)
         links = ["http://%s" % a for a in (mdns, ip) if a]
-        return message("The bridge has a new name",
-                       "The bridge is now called %s." % g.state.get("bridge", {}).get("name", name),
+        text = "The bridge is now called %s." % g.state.get("bridge", {}).get("name", name)
+        if not links:
+            text += " The card's pages are now at the card's IP address on this network."
+        return message("The bridge has a new name", text,
                        200, links=links, links_lead="The card's pages are now at", notice=said)
 
     @app.post("/power")

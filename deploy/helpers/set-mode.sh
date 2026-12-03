@@ -2,8 +2,14 @@
 # set-mode bridge|emulator|standby: choose which service holds the radio.
 # Run through sudo by the web page. Exit 0 done, 1 failed, 2 refused input.
 #
-# Sends nothing to the radio itself: stopping the bridge's unit is what puts
-# the radio back in receive (its unit does that when it stops).
+# Stopping the bridge's unit puts the radio back in receive: qFT8 does it
+# itself, and the unit's after-stop step sends the settings' RX command once
+# every process of the bridge has gone. In emulator and standby nothing
+# starts the bridge again, so this sends the RX command once more (card-lib's
+# radio_rx; nothing when the settings name no RX command; a failure is said
+# and the mode change goes on): in emulator once the bridge's stop has
+# returned, before the emulator is enabled; in standby once both stops have
+# returned, so the port is free whichever of the two held it. Not in bridge.
 set -u
 : "${LINK705_LIB:=/usr/local/lib/link705}"
 
@@ -46,10 +52,12 @@ case "$mode" in
     step systemctl enable qft8-bridge ;;
   emulator)
     step systemctl disable --now qft8-bridge
+    radio_rx set-mode
     step systemctl enable link705d ;;
   standby)
     step systemctl disable --now qft8-bridge
-    step systemctl disable --now link705d ;;
+    step systemctl disable --now link705d
+    radio_rx set-mode ;;
 esac
 
 rc=0

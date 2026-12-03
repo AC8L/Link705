@@ -18,6 +18,33 @@
 
 ---
 
+<table>
+  <tr>
+    <th>Main</th>
+    <th>Wi-Fi</th>
+    <th>Sound</th>
+    <th>qFT8</th>
+  </tr>
+  <tr valign="top">
+    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page: the bridge switched on, the address, password and bridge name to enter in qFT8, and the reboot, shut down and factory reset buttons"></a></td>
+    <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="140" alt="The Wi-Fi page on the card's own network: the networks found nearby, the card's own network name and password, and the saved networks"></a></td>
+    <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page: playback and capture levels of a USB sound device, and qFT8's own transmit level"></a></td>
+    <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, and the Remove button"></a></td>
+  </tr>
+</table>
+
+| Page | What it does |
+|---|---|
+| **Main** | The bridge's switch and status, the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with your login kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager. |
+| **Wi-Fi** | Join a network nearby, rename the card's own network or change its password, forget saved networks. |
+| **Sound** | Transmit and receive levels of every USB sound device, with defaults for a device you have not saved, kept across reboots. |
+| **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
+
+Every page answers at `http://10.42.0.1` on the card's own network. On
+another network, use the address the Main page shows for the card (its
+bridge name, for example `http://link705.local` on a card whose bridge has not been given a name). [`docs/pi-setup.md`](docs/pi-setup.md)
+describes them in full.
+
 ## Why Link705
 
 An iPhone or iPad cannot drive a radio over a USB cable. For field operators
@@ -110,13 +137,16 @@ There are three ways to get a Link705 card. The first is the easiest.
    there and already contains Raspberry Pi OS: nothing else to download.
 2. **Flash** it with [Raspberry Pi Imager](https://www.raspberrypi.com/software/):
    *Choose device → Raspberry Pi Zero 2 W*, *Choose OS → Use custom*, pick the
-   downloaded file, then your SD card. Imager's OS customisation is optional:
-   it can set your home Wi-Fi network, your Wi-Fi country, a host name, and
-   a user of your own instead of the default login (see
-   [Logging in](#logging-in-ssh)).
+   downloaded file, then your SD card. Raspberry Pi Imager 2 offers no OS
+   customisation for a custom image, and none is needed: the card starts with
+   its own Wi-Fi network and a default login (see
+   [Logging in](#logging-in-ssh)), and you add your home Wi-Fi network from
+   the card's Wi-Fi page. The image's Wi-Fi country is `US`; for another
+   country, [build the image yourself](#c-build-the-image-yourself) with
+   `--wifi-country`.
 3. **Boot** the Pi with the radio plugged into its USB port. The first boot
-   takes a few minutes: the card grows to fill the SD card, applies Imager's
-   settings, makes itself read-only and **restarts once by itself**.
+   takes a few minutes: the card grows to fill the SD card, makes itself
+   read-only and **restarts once by itself**.
 4. Carry on with [First use](#first-use).
 
 ### B. Install on your own Raspberry Pi OS card
@@ -148,8 +178,10 @@ There are three ways to get a Link705 card. The first is the easiest.
    network and the read-only file system. It is safe to run again: the same
    one line **updates** a Link705 card and keeps its settings; a card that
    is already read-only is writable for the run and read-only again after.
-3. `sudo reboot`. The card comes back read-only. Carry on with
-   [First use](#first-use).
+3. `sudo reboot`. The card comes back read-only. From now on it answers at
+   `link705.local`, or at `<bridge name>.local` once the bridge has a name,
+   not at the host name set in Imager (that stays only the name the card
+   gives your router). Carry on with [First use](#first-use).
 
 ### C. Build the image yourself
 
@@ -224,9 +256,8 @@ ssh pi@<card's name>.local  # on another network: the address shown on the Main 
 > sudo reboot       # read-only again
 > ```
 
-The default login is only set up when you leave the user alone in Raspberry
-Pi Imager. If you set a user in Imager's OS customisation, that user and its
-password (or SSH key) are the card's login instead, and `pi` stays locked.
+Raspberry Pi Imager 2 offers no OS customisation for a custom image, so
+this is the login of every card flashed from the image.
 `pi` can use `sudo`. A factory reset keeps the login as it is.
 
 > [!WARNING]
@@ -235,25 +266,12 @@ password (or SSH key) are the card's login instead, and `pi` stays locked.
 > setup the radio then transmits continuously. See
 > [`docs/pi-setup.md`](docs/pi-setup.md), "Client settings".
 
-## The web pages
-
-| Page | What it does |
-|---|---|
-| **Main** | The bridge's switch and status, the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to its freshly flashed state without reflashing. |
-| **Wi-Fi** | Join a network nearby, rename the card's own network or change its password, forget saved networks. |
-| **Sound** | Transmit and receive levels of every USB sound device, kept across reboots. |
-| **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
-
-Every page answers at `http://10.42.0.1` on the card's own network. On
-another network, use the address the Main page shows for the card (its
-bridge name, for example `http://link705.local` on a card whose bridge has not been given a name). [`docs/pi-setup.md`](docs/pi-setup.md)
-describes them in full.
-
 ## Tested with
 
 - Raspberry Pi Zero 2 W, Raspberry Pi OS Lite (64-bit, Debian 13 "trixie")
 - Lab599 TX-500MP with the LiNK500MP MK3 interface (CAT, GPS and audio on one USB cable)
-- qFT8 3.39, as the bridge on the card and as the app on an iPhone
+- QRP Labs QMX+ (receive and transmit)
+- qFT8 3.42 as the bridge on the card, with the qFT8 3.41 app on an iPhone
 
 Other radios that qFT8 supports over USB should work the same way, since the
 card passes them through untouched. Reports of what works with your radio are
@@ -268,9 +286,8 @@ emulator** that will let apps written for the IC-705 (such as RadioMail for
 Winlink) use other radios. It is under construction and hidden on the card
 until it works.
 
-Not yet tried on a real card: booting the downloadable image (its first boot
-was tested only in a build container) and `install.sh`'s build of the
-programs on the Pi (tested only in an arm64 container). Reports are welcome.
+Not yet tried on a real card: `install.sh`'s build of the programs on the
+Pi (tested only in an arm64 container). Reports are welcome.
 
 ## How the image is built
 

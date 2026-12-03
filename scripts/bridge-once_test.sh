@@ -91,8 +91,7 @@ kill -TERM -- "-\$p" 2>/dev/null; sleep 0.2; kill -KILL -- "-\$p" 2>/dev/null
 exit 124
 EOT
 mkdir -p "$tmp/lib"; cp "$repo/deploy/helpers/card-lib.sh" "$tmp/lib/card-lib.sh"
-cp "$repo/deploy/bridge-name.sh" "$tmp/lib/bridge-name-default"; chmod 0755 "$tmp/lib/bridge-name-default"
-mkdir -p "$root/sys/firmware/devicetree/base"; printf '0000000012ab34cd\0' > "$root/sys/firmware/devicetree/base/serial-number"
+cp "$repo/deploy/bridge-name-default.sh" "$tmp/lib/bridge-name-default"; chmod 0755 "$tmp/lib/bridge-name-default"
 chmod 0755 "$tmp/bin/"* "$root/opt/qft8/current/qFT8"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
 reset() {

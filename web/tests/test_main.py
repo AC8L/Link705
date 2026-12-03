@@ -93,7 +93,8 @@ def test_a_failed_bridge_can_be_switched_off_or_tried_again(client, card, missin
     elif missing == "no-port":
         card.state_value["radio"]["cat_device"] = ""
     row = row_of(page(client.get("/")), "bridge")
-    assert 'class="status failed"' in row and "it broke" in row
+    # The edge says what the words say: without qFT8 the bridge is shown off.
+    assert ('class="status %s"' % ("off" if missing == "no-qft8" else "failed")) in row and "it broke" in row
     assert forms_in(row) == [("standby", "Switch off", False), ("bridge", "Try again", blocked)]
     r = client.post("/mode", data={"mode": "standby"})
     assert r.status_code == 200
@@ -678,3 +679,12 @@ def test_without_qft8_the_row_and_the_head_line_both_say_off(client, card, unit)
     assert '<div class="state off">Bridge is Off</div>' in row
     assert "Bridge has failed" not in row and "Bridge is On" not in row
     assert " · Bridge is Off · " in html.unescape(head(text))
+
+
+@pytest.mark.parametrize("unit", ["failed", "active"])
+def test_without_qft8_the_status_edge_is_off_like_the_words(client, card, unit):
+    card.state_value["qft8"].update(installed=False, fetch="")
+    card.state_value["modes"]["bridge"] = unit
+    row = row_of(page(client.get("/")), "bridge")
+    assert 'class="status off"' in row
+    assert "Bridge is Off" in row

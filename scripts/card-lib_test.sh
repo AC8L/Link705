@@ -22,6 +22,8 @@ EOT
 cat > "$tmp/bin/mount" <<EOT
 #!/bin/sh
 echo "mount \$*" >> "$tmp/calls"
+# The hint util-linux prints when fstab is newer than systemd's last read of it.
+[ -e "$tmp/hint" ] && for s in 1 2; do echo "mount: (hint) your fstab has been modified, but systemd still uses"; echo "       the old version; use 'systemctl daemon-reload' to reload." >&2; done
 case "\$*" in
   *" /boot/firmware")
     [ -e "$tmp/boot-fails" ] && { echo "mount: /boot/firmware: busy" >&2; exit 32; }
@@ -53,7 +55,7 @@ chmod 0755 "$tmp/bin/"*
 cp "$repo/deploy/radios/tx500mp.model" "$tmp/root/usr/local/share/link705/radios/tx500mp.model"
 
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$tmp/root" LINK705_RUN="$tmp/run" LINK705_LIB="$repo/deploy/helpers"
-reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/radio-busy" "$tmp/active" "$tmp/mount-slow" "$tmp/mount-fails" "$tmp/ro-fails" "$tmp/findmnt-fails" "$tmp/boot-opts" "$tmp/boot-fails"; _card_held=0; : > "$tmp/calls"; echo "${1:-ro,noatime}" > "$tmp/opts"; }
+reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/radio-busy" "$tmp/active" "$tmp/mount-slow" "$tmp/mount-fails" "$tmp/ro-fails" "$tmp/findmnt-fails" "$tmp/boot-opts" "$tmp/boot-fails" "$tmp/hint"; _card_held=0; : > "$tmp/calls"; echo "${1:-ro,noatime}" > "$tmp/opts"; }
 mounts() { grep -E '^(mount|sync)' "$tmp/calls" | tr '\n' '|'; }
 . "$LINK705_LIB/card-lib.sh"
 
@@ -99,6 +101,40 @@ grep -q 'in use' "$tmp/err" || fail "no 'in use' message"
 grep -q '^mount' "$tmp/calls" && fail "mount called while in use"
 card_close
 ok "remount ro while in use is refused"
+
+# mount's fstab hint is not shown; remount says one clear thing.
+reset; : > "$tmp/hint"
+"$repo/deploy/remount.sh" >"$tmp/out" 2>"$tmp/err" || fail "remount with the hint: exit $?"
+[ "$(cat "$tmp/out")" = "The SD card is writable until the next reboot.
+To make it read-only again now: sudo remount ro" ] || fail "remount said: $(cat "$tmp/out")"
+[ ! -s "$tmp/err" ] || fail "remount printed on stderr: $(cat "$tmp/err")"
+"$repo/deploy/remount.sh" ro >"$tmp/out" 2>"$tmp/err" || fail "remount ro with the hint: exit $?"
+[ "$(cat "$tmp/out")" = "The SD card is read-only." ] || fail "remount ro said: $(cat "$tmp/out")"
+[ ! -s "$tmp/err" ] || fail "remount ro printed on stderr: $(cat "$tmp/err")"
+ok "remount and remount ro print exactly their one message, whatever mount prints"
+
+reset; : > "$tmp/mount-fails"
+"$repo/deploy/remount.sh" >"$tmp/out" 2>"$tmp/err"; rc=$?
+[ "$rc" = 1 ] || fail "remount, mount fails: exit $rc"
+grep -q 'mount: busy' "$tmp/err" || fail "remount, mount fails: mount's words lost: $(cat "$tmp/err")"
+[ ! -s "$tmp/out" ] || fail "remount, mount fails: printed $(cat "$tmp/out")"
+ok "remount: when mount fails, its message reaches stderr and the exit is 1"
+
+reset; : > "$tmp/hint"
+card_open >"$tmp/out" 2>"$tmp/err" || fail "card_open with the hint"
+card_close >>"$tmp/out" 2>>"$tmp/err" || fail "card_close with the hint"
+[ ! -s "$tmp/out" ] && [ ! -s "$tmp/err" ] || fail "hint reached the caller: $(cat "$tmp/out" "$tmp/err")"
+ok "card_open and card_close: mount's hint never reaches the caller"
+
+reset; : > "$tmp/mount-fails"
+card_open >"$tmp/out" 2>"$tmp/err" && fail "card_open succeeded though mount failed"
+grep -q 'mount: busy' "$tmp/err" || fail "card_open, mount fails: mount's words lost: $(cat "$tmp/err")"
+[ ! -s "$tmp/out" ] || fail "card_open, mount fails: stdout: $(cat "$tmp/out")"
+reset; card_open; : > "$tmp/ro-fails"
+card_close >"$tmp/out" 2>"$tmp/err" && fail "card_close succeeded though mount failed"
+grep -q 'mount: busy' "$tmp/err" || fail "card_close, mount fails: mount's words lost: $(cat "$tmp/err")"
+rm "$tmp/ro-fails"; card_close
+ok "card_open and card_close: when mount fails, its words reach stderr"
 
 reset; echo ro,noatime > "$tmp/boot-opts"
 "$repo/deploy/remount.sh" >/dev/null || fail "remount, boot separate: exit $?"
@@ -454,3 +490,35 @@ nm_run
 [ "$nm_rc" -eq 0 ] || fail "nm_load, listing fails once: returned $nm_rc"
 [ "$(lists)" -eq 2 ] || fail "nm_load, listing fails once: listed $(lists) times"
 ok "nm_load: a listing that fails once and then answers is read the second time"
+
+# --- sound_roles: what each simple mixer control of a sound card is ---
+# roles <control>...: every control read (sound_roles full); rolesp: not all
+# of the card's controls could be read (sound_roles partial).
+roles() { (. "$repo/deploy/helpers/card-lib.sh"; printf '%s\n' "$@" | tr '|' '\t' | sound_roles full | tr '\n' ' '); }
+rolesp() { (. "$repo/deploy/helpers/card-lib.sh"; printf '%s\n' "$@" | tr '|' '\t' | sound_roles ${P-partial} | tr '\n' ' '); }
+got=$(roles 'pvolume pswitch pswitch-joined|Speaker' \
+  'pvolume pvolume-joined cvolume cvolume-joined pswitch pswitch-joined cswitch cswitch-joined|Mic' \
+  'pswitch pswitch-joined|Auto Gain Control' 'cswitch|agc' 'pvolume cvolume pswitch cswitch|AUTO GAIN control' \
+  'cvolume cswitch|Capture' 'pswitch cswitch|Loop' 'cswitch cswitch-exclusive|Source' 'pswitch|Loopback' \
+  'enum|Clock Source' 'volume switch|Master' '|Nothing' 'cvolume|AGC Level')
+[ "$got" = "output monitor agc agc agc input none none none none none none input " ] || fail "sound_roles: $got"
+ok "sound_roles: AGC (whole name, any case) first and nothing else; a control with no level of any kind (switches only: Loop, Source, Loopback) none; a playback side alone an output; a capture side alone an input; both sides an input whose playback side is the monitor when the card has an output with a level; a common volume or an enumerated control none"
+got=$(roles 'pvolume|Speaker' 'pvolume pswitch cswitch|A' 'cvolume pswitch|B' 'pswitch|Loopback')
+[ "$got" = "output monitor monitor none " ] || fail "sound_roles, one level and a switch the other way: $got"
+ok "sound_roles: a playback level with only a capture switch, or a capture level with only a playback switch, is an input whose playback side is the monitor beside an output with a level"
+got=$(roles 'pvolume pswitch cvolume cswitch|PCM')
+[ "$got" = "both " ] || fail "sound_roles, PCM alone: $got"
+got=$(roles 'pswitch|Loopback' 'pvolume pswitch cvolume cswitch|PCM')
+[ "$got" = "none both " ] || fail "sound_roles, PCM beside a playback switch only: $got"
+got=$(roles 'pvolume pswitch cvolume cswitch|PCM' 'pvolume|Speaker')
+[ "$got" = "monitor output " ] || fail "sound_roles, PCM before Speaker: $got"
+ok "sound_roles: both sides on a card with no other output with a playback level (PCM alone, or beside a playback switch only) is both, never a monitor; the output may come after it"
+got=$(rolesp 'pvolume pswitch cvolume cswitch|PCM')
+[ "$got" = "unsure " ] || fail "sound_roles partial, PCM alone: $got"
+got=$(rolesp 'pvolume pswitch cvolume cswitch|Mic' 'cvolume|Capture' 'pvolume|Speaker' 'pswitch|AGC')
+[ "$got" = "unsure input output agc " ] || fail "sound_roles partial, the other roles: $got"
+got=$(P= rolesp 'pvolume pswitch cvolume cswitch|Mic')
+[ "$got" = "unsure " ] || fail "sound_roles with no word: $got"
+got=$(P=Full rolesp 'pvolume pswitch cvolume cswitch|Mic')
+[ "$got" = "unsure " ] || fail "sound_roles Full: $got"
+ok "sound_roles partial (a control of the card could not be read), or anything but the word full: both sides is unsure (neither a monitor nor both, beside an output or not); the other roles are as with full"

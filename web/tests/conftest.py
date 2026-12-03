@@ -60,15 +60,16 @@ def default_state():
 
 def default_sound():
     """What `sound list` prints with the LiNK500MP plugged in: its sound chip,
-    as amixer showed it on the spare card (2026-12-01)."""
+    as amixer showed it on the spare card (2026-12-01). Mic's playback side
+    is the monitor (it has a capture side, and Speaker is an output)."""
     return [{"card": "Device", "name": "USB PnP Sound Device", "usbid": "0d8c:013c", "port": "1-1.2",
              "controls": [
                  {"name": "Speaker", "index": 0, "playback": 100, "capture": None,
-                  "playback_switch": True, "capture_switch": None},
+                  "playback_switch": True, "capture_switch": None, "monitor": False},
                  {"name": "Mic", "index": 0, "playback": 0, "capture": 100,
-                  "playback_switch": False, "capture_switch": True},
+                  "playback_switch": False, "capture_switch": True, "monitor": True},
                  {"name": "Auto Gain Control", "index": 0, "playback": None, "capture": None,
-                  "playback_switch": True, "capture_switch": None}]}]
+                  "playback_switch": True, "capture_switch": None, "monitor": False}]}]
 
 
 class FakeCard:

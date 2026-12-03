@@ -39,6 +39,9 @@ case "\$*" in *remount,rw*) echo rw > "$tmp/opts" ;; *remount,ro*) echo ro > "$t
 EOF
 printf '#!/bin/sh\ncat "%s/opts"\n' "$tmp" > "$tmp/bin/findmnt"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sync"
+# chown: notes its arguments in $tmp/chown (not in calls), then does it.
+real_chown=$(command -v chown)
+printf '#!/bin/sh\necho "$*" >> "%s/chown"\nexec "%s" "$@"\n' "$tmp" "$real_chown" > "$tmp/bin/chown"
 # mdns-name: logs its call and the card's state; fails when $tmp/mdns-fails exists.
 cat > "$tmp/lib/mdns-name" <<EOF
 #!/bin/sh
@@ -59,7 +62,7 @@ QFT8_RX_COMMAND=RX;
 '
 reset() {
   rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}/fetch-busy" "${tmp:?}/radio-busy" "${tmp:?}/restart-fails" \
-    "${tmp:?}/mount-fails" "${tmp:?}/mdns-fails" "${tmp:?}/out" "${tmp:?}/err"
+    "${tmp:?}/mount-fails" "${tmp:?}/mdns-fails" "${tmp:?}/out" "${tmp:?}/err" "${tmp:?}/chown"
   : > "$tmp/calls"; echo ro > "$tmp/opts"
   printf '%s' "$base" > "$envfile"; chmod 0644 "$envfile"
 }
@@ -87,8 +90,10 @@ $(calls)
 not
 $want"
 [ "$(stat -c %a "$envfile" 2>/dev/null || stat -f %Lp "$envfile")" = 644 ] || fail "change: mode is not 0644"
+owner=$(stat -c %u:%g "$envfile" 2>/dev/null || stat -f %u:%g "$envfile")
+[[ "$(cat "$tmp/chown" 2>/dev/null)" =~ ^$owner\ $envfile\.[A-Za-z0-9]+$ ]] || fail "change: the new file was not given the old one's owner before the rename: $(cat "$tmp/chown" 2>/dev/null)"
 closed change
-ok "set: qFT8's lock, then the radio lock; the line replaced where it stands with the card open, the rest byte for byte, 0644; once the card is closed, mdns-name --quick once (its short waits: the page's request has 60 s), then the bridge try-restarted once; prints changed"
+ok "set: qFT8's lock, then the radio lock; the line replaced where it stands with the card open, the rest byte for byte, 0644, its owner kept (given to the new file before the rename); once the card is closed, mdns-name --quick once (its short waits: the page's request has 60 s), then the bridge try-restarted once; prints changed"
 
 reset; : > "$tmp/mdns-fails"
 run 'Shack-2\n' set
@@ -263,9 +268,9 @@ grep -q -i -e tty -e serial -e benchprobe -e password "$tmp/calls" && fail "touc
 grep -q -E 'ttyUSB|/dev/serial|benchprobe|bridge-password|\.qft8-bridge' "$script" && fail "the helper names a serial port or the password"
 ok "set: no serial port, no password, no other key's value printed"
 
-# --- the card's own name: deploy/bridge-name.sh (bridge-name-default) ---
+# --- the card's own name: deploy/bridge-name-default.sh (bridge-name-default) ---
 # link705, the same on every card: it reads no serial number and no file.
-own="$repo/deploy/bridge-name.sh"
+own="$repo/deploy/bridge-name-default.sh"
 droot="$tmp/own-root"; mkdir -p "$droot/sys/firmware/devicetree/base" "$droot/proc"
 out=$(env -i PATH="$PATH" LINK705_ROOT="$droot" bash "$own"); rc=$?
 [ "$rc" -eq 0 ] && [ "$out" = link705 ] || fail "own name, no serial files: exit $rc, printed '$out'"
@@ -281,6 +286,6 @@ cmp -s "$tmp/want-own" "$tmp/got-own" || fail "own name: not exactly link705 and
 ok "bridge-name-default prints exactly link705 and a line feed, exit 0, with no serial files, a made-up serial and an unreadable /proc/cpuinfo"
 
 # --- no numbered name is left in what is published or installed ---
-stale=$(cd "$repo" && grep -rn -I -E 'qFT8-bridge-([0-9]|N)|qft8-bridge-([0-9]|N)' deploy web/link705web scripts/install-card.sh docs/pi-setup.md docs/development.md README.md 2>/dev/null)
+stale=$(cd "$repo" && grep -rn -I -i -E "qFT8-bridge-([0-9]|N)|from the board's serial|four digits" deploy web/link705web scripts/install-card.sh docs/pi-setup.md docs/development.md README.md Makefile 2>/dev/null)
 [ -z "$stale" ] || fail "a numbered bridge name is still in the texts: $stale"
-ok "no file under deploy/, web/link705web/, scripts/install-card.sh, docs/pi-setup.md, docs/development.md or README.md names a numbered qFT8-bridge-NNNN"
+ok "no file under deploy/, web/link705web/, scripts/install-card.sh, docs/pi-setup.md, docs/development.md, README.md or Makefile names a numbered qFT8-bridge-NNNN or says the name comes from the board's serial"

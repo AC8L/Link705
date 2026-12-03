@@ -7,19 +7,24 @@
 #   list          prints JSON: one entry per USB sound card, in card-number
 #                 order: {"card", "name", "usbid", "port", "controls"}, each
 #                 control {"name", "index", "playback", "capture",
-#                 "playback_switch", "capture_switch"}. A level is the
-#                 percentage of the first channel that has it, a switch true
-#                 or false; null when the control has no such thing (by its
-#                 Capabilities line). Changes nothing and opens nothing.
+#                 "playback_switch", "capture_switch", "monitor"}. A level is
+#                 the percentage of the first channel that has it, a switch
+#                 true or false; null when the control has no such thing (by
+#                 its Capabilities line). monitor: true when the control's
+#                 playback side is the monitor (card-lib.sh's sound_roles,
+#                 the rule bridge-levels keeps it off by); the page shows no
+#                 playback part for it. Changes nothing and opens nothing.
 #   set <id>      reads changes from standard input, one a line:
 #                   <control><TAB><index><TAB><what><TAB><value>
 #                 what: playback or capture (0 to 100), playback-switch or
 #                 capture-switch (on or off); at most 200 lines. Sets each in
 #                 the order given, then keeps all levels for the next start
-#                 (alsactl store, with the card open). Then the bridge's own
-#                 levels in its settings file are emptied, so that it no
-#                 longer sets them before a start: from then on the levels
-#                 saved here are the ones in force.
+#                 (alsactl store, with the card open), and adds the card's
+#                 id to /etc/link705/sound-saved, so that the card's default
+#                 levels (bridge-levels) no longer touch it. Then the
+#                 bridge's own levels in its settings file are emptied, so
+#                 that it no longer sets them before a start: from then on
+#                 the levels saved here are the ones in force.
 #   tx-level <n>  QFT8_TX_VOLUME, the level qFT8 itself asks for; the bridge
 #                 is restarted if it runs, so that the level is in force.
 #
@@ -38,6 +43,7 @@ asound="$LINK705_ROOT/proc/asound"
 sysclass="$LINK705_ROOT/sys/class/sound"
 envfile="$LINK705_ROOT/etc/link705/qft8-bridge.env"
 statefile="$LINK705_ROOT/var/lib/alsa/asound.state"
+savedfile="$LINK705_ROOT/etc/link705/sound-saved"
 MAX_LINES=200
 # The bridge's own levels: set by bridge-radio before every start when filled.
 BRIDGE_LEVEL_KEYS="QFT8_SOUND_CARD QFT8_LEVEL_CONTROL QFT8_CAPTURE_CONTROL QFT8_SPEAKER_LEVEL QFT8_CAPTURE_LEVEL"
@@ -119,28 +125,48 @@ parse_levels() {
 
 # read_controls <N>: the controls of sound card N whose names pass the rule,
 # in amixer's order, into the arrays c_name, c_index, c_spec, c_caps, c_p,
-# c_c, c_ps, c_cs. A control amixer cannot show is left out. Returns 1 if
-# amixer cannot list the card's controls.
+# c_c, c_ps, c_cs, and c_mon (yes when its playback side is the monitor).
+# A control amixer cannot show is left out. What a control is comes from
+# card-lib's sound_roles over every control amixer can be given and can
+# show, those the rule leaves out too, as bridge-levels reads them: a card
+# one control of which cannot be read (a name amixer cannot be given, or
+# printed over two lines; an sget that fails or has no Capabilities line; a
+# control listed twice) is not read in full: a control of it with both
+# sides is unsure, not a monitor, so the page shows its playback side.
+# Returns 1 if amixer cannot list the card's controls.
 read_controls() {
-  local n=$1 list line name index spec info i dup
-  c_name=() c_index=() c_spec=() c_caps=() c_p=() c_c=() c_ps=() c_cs=()
+  local n=$1 list line name index spec info i dup full=full roles=() all="" seen=() pos=() k=0
+  c_name=() c_index=() c_spec=() c_caps=() c_p=() c_c=() c_ps=() c_cs=() c_mon=()
   list=$(amixer -c "$n" scontrols 2>/dev/null) || return 1
   while IFS= read -r line; do
-    [[ "$line" =~ ^Simple\ mixer\ control\ \'(.*)\',([0-9]+)$ ]] || continue
+    if ! [[ "$line" =~ ^Simple\ mixer\ control\ \'(.*)\',([0-9]+)$ ]]; then
+      [ -z "$line" ] || full=partial
+      continue
+    fi
     name=${BASH_REMATCH[1]}
     index=${BASH_REMATCH[2]}
-    name_ok "$name" && [[ "$index" =~ ^(0|[1-9][0-9]{0,3})$ ]] || continue
-    spec=$(mixer_spec "$name" "$index") || continue
+    spec=$(mixer_spec "$name" "$index") || { full=partial; continue; }
     # The same control twice (only a name made to look like two lines could
-    # do that): the first is kept.
+    # do that): the first is kept, and the card is not read in full.
     dup=no
-    for i in "${!c_spec[@]}"; do [ "${c_spec[$i]}" != "$spec" ] || dup=yes; done
-    [ "$dup" = no ] || continue
-    info=$(amixer -c "$n" sget "$spec" 2>/dev/null) || continue
+    for i in ${seen[@]+"${!seen[@]}"}; do [ "${seen[$i]}" != "$spec" ] || dup=yes; done
+    [ "$dup" = no ] || { full=partial; continue; }
+    seen+=("$spec")
+    info=$(amixer -c "$n" sget "$spec" 2>/dev/null) || { full=partial; continue; }
     parse_levels "$info"
+    [[ "$lv_caps" == *[![:space:]]* ]] || { full=partial; continue; }
+    info=${lv_caps# }; info=${info% }
+    all="$all$info"$'\t'"$name"$'\n'
+    k=$((k + 1))
+    name_ok "$name" && [[ "$index" =~ ^(0|[1-9][0-9]{0,3})$ ]] || continue
+    pos+=("$k")
     c_name+=("$name") c_index+=("$index") c_spec+=("$spec") c_caps+=("$lv_caps")
     c_p+=("$lv_p") c_c+=("$lv_c") c_ps+=("$lv_ps") c_cs+=("$lv_cs")
   done <<< "$list"
+  while IFS= read -r line; do roles+=("$line"); done < <(printf '%s' "$all" | sound_roles "$full")
+  for i in ${pos[@]+"${!pos[@]}"}; do
+    if [ "${roles[$((pos[i] - 1))]:-}" = monitor ]; then c_mon+=(yes); else c_mon+=(no); fi
+  done
 }
 
 # owner_of <file>: uid:gid of a file (GNU stat, or BSD stat on a Mac).
@@ -195,6 +221,20 @@ env_write() {
   printf '%s' "$1" | write_atomic "$envfile" 0644 "$owner"
 }
 
+# saved_add <id>: the id added to the saved file, once, written atomically
+# (0644, root's as the helper's); the other lines kept as they are. A file
+# that already holds the id is left alone. Call it with the card open.
+saved_add() {
+  local line content=""
+  if [ -f "$savedfile" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ "$line" != "$1" ] || return 0
+      content="$content$line"$'\n'
+    done < "$savedfile" || return 1
+  fi
+  printf '%s%s\n' "$content" "$1" | write_atomic "$savedfile" 0644
+}
+
 take_radio_lock() {
   # One radio action at a time (the bridge's settings file is also written by
   # radio-save and tx-level under it); held until this script ends.
@@ -231,7 +271,7 @@ if [ "$action" = list ]; then
     args+=(card "$id" "$usbid" "$port" "$product")
     if read_controls "$n"; then
       for i in "${!c_name[@]}"; do
-        args+=(control "${c_name[$i]}" "${c_index[$i]}" "${c_p[$i]}" "${c_c[$i]}" "${c_ps[$i]}" "${c_cs[$i]}")
+        args+=(control "${c_name[$i]}" "${c_index[$i]}" "${c_p[$i]}" "${c_c[$i]}" "${c_ps[$i]}" "${c_cs[$i]}" "${c_mon[$i]}")
       done
     fi
   done < <(usb_cards)
@@ -263,10 +303,10 @@ while a:
         cards.append({"card": cid, "name": product(path, cid) if path else cid,
                       "usbid": usbid, "port": port, "controls": []})
     else:
-        _, name, index, p, c, ps, cs, *a = a
+        _, name, index, p, c, ps, cs, mon, *a = a
         cards[-1]["controls"].append({
             "name": name, "index": int(index), "playback": level(p), "capture": level(c),
-            "playback_switch": switch(ps), "capture_switch": switch(cs)})
+            "playback_switch": switch(ps), "capture_switch": switch(cs), "monitor": mon == "yes"})
 print(json.dumps(cards))
 ' ${args[@]+"${args[@]}"}
 fi
@@ -357,6 +397,7 @@ rc=0
 # handed over to this page.
 handed=no
 if open_card && alsactl -f "$statefile" store; then
+  saved_add "$id" || { echo "sound: the levels are kept, but $id could not be marked as saved: the card's defaults may still be put over them" >&2; rc=1; }
   if [ -f "$envfile" ]; then
     new=$(env_edit empty $BRIDGE_LEVEL_KEYS); r=$?
     if [ "$r" -eq 0 ]; then

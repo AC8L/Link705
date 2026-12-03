@@ -25,6 +25,10 @@ grep '^ExecStopPost=' "$unit" | grep -q -v '^ExecStopPost=-' && fail "an ExecSto
 ok "every other step before the start, and after the stop, may fail without stopping anything"
 has "Restart=always"; has "RestartSec=2"
 ok "the bridge is restarted after any exit, two seconds later"
+t=$(sed -n 's/^TimeoutStopSec=//p' "$unit")
+case "$t" in ''|*[!0-9]*) fail "the unit sets no TimeoutStopSec in seconds" ;; esac
+[[ "$t" -gt 15 ]] || fail "TimeoutStopSec=$t is not above the launcher's 10 + 5 seconds"
+ok "systemd's own KILL comes after the launcher's 10 + 5 seconds (TimeoutStopSec=$t)"
 has "EnvironmentFile=-/etc/link705/bridge-password.env"
 first=$(grep -n '^EnvironmentFile=' "$unit" | head -1)
 second=$(grep -n '^EnvironmentFile=' "$unit" | sed -n 2p)
@@ -155,9 +159,9 @@ for k in QFT8_CAT_DEVICE QFT8_CAT_BAUD QFT8_RX_COMMAND QFT8_SOUND_CARD QFT8_LEVE
   grep -qxF -- "$k=" "$env" || fail "the example settings fill in $k: $(grep "^$k=" "$env")"
 done
 grep -qxF 'QFT8_BRIDGE_NAME=' "$env" || fail "the example settings' bridge name is not empty (the card's own)"
-grep -qxF 'QFT8_TX_VOLUME=70' "$env" || fail "the example settings' QFT8_TX_VOLUME is not 70"
+grep -qxF 'QFT8_TX_VOLUME=100' "$env" || fail "the example settings' QFT8_TX_VOLUME is not 100"
 grep -q -E 'RX;|TX-500|Device|Speaker|=Mic' <(grep -E '^[A-Z]' "$env") && fail "the example settings name a radio"
-ok "the example settings name no radio: the eight radio keys empty, the bridge's name empty (the card's own), QFT8_TX_VOLUME=70"
+ok "the example settings name no radio: the eight radio keys empty, the bridge's name empty (the card's own), QFT8_TX_VOLUME=100"
 # set-mode runs the precheck before anything else (scripts/set-mode_test.sh).
 grep -A2 '^use-bridge:' "$makefile" | grep -q 'sudo /usr/local/lib/link705/set-mode bridge$' || fail "make use-bridge does not go through set-mode, which runs the precheck"
 grep -q 'bridge-precheck' "$here/../deploy/helpers/set-mode.sh" || fail "set-mode does not run the precheck"
@@ -176,3 +180,20 @@ ok "make bridge-password prints the password in force, through bridge-password s
 grep -q -x 'Description=qFT8 bridge: the radios plugged into the card, for qFT8 on the clients' "$unit" ||
   fail "the unit's description: $(grep '^Description=' "$unit")"
 ok "the unit's description (in the card's log, and as a failed bridge's reason) speaks of the clients, not the phone"
+grep -q -i 'phone' "$unit" && fail "the unit's comments speak of the phone: $(grep -n -i phone "$unit")"
+grep -q -i 'phone' "$here/../deploy/helpers/factory-reset.sh" && fail "factory-reset's comments speak of the phone: $(grep -n -i phone "$here/../deploy/helpers/factory-reset.sh")"
+ok "the unit's and the factory reset's comments speak of the client, not the phone"
+# The launcher ends with 143, 130 or 129 after TERM, INT or HUP once qFT8 has
+# gone: a clean stop. The unit counts every one of those as success, or each
+# stop would leave the bridge "failed". The numbers are taken from the
+# launcher itself, so the two cannot drift apart.
+launcher="$here/../deploy/qft8-bridge-run.sh"
+codes=$(grep -E '^[[:space:]]*(TERM|INT|HUP)\) exit [0-9]+' "$launcher" | grep -oE '[0-9]+')
+[[ "$(echo "$codes" | wc -w | tr -d ' ')" -eq 3 ]] || fail "the launcher's exits after TERM, INT and HUP were not found: $codes"
+success=$(grep '^SuccessExitStatus=' "$unit")
+[[ -n "$success" ]] || fail "the unit names no SuccessExitStatus: every stop would leave the bridge failed"
+for c in $codes; do
+  [[ " ${success#SuccessExitStatus=} " == *" $c "* ]] || fail "the unit's $success does not name $c, the launcher's exit after a signal"
+done
+has "Restart=always"
+ok "the unit counts the launcher's exits after TERM, INT and HUP ($(echo $codes)) as a clean stop, and still restarts after any exit"

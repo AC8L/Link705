@@ -70,9 +70,11 @@ AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 # starts in standby, and a card with a mode chosen keeps it. The qFT8
 # download (link705-qft8-fetch) and removal (link705-qft8-remove) are
 # installed but not enabled: the buttons on the qFT8 page start them, and the
-# installer never starts either.
-UNITS="qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name"
-ENABLED_UNITS="link705-web link705-net link705-mdns-name"
+# installer never starts either. link705-sound-defaults (the card's default
+# sound levels) is also started by its udev rule when a USB sound device
+# appears; enabled, sound.target starts it at boot too.
+UNITS="qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults"
+ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults"
 
 # The packages the system part makes sure of.
 # dnsmasq-base hands out addresses on the card's own network, avahi-daemon
@@ -117,7 +119,7 @@ fi
 run=${LINK705_RUN:-$R/run/link705}
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/bridge-name.sh deploy/mdns-name.sh web/link705web/app.py \
+for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
   scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing: run this from the directory make card-install fills"
 done
@@ -133,6 +135,11 @@ sudo_rule="$R/etc/sudoers.d/link705-web"
 # everyone.
 sudo_pending="$sudo_rule.unchecked"
 tmpfiles="$R/etc/tmpfiles.d/link705.conf"
+udev_rule="$R/etc/udev/rules.d/90-link705-sound-defaults.rules"
+# The sound devices whose levels the owner saved on the Sound page; the
+# card's default levels (bridge-levels) leave them alone.
+sound_saved="$R/etc/link705/sound-saved"
+alsa_state="$R/var/lib/alsa/asound.state"
 swap_conf="$R/etc/rpi/swap.conf"
 swap_dropin="$R/etc/rpi/swap.conf.d/link705.conf"
 swap_file="$R/var/swap"
@@ -157,7 +164,9 @@ finish() {
     held=no
     if card_close; then
       users=$(_card_users)
-      if [ "$users" -gt 0 ]; then
+      if [ "$users" -eq 1 ] && [ "${LINK705_OUTER_HOLD:-}" = 1 ]; then
+        : # The one hold left is install.sh's (it says so): it closes the card itself.
+      elif [ "$users" -gt 0 ]; then
         {
           echo
           echo "!!! A helper is still using the card: it stays writable until that helper is"
@@ -237,7 +246,7 @@ files_part() {
     esac
   done
   put "$src/deploy/qft8-bridge-run.sh" "$lib/qft8-bridge-run" 755
-  put "$src/deploy/bridge-name.sh" "$lib/bridge-name-default" 755
+  put "$src/deploy/bridge-name-default.sh" "$lib/bridge-name-default" 755
   put "$src/deploy/mdns-name.sh" "$lib/mdns-name" 755
   put "$src/deploy/qft8-bridge-precheck.sh" "$lib/bridge-precheck" 755
   put "$src/deploy/qft8-bridge-radio.sh" "$lib/bridge-radio" 755
@@ -273,6 +282,7 @@ files_part() {
   done < <(cd "$web/link705web" && find . -name __pycache__ -prune -o -type f -print)
 
   for name in $UNITS; do put "$src/deploy/$name.service" "$R/etc/systemd/system/$name.service" 644; done
+  put "$src/deploy/link705-sound-defaults.rules" "$udev_rule" 644
 
   [ -d "$R/etc/sudoers.d" ] || install -d -m 750 "$R/etc/sudoers.d"
   put "$src/deploy/link705-web.sudoers" "$sudo_pending" 440
@@ -297,6 +307,30 @@ files_part() {
   fi
   bash "$lib/bridge-env-update" "$settings" "$src/deploy/qft8-bridge.env.example" "$config"
   [ "$(mode_of "$settings")" = 644 ] || chmod 644 "$settings"
+
+  # The sound devices the owner saved: made once and then kept. Fresh (and in
+  # the image), empty: every USB sound device gets the card's default levels.
+  # On an upgrade from before this list (none, but levels stored by ALSA),
+  # every card with stored levels counts as saved: the owner may have saved
+  # them on the Sound page, and putting 100 % over a saved transmit level
+  # could overdrive a radio on the air.
+  if [ -L "$sound_saved" ] || { [ -e "$sound_saved" ] && [ ! -f "$sound_saved" ]; }; then
+    # A link, or not a plain file (only root could have made it so): left as
+    # it is, as the factory reset leaves it, and nothing done through it.
+    echo "left $sound_saved as it is: it is a link or not a plain file"
+  elif [ -e "$sound_saved" ]; then
+    # Readable by the bridge (the user qft8): a list it cannot read would
+    # stop the card's defaults altogether.
+    [ "$(mode_of "$sound_saved")" = 644 ] || chmod 644 "$sound_saved"
+    echo "kept $sound_saved"
+  elif [ -f "$alsa_state" ]; then
+    sed -n 's/^state\.\([A-Za-z0-9_]\{1,15\}\) {[[:space:]]*$/\1/p' "$alsa_state" | awk '!seen[$0]++' > "$tmpd/sound-saved"
+    install -m 644 "$tmpd/sound-saved" "$sound_saved"
+    echo "made $sound_saved from $alsa_state: the levels stored before this version stay as they are on $(wc -l < "$sound_saved" | tr -d ' ') sound device(s); the card's defaults are not put over them"
+  else
+    install -m 644 /dev/null "$sound_saved"
+    echo "made $sound_saved with no device in it: every USB sound device gets the card's default levels until its own are saved on the Sound page"
+  fi
 
   # The card's own network. A file with the fixed UUID line is the owner's
   # (wifi ap-save) and is kept; anything else is replaced by the shipped one.
@@ -361,6 +395,11 @@ files_part() {
       echo
     } >&2
   fi
+  # mount prints a hint at every boot when fstab is newer than the moment
+  # systemd started, and on a card with no clock chip that moment is the time
+  # in this file. Bring it up to date on every run, so a card that shows the
+  # hint is healed by its next install; a missing file is not made.
+  [ ! -e "$R/var/lib/systemd/timesync/clock" ] || touch "$R/var/lib/systemd/timesync/clock" || true
 
   # Swap. rpi-swap (where the system has it: /etc/rpi/swap.conf) backs its
   # compressed swap in memory with a file on the card, /var/swap, and writes
@@ -391,6 +430,26 @@ files_part() {
       : > "$cloud_off"
       chmod 644 "$cloud_off"
       echo "made $cloud_off: cloud-init is off from the next boot"
+    fi
+  fi
+
+  # What the first boot left on the SD card under the in-memory mounts:
+  # cloud-init's logs (cloud-init.log holds the network set in Imager, with
+  # its password), the journal, NetworkManager's state. Once per run, on the
+  # running card only, with the card open (under-clean). On a first install
+  # over a writable card the cloud-init logs go at once, and the other two
+  # are left (in use) until the next install or reset finds them under the
+  # mounts. Not with --no-live (the image build's chroot, where nothing can
+  # be mounted; the image's first boot removes the logs itself) nor with
+  # --files-only. Never fatal: a failure is said loudly.
+  if [ "$parts" = all ]; then
+    if ! "$lib/under-clean" </dev/null; then
+      {
+        echo
+        echo "!!! install-card: under-clean failed: the first boot's logs (they may hold the Wi-Fi password set in"
+        echo "!!! Imager) or NetworkManager's state may still be on the SD card. Run the installer again, or a factory reset."
+        echo
+      } >&2
     fi
   fi
 }
@@ -467,7 +526,9 @@ system_part() {
   chown -R root:root "$lib" "$share" "$R/opt/link705" "$R/var/lib/link705"
   chown root:root "$R/usr/local/sbin/remount" "$sudo_rule" "$tmpfiles"
   for u in $UNITS; do chown root:root "$R/etc/systemd/system/$u.service"; done
+  chown root:root "$udev_rule"
   chown root:root "$R/etc/link705" "$settings"
+  [ -L "$sound_saved" ] || [ ! -f "$sound_saved" ] || chown root:root "$sound_saved"
   chmod 644 "$settings"
   chown root:link705 "$config"
   chmod 640 "$config"
@@ -575,10 +636,17 @@ live_step() {
 live_part() {
   echo "== live"
   live_step systemctl daemon-reload
+  # udev reads the rule for the card's default sound levels; the events of
+  # the devices plugged in now are not replayed (that would run ALSA's
+  # restore again): the unit is started below instead.
+  live_step udevadm control --reload
   live_step systemd-tmpfiles --create "$tmpfiles"
   live_step nmcli connection reload
   [ "$SOUND_SERVER_NEEDED" = yes ] || end_sound_servers
   level_step
+  # The card's default levels on every USB sound device not saved by the
+  # owner, now rather than at the next boot or plug.
+  live_step systemctl start link705-sound-defaults.service
   live_step systemctl restart link705-web
   # A restart succeeds as soon as the program has started, even one that
   # dies at once: look again a little later.

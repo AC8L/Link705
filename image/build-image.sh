@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 # image/build-image.sh [--out DIR] [--work DIR] [--release YYYY-MM-DD --sha256 HEX]
-#                      [--wifi-country CC] [--hostname NAME]
+#                      [--wifi-country CC] [--hostname NAME] [--build-label LABEL]
+#
+# --build-label LABEL (1 to 16 of A-Z a-z 0-9 . _ -) marks a test image: the
+# file is link705-<VERSION>-<LABEL>.img.xz, and the version the card shows at
+# the foot of its pages is <VERSION>+<LABEL> (the pages show only letters,
+# digits and . _ + -, so no space or parenthesis). The workflow gives the
+# commit's first 7 hex digits in a private repository. A release build does not
+# use it: without the option the file name and the version are those of VERSION.
+#
+# --hostname NAME (default link705) is the system's host name, which is only
+# the name the card gives the router: once installed, the card answers at
+# link705.local, or at <bridge name>.local once the bridge has a name,
+# whatever NAME is.
 #
 # Builds the Link705 SD card image: the stock Raspberry Pi OS Lite (64-bit)
 # image from downloads.raspberrypi.com, with scripts/install-card.sh run inside
@@ -19,10 +31,11 @@
 # boot and Raspberry Pi Imager's settings (user, SSH key, Wi-Fi, country) can
 # do their work; link705-firstboot then makes the card read-only and restarts
 # it (image/link705-firstboot.sh). Its login is pi / raspberry with SSH on,
-# unless a user is set in Imager (see link705-firstboot.sh). The image
+# unless a user is set in Imager (see link705-firstboot.sh; Imager 2 offers
+# no customisation for an image picked with "Use custom"). The image
 # contains no qFT8: qFT8 is installed from the card's qFT8 page.
 #
-# Writes <out>/link705-<VERSION>.img.xz and <out>/SHA256SUMS with its
+# Writes <out>/link705-<VERSION>[-<LABEL>].img.xz and <out>/SHA256SUMS with its
 # checksum. (The name leaves out Raspberry Pi OS on purpose: the file must
 # not be mistaken for the stock image.) The downloaded image is kept in <work> and reused if its checksum
 # still matches.
@@ -36,13 +49,17 @@ src=$(cd "$here/.." && pwd)
 
 out="$src/dist"; work="$src/.image-work"
 release=$RPIOS_RELEASE; sha256=$RPIOS_SHA256; release_given=no; sha_given=no
-wifi_country=US; host_name=link705
+wifi_country=US; host_name=link705; build_label=''
 # Room added to the system partition for the packages install-card.sh adds.
 # The card grows to the whole SD card at its first boot anyway.
 GROW=1G
 
 usage() {
-  echo "usage: build-image.sh [--out DIR] [--work DIR] [--release YYYY-MM-DD --sha256 HEX] [--wifi-country CC] [--hostname NAME]" >&2
+  echo "usage: build-image.sh [--out DIR] [--work DIR] [--release YYYY-MM-DD --sha256 HEX] [--wifi-country CC] [--hostname NAME] [--build-label LABEL]" >&2
+  echo "  --hostname NAME: the name the card gives the router (default link705); the card answers at" >&2
+  echo "  link705.local, or <bridge name>.local once the bridge has a name, whatever NAME is" >&2
+  echo "  --build-label LABEL: marks a test image (1 to 16 of A-Z a-z 0-9 . _ -): the file is link705-<VERSION>-<LABEL>.img.xz" >&2
+  echo "  and the card's version is <VERSION>+<LABEL>; a release build does not use it" >&2
   exit 2
 }
 refuse() { echo "build-image: $1" >&2; exit 2; }
@@ -58,6 +75,7 @@ while [ $# -gt 0 ]; do
     --sha256) sha256=$2; sha_given=yes ;;
     --wifi-country) wifi_country=$2 ;;
     --hostname) host_name=$2 ;;
+    --build-label) build_label=$2 ;;
     *) usage ;;
   esac
   shift 2
@@ -69,6 +87,22 @@ case "$release" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) refuse "--r
 [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || refuse "--sha256 is not 64 lower-case hexadecimal digits"
 [[ "$wifi_country" =~ ^[A-Z]{2}$ ]] || refuse "--wifi-country is not two capital letters (ISO 3166, e.g. US, DE, GB): $wifi_country"
 [[ "$host_name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || refuse "--hostname is not a valid host name: $host_name"
+# The rule of the pages for the version at the foot (CARD_VERSION_RE in
+# web/link705web/app.py): the card's version must match it or nothing is shown.
+# scripts/build-image_test.sh fails if the two differ.
+page_version_re='^[A-Za-z0-9._+-]{1,24}$'
+# matches STRING REGEX: in the C locale, so that A-Z is only the capital
+# letters, and as a whole (not line by line: a newline never matches).
+matches() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+version=$(tr -d '[:space:]' < "$src/VERSION" 2>/dev/null) || version=''
+card_version=$version
+if [ -n "$build_label" ]; then
+  matches "$build_label" '^[A-Za-z0-9._-]{1,16}$' ||
+    { echo "build-image: --build-label is not 1 to 16 of A-Z a-z 0-9 . _ -" >&2; usage; }
+  card_version="$version+$build_label"
+  matches "$card_version" "$page_version_re" ||
+    refuse "the card's version $card_version would not be shown by the pages (1 to 24 of A-Z a-z 0-9 . _ + -): use a shorter label"
+fi
 
 [ "$(uname -s)" = Linux ] || die "runs on Linux only"
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo $0)"
@@ -78,12 +112,12 @@ done
 for f in VERSION bin/linux-arm64/link705d bin/linux-arm64/benchprobe scripts/install-card.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing (run make build first)"
 done
-version=$(tr -d '[:space:]' < "$src/VERSION")
 commit=$(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 
 base="$release-raspios-trixie-arm64-lite"
 url="https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-$release/$base.img.xz"
 name="link705-$version"
+[ -z "$build_label" ] || name="$name-$build_label"
 img="$work/$name.img"
 mnt="$work/mnt"
 mkdir -p "$work" "$out"
@@ -156,7 +190,7 @@ cp -a "$mnt/etc/machine-id" "$work/machine-id.stock" 2>/dev/null || :
 printf '#!/bin/sh\nexit 101\n' > "$mnt/usr/sbin/policy-rc.d"
 chmod 755 "$mnt/usr/sbin/policy-rc.d"
 
-say "installing Link705 $version ($commit) with scripts/install-card.sh --no-live"
+say "installing Link705 $card_version ($commit) with scripts/install-card.sh --no-live"
 stage=/var/tmp/link705-install
 rm -rf "$mnt$stage"
 mkdir -p "$mnt$stage/bin" "$mnt$stage/web" "$mnt$stage/scripts"
@@ -164,7 +198,11 @@ cp -a "$src"/bin/linux-arm64/. "$mnt$stage/bin/"
 cp -a "$src/deploy" "$mnt$stage/deploy"
 cp -a "$src/web/link705web" "$mnt$stage/web/link705web"
 find "$mnt$stage/web" \( -name __pycache__ -o -name .pytest_cache \) -prune -exec rm -rf {} +
-cp -a "$src/VERSION" "$mnt$stage/VERSION"
+if [ -n "$build_label" ]; then
+  printf '%s\n' "$card_version" > "$mnt$stage/VERSION"
+else
+  cp -a "$src/VERSION" "$mnt$stage/VERSION"
+fi
 for f in install-card.sh install-qft8.sh bridge-env-update.sh watch-cat.sh; do
   cp -a "$src/scripts/$f" "$mnt$stage/scripts/$f"
 done
@@ -220,7 +258,7 @@ else
 fi
 
 say "tidying up"
-printf '%s\n' "link705=$version" "commit=$commit" "raspios=$release" \
+printf '%s\n' "link705=$card_version" "commit=$commit" "raspios=$release" \
   "wifi_country=$wifi_country" "built=$(date -u +%Y-%m-%dT%H:%MZ)" > "$mnt/usr/local/share/link705/image-info"
 chmod 644 "$mnt/usr/local/share/link705/image-info"
 rm -rf "$mnt$stage" "$mnt/usr/sbin/policy-rc.d"

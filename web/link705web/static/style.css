@@ -111,8 +111,21 @@ hr { border: 0; border-top: 1px solid #dbe7f1; margin: 14px 0 4px; }
 .levels td { padding: 6px 4px; border-top: 1px solid #dbe7f1; vertical-align: middle; overflow-wrap: anywhere; }
 .levels input[type=number] { width: 4.4em; border: 1px solid #8fa9c0; border-radius: 6px; padding: 6px 7px;
   background: #fff; color: #14263a; font: inherit; font-size: 14.5px; }
-.levels .check { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; white-space: nowrap; }
+.levels .check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .levels .check input { width: 20px; height: 20px; margin: 0; }
+/* A line of a control: the field and its switch stay together; the note
+   beside them (which way the sound goes) may wrap on a narrow screen. */
+.levels .line { display: grid; grid-template-columns: 64px 46px 1fr; align-items: center; column-gap: 4px; }
+.levels .line + .line { margin-top: 6px; }
+.levels .line input[type=number] { grid-column: 1; }
+.levels .line .check { grid-column: 2; }
+/* A line with only a switch: the box stands where the fields start. */
+.levels .line .check:first-child { grid-column: 1; }
+.levels .line .sub { grid-column: 3; margin: 0; font-size: 12px; color: #51647a; line-height: 1.25; }
+/* Too narrow for the note beside them: it goes under the field and its switch. */
+@media (max-width: 360px) {
+  .levels .line .sub { grid-column: 1 / -1; margin-top: 2px; }
+}
 
 /* The qFT8 page while qFT8 is downloaded, installed or removed: a bar as wide
    as its box, and how far beside it. */

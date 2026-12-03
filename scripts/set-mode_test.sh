@@ -22,7 +22,13 @@ fake flock 'case "$*" in *" 8") [ -e '"$tmp"'/radio-busy ] && exit 1 ;; esac; ex
 fake mount '[ -e '"$tmp"'/mount-slow ] && case "$*" in *remount,rw*) trap "" TERM; sleep 2 ;; esac; case "$*" in *remount,rw*) echo rw > '"$tmp"'/opts ;; *remount,ro*) [ -e '"$tmp"'/ro-fails ] && exit 1; echo ro > '"$tmp"'/opts ;; esac'
 fake findmnt "cat $tmp/opts"
 printf '#!/bin/sh\necho "bridge-precheck" >> "%s/calls"\nif [ -e "%s/precheck-fails" ]; then echo "bridge-precheck: no CAT device" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/bridge-precheck"
-chmod 0755 "$tmp/bin/"* "$tmp/lib/bridge-precheck"
+# The return to receive after a stop goes through card-lib's radio_rx:
+# timeout and runuser pass the command on; bridge-radio logs itself with the
+# RX command it was given.
+printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$tmp/bin/timeout"
+printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$tmp/bin/runuser"
+printf '#!/bin/sh\necho "bridge-radio $* $QFT8_RX_COMMAND" >> "%s/calls"\n' "$tmp" > "$tmp/lib/bridge-radio"
+chmod 0755 "$tmp/bin/"* "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$tmp/root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
 reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
 calls() { tr '\n' '|' < "$tmp/calls"; }
@@ -45,6 +51,39 @@ run set-mode standby || fail "standby: exit $?"
 want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|flock 9|sync |mount -o remount,ro /|'
 [ "$(calls)" = "$want" ] || fail "standby: calls were: $(calls)"
 ok "standby: both off with the card open, then closed"
+
+# With the settings naming an RX command: in emulator and standby, the radio
+# is returned to receive once the stops have returned (the bridge unit's own
+# after-stop step is the first; this one finds the port free): in emulator
+# right after the bridge's stop, in standby right after the second stop, the
+# emulator's. Not in bridge.
+mkdir -p "$tmp/root/etc/link705"
+for m in emulator standby; do
+  reset
+  printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/x\nQFT8_CAT_BAUD=38400\nQFT8_RX_COMMAND=RX;\n' > "$tmp/root/etc/link705/qft8-bridge.env"
+  run set-mode "$m" || fail "RX after the stop, $m: exit $?: $(cat "$tmp/err")"
+  # emulator: after the bridge's stop, before the emulator is enabled;
+  # standby: after both stops, so the port is free whichever held it.
+  last='systemctl disable --now qft8-bridge'
+  [ "$m" = standby ] && last='systemctl disable --now link705d'
+  stop=$(grep -n -x "$last" "$tmp/calls" | cut -d: -f1)
+  rx=$(grep -n -x 'bridge-radio rx RX;' "$tmp/calls" | cut -d: -f1)
+  [ -n "$stop" ] && [ -n "$rx" ] || fail "RX after the stop, $m: calls were: $(calls)"
+  [ "$rx" -eq $((stop + 1)) ] || fail "RX after the stop, $m: not right after $last: $(calls)"
+  [ "$(grep -c '^bridge-radio' "$tmp/calls")" -eq 1 ] || fail "RX after the stop, $m: sent more than once: $(calls)"
+done
+reset
+printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/x\nQFT8_CAT_BAUD=38400\nQFT8_RX_COMMAND=RX;\n' > "$tmp/root/etc/link705/qft8-bridge.env"
+run set-mode bridge || fail "RX, bridge: exit $?: $(cat "$tmp/err")"
+grep -q '^bridge-radio' "$tmp/calls" && fail "RX, bridge: the radio was sent RX: $(calls)"
+for m in emulator standby; do
+  reset
+  printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/x\nQFT8_CAT_BAUD=38400\nQFT8_RX_COMMAND=\n' > "$tmp/root/etc/link705/qft8-bridge.env"
+  run set-mode "$m" || fail "no RX command, $m: exit $?"
+  grep -q '^bridge-radio' "$tmp/calls" && fail "no RX command, $m: something was sent: $(calls)"
+done
+rm -f "$tmp/root/etc/link705/qft8-bridge.env"
+ok "emulator returns the radio to receive right after the bridge's stop, standby right after both stops; bridge does not; with no RX command nothing is sent"
 
 for m in bridge emulator; do
   reset; : > "$tmp/rf-fails"

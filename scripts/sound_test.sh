@@ -14,7 +14,7 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
 
 root="$tmp/root"; etc="$root/etc/link705"; envfile="$etc/qft8-bridge.env"
-mkdir -p "$tmp/bin" "$tmp/lib"
+mkdir -p "$tmp/bin" "$tmp/lib" "$etc"
 cp "$repo/deploy/helpers/card-lib.sh" "$tmp/lib/card-lib.sh"
 
 # log <name>: the line a fake writes for its call.
@@ -147,6 +147,14 @@ control 10 Capture 1 "'Capture',1" '  Capabilities: cvolume cswitch' '  Capture 
   '  Limits: Capture 0 - 31' '  Front Left: Capture 31 [100%] [12.00dB] [on]' '  Front Right: Capture 31 [100%] [12.00dB] [on]'
 # A USB card whose ALSA id breaks the rule is not listed.
 card 11 'bad id!' usb 1-1.5 'Bad'
+# A card whose Speaker amixer lists but cannot show (its sget fails): Mic
+# beside it is unsure (a monitor, or the card's way out), so not marked as
+# a monitor: the page shows its playback for the owner to set.
+card 12 Partial usb 1-1.6 'Partial'
+printf "Simple mixer control 'Speaker',0\n" >> "$tmp/mixer/12/scontrols"
+control 12 Mic 0 "'Mic',0" \
+  '  Capabilities: pvolume pvolume-joined cvolume cvolume-joined pswitch pswitch-joined cswitch cswitch-joined' \
+  '  Mono: Playback 0 [0%] [0.00dB] [off] Capture 16 [100%] [23.81dB] [on]'
 
 reset() {
   rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}/store-fails" "${tmp:?}/radio-busy" "${tmp:?}/out" "${tmp:?}/err"
@@ -173,27 +181,30 @@ got = json.load(open(sys.argv[1]))
 want = [
     {"card": "Device", "name": "USB PnP Sound Device", "usbid": "0d8c:013c", "port": "1-1.2", "controls": [
         {"name": "Speaker", "index": 0, "playback": 100, "capture": None,
-         "playback_switch": True, "capture_switch": None},
+         "playback_switch": True, "capture_switch": None, "monitor": False},
         {"name": "Mic", "index": 0, "playback": 0, "capture": 100,
-         "playback_switch": False, "capture_switch": True},
+         "playback_switch": False, "capture_switch": True, "monitor": True},
         {"name": "Auto Gain Control", "index": 0, "playback": None, "capture": None,
-         "playback_switch": True, "capture_switch": None}]},
+         "playback_switch": True, "capture_switch": None, "monitor": False}]},
     {"card": "Headset", "name": "Headset Pro[31m " + "x" * 48, "usbid": "0d8c:013c", "port": "1-1.3", "controls": [
         {"name": "$(touch pwned2)", "index": 0, "playback": None, "capture": 20,
-         "playback_switch": None, "capture_switch": None},
+         "playback_switch": None, "capture_switch": None, "monitor": False},
         {"name": "Line 'In'", "index": 2, "playback": None, "capture": 56,
-         "playback_switch": None, "capture_switch": False},
+         "playback_switch": None, "capture_switch": False, "monitor": False},
         {"name": "Master", "index": 0, "playback": None, "capture": None,
-         "playback_switch": None, "capture_switch": None}]},
+         "playback_switch": None, "capture_switch": None, "monitor": False}]},
     {"card": "Ten", "name": "Ten", "usbid": "0d8c:013c", "port": "1-1.4", "controls": [
         {"name": "Capture", "index": 1, "playback": None, "capture": 100,
-         "playback_switch": None, "capture_switch": True}]},
+         "playback_switch": None, "capture_switch": True, "monitor": False}]},
+    {"card": "Partial", "name": "Partial", "usbid": "0d8c:013c", "port": "1-1.6", "controls": [
+        {"name": "Mic", "index": 0, "playback": 0, "capture": 100,
+         "playback_switch": False, "capture_switch": True, "monitor": False}]},
 ]
 if got != want:
     print(json.dumps(got, indent=1))
     sys.exit(1)
 EOF
-ok "list: each USB card in card-number order, its name, usbid and port, each control's first-channel levels and switches, null for what it has not"
+ok "list: each USB card in card-number order, its name, usbid and port, each control's first-channel levels and switches, null for what it has not, and whether its playback side is the monitor (card-lib's sound_roles: Mic beside Speaker, not Mic on a card a control of which cannot be read)"
 grep -q -e '^amixer \[-c\] \[0\]' "$tmp/calls" && fail "list: the HDMI card was asked about"
 ok "list: a sound card that is not USB is not looked at"
 [ -e "$tmp/a-folder-with-a-long-name-so-the-control-name-is-too-long/pwned" ] || [ -e "$tmp/pwned2" ] && fail "list: a control name was run"
@@ -308,6 +319,50 @@ run set Device
 [ "$rc" -eq 1 ] || fail "set, lock held: exit $rc"
 nothing_done "set, lock held"
 ok "set: with the radio lock held by another action, exit 1 and nothing set"
+
+# --- the card's saved file ---
+saved="$etc/sound-saved"
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+reset; rm -f "$saved"
+lines 'Mic|0|capture|50'
+run set Device
+[ "$rc" -eq 0 ] || fail "saved: exit $rc: $(cat "$tmp/err")"
+[ "$(cat "$saved")" = Device ] || fail "saved: the file holds $(cat "$saved" 2>&1)"
+[ "$(mode_of "$saved")" = 644 ] || fail "saved: mode $(mode_of "$saved")"
+ok "set: the card's id is added to /etc/link705/sound-saved (mode 0644), so the defaults no longer touch it"
+
+reset
+run set Device
+[ "$(cat "$saved")" = Device ] || fail "saved twice: the file holds $(cat "$saved")"
+lines "Line 'In'|2|capture|5"
+reset; run set Headset
+[ "$(cat "$saved")" = $'Device\nHeadset' ] || fail "a second card: the file holds $(cat "$saved")"
+printf 'Device\nnot an id!' > "$saved"
+reset; run set Headset
+[ "$rc" -eq 0 ] && [ "$(cat "$saved")" = $'Device\nnot an id!\nHeadset' ] || fail "a file without a final line break: exit $rc, holds $(cat "$saved")"
+ok "set: an id saved twice is one line; another card's id is added after it; the other lines are kept, a missing final line break added"
+
+reset; printf 'Device\n' > "$saved"; ls -i "$saved" | awk '{print $1}' > "$tmp/inode"
+lines 'Mic|0|capture|50'
+run set Device
+[ "$(ls -i "$saved" | awk '{print $1}')" = "$(cat "$tmp/inode")" ] || fail "an id already saved: the file was rewritten"
+ok "set: a file that already holds the id is not rewritten"
+
+reset; rm -f "$saved"; : > "$tmp/store-fails"
+run set Device
+[ "$rc" -eq 1 ] || fail "store fails, saved: exit $rc"
+[ ! -e "$saved" ] || fail "store fails: the id was saved: $(cat "$saved")"
+ok "set: when the store fails the id is not added"
+
+reset; rm -f "$saved"
+# The id is written with the card open: a chmod first on PATH sees the card's state.
+printf '#!/bin/sh\necho "chmod with the card $(cat "%s/opts")" >> "%s/calls"\nexec /bin/chmod "$@"\n' "$tmp" "$tmp" > "$tmp/bin/chmod"
+/bin/chmod 0755 "$tmp/bin/chmod"
+run set Device
+rm -f "$tmp/bin/chmod"
+grep -q -x 'chmod with the card rw' "$tmp/calls" || fail "saved: not written with the card open: $(calls)"
+grep -q -x 'chmod with the card ro' "$tmp/calls" && fail "saved: written with the card closed: $(calls)"
+ok "set: the id is written atomically with the card open"
 
 # --- the bridge's own levels handed over ---
 mkdir -p "$etc"

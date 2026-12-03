@@ -20,7 +20,13 @@
 # a card that is already read-only, and keeps settings, saved networks and
 # qFT8. A read-only card is writable for the run and read-only again after.
 # Reboot afterwards: a fresh card is read-only from the next boot.
+#
+# Everything is in main(), called on the last line: bash reads a piped script
+# as it runs it, and a command that reads standard input would otherwise eat
+# the rest of the script.
 set -euo pipefail
+
+main() {
 REPO_URL=https://github.com/AC8L/Link705.git
 REF=${LINK705_REF:-main}
 # On the card's disk, not in /var/tmp: on a read-only card that is 200 MB of
@@ -37,32 +43,45 @@ say() { echo "== $*"; }
   echo "install: note: tested on Raspberry Pi OS based on Debian 13 (trixie); this is ${PRETTY_NAME:-unknown}" >&2
 for t in curl python3 tar sha256sum findmnt; do command -v "$t" >/dev/null || die "$t is missing"; done
 
+work=$cache/work
+held=no
+finish() {
+  rm -rf "$work"
+  if [ "$held" = yes ]; then card_close || echo "install: the card could NOT be made read-only again; it stays writable until the next reboot" >&2; fi
+}
+# The traps come first: a signal during the open must still end in card_close.
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
 # A card that is already Link705's and read-only: hold it writable for the
 # run with its own card_open, as its helpers do; card_close at the end puts
-# it back as it was found. install-card.sh's own hold nests inside this one.
-held=no
+# it back as it was found. install-card.sh's own hold nests inside this one;
+# LINK705_OUTER_HOLD=1 tells it that the hold left at its end is this one,
+# so it does not warn about a helper still using the card.
 case ",$(findmnt -no OPTIONS / 2>/dev/null)," in
   *,ro,*)
     lib=/usr/local/lib/link705/card-lib.sh
     [ -r "$lib" ] || die "/ is read-only and this is not a Link705 card; make it writable first"
     . "$lib"
-    card_open || die "cannot make the card writable"
+    # Raised before the open: card_open counts its hold first and takes it
+    # back if the open fails, so card_close is then right either way.
     held=yes
+    card_open || die "cannot make the card writable"
+    export LINK705_OUTER_HOLD=1
     echo "The card was read-only: writable for this run."
     ;;
 esac
-work=$cache/work
-finish() {
-  rm -rf "$work"
-  if [ "$held" = yes ]; then card_close || echo "install: the card could NOT be made read-only again; it stays writable until the next reboot" >&2; fi
-}
-trap finish EXIT
 rm -rf "$work"; mkdir -p "$work"
 
 # The source: this clone, or a fresh one.
+# Inside main(), the script's own file is BASH_SOURCE[1] (the line that
+# called main); piped into bash there is none ([0] is then the word "main").
 src=''
-if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
-  src=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+self=${BASH_SOURCE[1]:-}
+if [ -n "$self" ] && [ -f "$self" ]; then
+  src=$(cd "$(dirname "$self")" && pwd)
   [ -f "$src/scripts/install-card.sh" ] && [ -f "$src/go.mod" ] || src=''
 fi
 if [ -n "$src" ]; then
@@ -134,3 +153,6 @@ fi
 echo "Then open the card's pages: on its own Wi-Fi network Link-705 at http://10.42.0.1;"
 echo "on this network at http://link705.local, or <bridge name>.local once the bridge is given a name"
 echo "(the Main page shows the address that works)."
+}
+
+main "$@"

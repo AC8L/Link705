@@ -34,7 +34,7 @@ chmod 0755 "$tmp/bin/"*
 
 # Every LINK705_* name any script uses, and any in this environment.
 names=$( { grep -h -o -E 'LINK705_[A-Z_]+' "$helpers"/* "$repo/deploy/remount.sh" "$repo/scripts/install-card.sh" \
-    "$repo"/deploy/qft8-bridge-*.sh "$repo/deploy/bridge-name.sh" "$repo/deploy/mdns-name.sh"
+    "$repo"/deploy/qft8-bridge-*.sh "$repo/deploy/bridge-name-default.sh" "$repo/deploy/mdns-name.sh"
   env | sed -n 's/^\(LINK705_[A-Z_]*\)=.*/\1/p'; } | LC_ALL=C sort -u)
 unset_args=()
 for n in $names; do unset_args+=(-u "$n"); done
@@ -111,7 +111,7 @@ QFT8_AMIXER="$tmp/bin/amixer" bare 0 "$repo/deploy/qft8-bridge-levels.sh"
 bare 2 "$repo/deploy/qft8-bridge-radio.sh" bogus
 QFT8_BENCHPROBE="$tmp/bin/benchprobe" QFT8_AMIXER="$tmp/bin/amixer" bare 0 "$repo/deploy/qft8-bridge-radio.sh" rx
 grep -q -E '^benchprobe' "$tmp/calls" && fail "bridge-radio rx with no settings sent something: $(tr '\n' '|' < "$tmp/calls")"
-bare 0 "$repo/deploy/bridge-name.sh"
+bare 0 "$repo/deploy/bridge-name-default.sh"
 grep -q -x 'link705' "$tmp/out" || fail "bridge-name-default with no LINK705_* set printed: $(cat "$tmp/out")"
 ok "bridge-levels, bridge-radio and bridge-name-default with no LINK705_* set: no unbound variable"
 
@@ -142,7 +142,7 @@ check_source() {
 checked=''
 for f in "$helpers"/*.sh "$repo/deploy/remount.sh" "$repo/deploy/qft8-bridge-precheck.sh" \
   "$repo/deploy/qft8-bridge-run.sh" "$repo/deploy/qft8-bridge-levels.sh" "$repo/deploy/qft8-bridge-radio.sh" \
-  "$repo/deploy/bridge-name.sh" "$repo/deploy/mdns-name.sh" \
+  "$repo/deploy/bridge-name-default.sh" "$repo/deploy/mdns-name.sh" \
   "$repo/scripts/install-card.sh"; do
   check_source "$f"
   checked="$checked $(basename "$f")"

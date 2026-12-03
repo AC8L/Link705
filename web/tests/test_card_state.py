@@ -970,7 +970,7 @@ def test_empty_bridge_name_gives_the_cards_own(card):
 
 # The card's own name is link705 on every card, whatever the board's serial
 # number or /proc/cpuinfo hold, from card-state and from the shell's
-# bridge-name-default (deploy/bridge-name.sh) alike.
+# bridge-name-default (deploy/bridge-name-default.sh) alike.
 CPUINFO = ("processor\t: 0\nBogoMIPS\t: 38.40\n\nHardware\t: BCM2835\nRevision\t: 902120\n"
            "Serial\t\t: %s\nModel\t\t: Raspberry Pi Zero 2 W Rev 1.0\n")
 
@@ -990,7 +990,7 @@ def test_the_cards_own_name_is_link705_whatever_the_serial_files_hold(card, seri
     if cpuinfo is not None:
         write(card.root / "proc/cpuinfo", cpuinfo)
     assert card.run()["bridge"]["name_own"] == "link705"
-    r = subprocess.run(["bash", str(REPO / "deploy" / "bridge-name.sh")], capture_output=True, text=True,
+    r = subprocess.run(["bash", str(REPO / "deploy" / "bridge-name-default.sh")], capture_output=True, text=True,
                        env={"PATH": "/usr/bin:/bin", "LINK705_ROOT": str(card.root)}, timeout=30)
     assert (r.returncode, r.stdout, r.stderr) == (0, "link705\n", "")
 
@@ -1185,3 +1185,36 @@ def test_a_32_character_bridge_name_is_the_intended_name(card):
     write(card.root / "etc/link705/qft8-bridge.env", "QFT8_BRIDGE_NAME=%s\n" % name)
     card.state("busctl.out", 's "link705.local"\n')
     assert card.run()["hosts"] == ["link705.local", name.lower() + ".local"]
+
+
+def test_the_marker_the_first_boot_writes_is_what_card_state_reads(card, tmp_path):
+    """image/link705-firstboot.sh's own printf line, run with a getent that
+    answers a made-up hash, writes a marker that card-state accepts against a
+    shadow line holding that hash."""
+    fb = (REPO / "image" / "link705-firstboot.sh").read_text()
+    lines = [l.strip() for l in fb.splitlines() if l.strip().startswith("printf 'user=")]
+    assert len(lines) == 1, lines
+    cmd, sep, target = lines[0].rpartition(" > ")
+    assert sep and target == "/etc/link705/default-login"
+    bin_dir = tmp_path / "fb-bin"
+    bin_dir.mkdir()
+    getent = bin_dir / "getent"
+    getent.write_text("#!/bin/sh\n[ \"$*\" = \"shadow pi\" ] && echo 'pi:%s:19000:0:99999:7:::'\n" % MADE_UP_HASH)
+    getent.chmod(0o755)
+    out = subprocess.run(["sh", "-c", cmd], capture_output=True, check=True,
+                         env={"PATH": "%s:%s" % (bin_dir, os.environ["PATH"])}).stdout
+    login_files(card, out, SHADOW)
+    s = run_login(card)
+    assert s["default_login"] is True and s["default_login_user"] == "pi"
+
+
+@pytest.mark.parametrize("body", ["QFT8_BRIDGE_NAME=shack\r\n", "QFT8_TX_VOLUME=10\r\nQFT8_BRIDGE_NAME=shack\r\n"])
+def test_carriage_returns_are_read_alike_for_the_name_and_the_address(card, body):
+    """A hand-edited settings file with CR LF line ends: the name the page
+    shows and the address mdns-name asks for are read the same way (line feeds
+    only), so the page does not show a name the address does not follow."""
+    write(card.root / "etc/link705/qft8-bridge.env", body)
+    card.state("busctl.out", 's "link705.local"\n')
+    s = card.run()
+    assert s["bridge"]["name"] == "shack\r"
+    assert "shack.local" not in s["hosts"]

@@ -86,7 +86,7 @@ def test_the_repositorys_version_passes_the_programs_check():
     from link705web.app import CARD_VERSION_RE
     first = (REPO / "VERSION").read_bytes().split(b"\n")[0].decode("ascii")
     assert CARD_VERSION_RE.fullmatch(first), first
-    assert first == "1.0-Beta1"
+    assert first == "1.0-Beta2"
 
 
 def test_the_callsign_and_year_are_constants_of_the_program():
@@ -131,6 +131,8 @@ def test_every_error_answer_carries_the_strip(card, tmp_path):
     strip_only(client.get("/bad"), 400)
     strip_only(client.get("/", headers={"Host": "evil.example"}), 403)
     strip_only(client.open("DELETE", "/mode"), 405)
+    # A form field above Flask's MAX_FORM_MEMORY_SIZE (500 000 bytes).
+    strip_only(client.post("/bridge-name", data={"name": "x" * 600_000}, content_type="multipart/form-data"), 413)
     strip_only(app_with(card, f).post("/factory-reset"), 200)
     card.results["factory_reset"] = __import__("link705web.card", fromlist=["Result"]).Result(True, "", "")
     strip_only(app_with(card, f).post("/factory-reset", data={"confirm": "yes", "word": "RESET"}), 200)

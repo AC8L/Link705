@@ -39,13 +39,24 @@ _card_is_ro() {
   return 1
 }
 
+# _card_mount <options> <path>: mount -o <options> <path>, with what it prints
+# held back. Everything mount prints on success is held back (when run from a
+# terminal it may add a hint that fstab is newer than systemd's copy). Returns
+# mount's exit; what it printed goes to stderr only when it failed.
+_card_mount() {
+  local out rc
+  out=$(mount -o "$1" "$2" 2>&1 </dev/null) && rc=0 || rc=$?
+  [ "$rc" -eq 0 ] || [ -z "$out" ] || printf '%s\n' "$out" >&2
+  return "$rc"
+}
+
 _card_open_locked() {
   local n rc; n=$(_card_users)
   if [ "$n" -eq 0 ]; then
     _card_is_ro; rc=$?
     case $rc in
       0)
-        mount -o remount,rw / || { echo "card: cannot make the card writable" >&2; return 1; }
+        _card_mount remount,rw / || { echo "card: cannot make the card writable" >&2; return 1; }
         echo ro > "$LINK705_RUN/card.was" ;;
       1)
         # Writable with nobody using it. If an earlier close could not put the
@@ -68,7 +79,7 @@ _card_close_locked() {
   [ "$n" -eq 0 ] || return 0
   sync
   if [ "$(cat "$LINK705_RUN/card.was" 2>/dev/null)" = ro ]; then
-    mount -o remount,ro / || {
+    _card_mount remount,ro / || {
       echo "card: could not make the card read-only again; it stays writable" >&2
       return 1
     }
@@ -182,6 +193,83 @@ mixer_spec() {
   esac
 }
 
+# sound_roles: what each simple mixer control of one sound card is, for the
+# card's default levels (bridge-levels) and the Sound page (sound list): the
+# one place this is decided. sound_roles full|partial: full when every
+# control the card lists was read (its name could be given to amixer, its
+# sget answered, with a Capabilities line, and no control listed twice),
+# partial (or any other word, or none) when one was not. Reads one line per control on standard input,
+# the words of its Capabilities line as amixer prints them, a tab, its name;
+# prints one word per control, in the same order:
+#   agc      its name is Auto Gain Control or AGC (the whole name, any letter
+#            case): never anything else, whatever sides it has
+#   none     no level of any kind (no pvolume, no cvolume): switches only, a
+#            common volume, an enumerated control. Never set, never an
+#            output for the rule of monitor below, never a monitor: a
+#            playback switch alone (Loopback) switched on would be just the
+#            monitor this card does without.
+# The rest have at least one level. A side is a level or a switch:
+#   output   a playback side (pvolume or pswitch) and no capture side
+#   input    a capture side (cvolume or cswitch, an exclusive one too) and no
+#            playback side
+#   monitor  both sides: an input whose playback side is the monitor (it
+#            feeds the radio's receive sound back into the transmit sound),
+#            when the card has at least one output with a playback level
+#   both     both sides, on a card with no such output: its playback side is
+#            an output, its capture side an input, and nothing is a monitor.
+#            ALSA joins a device's "X Playback Volume" and "X Capture Volume"
+#            into one simple control when both carry the same name (PCM on a
+#            codec whose two paths are both named PCM): there the playback
+#            side is the card's only way out, and switching it off would
+#            silence the transmitter.
+#   unsure   both sides, on a card not read in full: monitor and both are
+#            decided by whether the card has another output with a level,
+#            and an output that could not be read may be just that. Neither
+#            guess is safe: taken for both, a monitor goes to 100 % and the
+#            radio's receive sound into the transmission; taken for a
+#            monitor, a codec's only way out goes to 0 % and off and the
+#            radio gets no power. Its playback side is never changed (and
+#            the page shows it, for the owner to set); its capture side is
+#            an input.
+sound_roles() {
+  local caps name p c out=no k full=no
+  [ "${1:-}" != full ] || full=yes
+  local -a kinds=()
+  while IFS=$'\t' read -r caps name || [ -n "$caps$name" ]; do
+    caps=" $caps "
+    p=no c=no
+    case "$caps" in *" pvolume "*|*" pswitch "*) p=yes ;; esac
+    case "$caps" in *" cvolume "*|*" cswitch "*) c=yes ;; esac
+    if _sound_is_agc "$name"; then kinds+=(agc)
+    elif case "$caps" in *" pvolume "*|*" cvolume "*) false ;; *) true ;; esac; then kinds+=(none)
+    elif [ "$p" = yes ] && [ "$c" = no ]; then
+      kinds+=(output)
+      out=yes
+    elif [ "$c" = yes ] && [ "$p" = no ]; then kinds+=(input)
+    elif [ "$p" = yes ]; then kinds+=(pair)
+    else kinds+=(none)
+    fi
+  done
+  for k in ${kinds[@]+"${kinds[@]}"}; do
+    if [ "$k" = pair ]; then
+      if [ "$full" = no ]; then k=unsure
+      elif [ "$out" = yes ]; then k=monitor
+      else k=both
+      fi
+    fi
+    printf '%s\n' "$k"
+  done
+}
+
+# _sound_is_agc <name>: 0 for Auto Gain Control or AGC, the whole name, any case.
+_sound_is_agc() {
+  local r=1
+  shopt -s nocasematch
+  [[ "$1" == "auto gain control" || "$1" == agc ]] && r=0
+  shopt -u nocasematch
+  return "$r"
+}
+
 # qft8_clear <name>: qFT8 itself off the card, as qft8-fetch remove and
 # factory-reset both do it: the link /opt/qft8/current, every
 # /opt/qft8/qFT8-v*-linux-arm64 and /opt/qft8/*.new, everything in
@@ -258,7 +346,9 @@ _qft8_empty() {
 # QFT8_CAT_DEVICE, QFT8_CAT_BAUD and QFT8_RX_COMMAND (the last line of a key
 # counting; read as text, never sourced). Nothing is sent when the settings
 # name no RX command. At most 20 seconds (and 5 more for a KILL): a radio
-# step that hangs must not hold up the caller. A failure, or the limit, is
+# step that hangs must not hold up the caller. bridge-radio may take up to
+# about 5 seconds of that on a busy port, trying again while it is being
+# closed; the limit still covers it. A failure, or the limit, is
 # said on stderr after "<name>: "; it always returns 0. Not given the lock
 # descriptors 7 and 8.
 radio_rx() {

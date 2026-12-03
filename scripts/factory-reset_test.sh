@@ -88,6 +88,9 @@ EOT
 printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$tmp/bin/timeout"
 printf '#!/bin/sh\necho "runuser $*" >> "%s/calls"\nshift 3\nexec "$@"\n' "$tmp" > "$tmp/bin/runuser"
 printf '#!/bin/sh\necho "bridge-radio $* $QFT8_RX_COMMAND" >> "%s/calls"\n' "$tmp" > "$tmp/lib/bridge-radio"
+# under-clean notes its call with whether the card was writable then, and
+# fails when $tmp/under-fails exists.
+printf '#!/bin/sh\necho "under-clean $* card=$(cat %s/opts)" >> "%s/calls"\n[ -e "%s/under-fails" ] && { echo "under-clean: /var/log/journal: some entries could not be removed" >&2; exit 1; }\necho "under-clean: /var/log: 1 of cloud-init'"'"'s logs removed"\n' "$tmp" "$tmp" "$tmp" > "$tmp/lib/under-clean"
 chmod 0755 "$tmp/bin/"* "$tmp/lib/"*
 export QFT8_STRAY_WAIT=1
 export PATH="$tmp/bin:$PATH"
@@ -171,6 +174,7 @@ dirty() {
   printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/serial/by-id/usb-x\n' >> "$root/etc/link705/qft8-bridge.env"
   echo '{"cat_device": "/dev/serial/by-id/usb-x"}' > "$root/etc/link705/config.json"; chmod 600 "$root/etc/link705/config.json"
   echo 'state.Device {}' > "$root/var/lib/alsa/asound.state"
+  echo Device > "$root/etc/link705/sound-saved"
   printf '[connection]\nid=link705-wifi-0123456789ab\n' > "$conns/link705-0123456789ab.nmconnection"
   printf '[connection]\nid=link705-wifi-ba9876543210\n' > "$conns/link705-ba9876543210.nmconnection"
   cp "$conns/link705-0123456789ab.nmconnection" "$conns/link705-0123456789ab.nmconnection~"
@@ -194,7 +198,8 @@ dirty() {
 }
 reset_run() {
   /bin/rm -rf "$tmp/run" "$tmp/fetch-busy" "$tmp/radio-busy" "$tmp/ro-fails" "$tmp/setmode-fails" "$tmp/setmode-keeps-bridge" \
-    "$tmp/boot-opts" "$tmp/boot-rw-fails" "$tmp/rm-fails" "$tmp/radio-busy-later" "$tmp/radio-n" "$tmp/stray" "$tmp/stray-survives-term" "$tmp/stray-survives-kill"
+    "$tmp/boot-opts" "$tmp/boot-rw-fails" "$tmp/rm-fails" "$tmp/radio-busy-later" "$tmp/radio-n" "$tmp/stray" "$tmp/stray-survives-term" "$tmp/stray-survives-kill" \
+    "$tmp/under-fails"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; echo active > "$tmp/active"
 }
 run() { LINK705_ROOT="$root" LINK705_LIB="$tmp/lib" LINK705_RUN="$tmp/run" bash "$script" "$@" >"$tmp/out" 2>"$tmp/err"; rc=$?; }
@@ -234,7 +239,8 @@ cmp -s "$root/etc/link705/config.json" "$repo/deploy/config.example.json" || fai
 [ "$(mode "$root/etc/link705/qft8-bridge.env")" = 644 ] && [ "$(mode "$root/etc/link705/config.json")" = 640 ] || fail "reset: settings modes $(mode "$root/etc/link705/qft8-bridge.env") $(mode "$root/etc/link705/config.json")"
 grep -q -E "^chown root:root $root/etc/link705/qft8-bridge\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: the settings were not given to root:root: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:link705 $root/etc/link705/config\.json\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: config.json was not given to root:link705: $(grep '^chown' "$tmp/calls")"
-[ "$(grep -c '^chown ' "$tmp/calls")" = 2 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
+grep -q -E "^chown root:root $root/etc/link705/sound-saved\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: sound-saved was not given to root:root: $(grep '^chown' "$tmp/calls")"
+[ "$(grep -c '^chown ' "$tmp/calls")" = 3 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
 grep -q -x 'ssid=76;105;110;107;45;55;48;53;' "$ap" && grep -q -x 'psk=abcdefgh' "$ap" || fail "reset: the card's own network is not Link-705 with abcdefgh: $(cat "$ap")"
 [ "$(cat "$netplan/$wired")" = "$(cat "$tmp/fresh-root/etc/netplan/$wired")" ] || fail "reset: the wired network changed"
 outside_kept reset
@@ -254,6 +260,16 @@ grep -q -x 'factory-reset: 8 files of saved networks removed' "$tmp/out" || fail
 grep -q -i 'home' "$tmp/out" "$tmp/err" && fail "reset: a network's name was printed"
 grep -q -E '^(mount|findmnt) .*/boot' "$tmp/calls" && fail "reset: the boot partition was remounted under a made-up root: $(calls)"
 ok "Imager's seed file and cloud-init's two copies, every file in NetworkManager's directory but the own one (whatever its name), every netplan file with wifis: and half-written settings are gone; user-data, meta-data, cloud-init.disabled and the rest of /var/lib/cloud are kept; no copy of the password is left anywhere; netplan names and the count of network files are said, never a network's name"
+
+[ -f "$root/etc/link705/sound-saved" ] && [ ! -s "$root/etc/link705/sound-saved" ] && [ "$(mode "$root/etc/link705/sound-saved")" = 644 ] ||
+  fail "reset: the saved sound devices are not an empty file, 0644: $(cat "$root/etc/link705/sound-saved" 2>&1)"
+grep -q -x 'factory-reset: stored sound levels removed' "$tmp/out" || fail "reset: no line for the sound step: $(cat "$tmp/out")"
+# An empty list of another mode is made 0644 root:root too.
+fresh_card; dirty; reset_run; : > "$root/etc/link705/sound-saved"; chmod 600 "$root/etc/link705/sound-saved"
+run RESET
+[ "$(mode "$root/etc/link705/sound-saved")" = 644 ] && [ ! -s "$root/etc/link705/sound-saved" ] || fail "reset, an empty sound-saved at 0600: mode $(mode "$root/etc/link705/sound-saved")"
+grep -q -E "^chown root:root $root/etc/link705/sound-saved\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset, an empty sound-saved at 0600: not given to root:root"
+ok "the stored sound levels are removed and the list of devices saved by the owner (sound-saved) is emptied, as a fresh install has it: every USB sound device gets the card's defaults again"
 
 cmp -s "$root/usr/local/share/link705/version" "$tmp/fresh-root/usr/local/share/link705/version" || fail "reset: the card's version file changed"
 ok "the card's version file (/usr/local/share/link705/version) is byte for byte the same after a reset: it is software, not a setting"
@@ -278,6 +294,26 @@ grep -q -E '^(nmcli|systemctl (reload|restart|stop|start|disable|enable))' "$tmp
 grep -q -E '^(rm|mv) .*'"$tmp/outside" "$tmp/calls" && fail "reset: a path outside the card was given to rm or mv"
 grep -q -E '^rm .*link705-ap\.nmconnection$' "$tmp/calls" && fail "reset: the card's own network file was removed: $(grep '^rm' "$tmp/calls")"
 ok "the order: qFT8's lock, standby, the card opened, qFT8, settings and sound removed, Wi-Fi last, the card's own network written, the card closed, then the restart asked for two seconds later (power's way), and nothing after it; no nmcli reload"
+
+# The first boot's files under the in-memory mounts: a step of its own, with
+# the card open, after the sound levels and before the Wi-Fi step.
+[ "$(grep -c '^under-clean' "$tmp/calls")" -eq 1 ] || fail "under-clean: not called once: $(calls)"
+grep -q -x 'under-clean  card=rw' "$tmp/calls" || fail "under-clean: not called with the card open: $(grep '^under-clean' "$tmp/calls")"
+[ "$(line_of '^under-clean')" -gt "$(line_of '^rm .*asound\.state')" ] || fail "under-clean: before the sound levels: $(calls)"
+[ "$(line_of '^under-clean')" -lt "$first_wifi" ] || fail "under-clean: not before the Wi-Fi step: $(calls)"
+grep -q -x 'factory-reset: the first boot.s logs and NetworkManager.s state under the in-memory mounts removed' "$tmp/out" || fail "under-clean: no line for the step: $(cat "$tmp/out")"
+grep -q -x "under-clean: /var/log: 1 of cloud-init's logs removed" "$tmp/out" || fail "under-clean: its count is not shown: $(cat "$tmp/out")"
+ok "the first boot's logs and NetworkManager's state under the in-memory mounts (under-clean): a step of its own, once, with the card open, after the sound levels and before Wi-Fi; its counts and the step's line said"
+
+fresh_card; dirty; reset_run; : > "$tmp/under-fails"
+run RESET
+[ "$rc" -eq 1 ] || fail "under-clean fails: exit $rc"
+grep -q 'factory-reset: failed: .*in-memory mounts' "$tmp/err" || fail "under-clean fails: not said: $(cat "$tmp/err")"
+[ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "under-clean fails: last line: $(tail -n 1 "$tmp/err")"
+[ ! -e "$conns/preconfigured.nmconnection" ] && grep -q -x 'psk=abcdefgh' "$ap" || fail "under-clean fails: the Wi-Fi step was not done"
+[ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "under-clean fails: no restart: $(calls)"
+[ "$(cat "$tmp/opts")" = ro ] || fail "under-clean fails: card left writable"
+ok "under-clean that fails: counted, said, the Wi-Fi step still done, the card closed and restarted"
 
 # The image's first boot records the default login (image/link705-firstboot.sh):
 # a reset keeps users, so it keeps that file too, for the Main page's warning.

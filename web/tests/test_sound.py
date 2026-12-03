@@ -10,12 +10,21 @@ from link705web.card import TIMED_OUT, Result
 from conftest import default_sound
 
 NOTE = ("Playback is the sound going to the radio (the transmit level); capture is the sound "
-        "coming from it. Too much playback distorts the signal on the air: change it with the "
-        "radio on a dummy load. Levels are kept across reboots.")
+        "coming from it. Too much playback distorts the signal on the air. The card's default of "
+        "100 % may be too much for a radio other than the TX-500MP: lower it with the radio on a "
+        "dummy load; where qFT8 can set the device's level itself, qFT8's own transmit level below "
+        "is the one to lower. Saved levels are kept across reboots.")
+DEFAULTS = ("A device whose levels were never saved is set to the card's defaults each time it is "
+            "found: transmit (playback) 100 %, receive (capture) 100 %, Auto Gain Control off. "
+            "Save makes the levels shown the ones kept from then on.")
+MONITOR = ("A device's monitor (the playback level of an input, which feeds the radio's receive "
+           "sound back into the transmit sound) is not used here: the card keeps it off.")
+PLAYBACK_HEAD = "to the radio (transmit)"
+CAPTURE_HEAD = "from the radio (receive)"
 TX_NOTE = ("qFT8 sets the playback level of the sound device it uses to this each time it starts "
            "transmitting, where the device lets it. Where it cannot (the LiNK500MP's sound chip is "
-           "one), the device's own level above is what counts. qFT8's usual is 70; QRP Labs radios "
-           "want 100. Saving restarts the bridge if it is running.")
+           "one), the device's own level above is what counts. The card's default is 100; qFT8's own "
+           "usual is 70. Saving restarts the bridge if it is running.")
 NO_DEVICE = "No USB sound device is plugged in."
 CHANGED = "The sound devices have changed since the page was drawn. Look again."
 BAD_LEVEL = "A level is a whole number from 0 to 100."
@@ -64,7 +73,7 @@ def good_form(**over):
     """The form as the page draws it for the LiNK500MP, with some changes."""
     form = {"card": "Device",
             "c0_name": "Speaker", "c0_index": "0", "c0_playback": "100", "c0_pswitch": "on",
-            "c1_name": "Mic", "c1_index": "0", "c1_playback": "0", "c1_capture": "100",
+            "c1_name": "Mic", "c1_index": "0", "c1_capture": "100",
             "c1_cswitch": "on",
             "c2_name": "Auto Gain Control", "c2_index": "0", "c2_pswitch": "on"}
     form.update(over)
@@ -92,10 +101,113 @@ def test_the_list_is_read_when_the_page_is_drawn(client, card):
 
 # --- the boxes ---
 
+def rows(text):
+    """Each row of the first table: its cells' inner HTML."""
+    table = re.search(r'<table class="levels">(.*?)</table>', text, re.S).group(1)
+    return [re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>', r, re.S)
+            for r in re.findall(r'<tr>(.*?)</tr>', table, re.S)]
+
+
+def test_the_defaults_and_the_monitor_are_explained(client):
+    t = text_of(client.get("/sound"))
+    for said in (NOTE, DEFAULTS, MONITOR):
+        assert said in t, said
+    assert "Keep it" not in t
+    assert t.index(NOTE) < t.index(DEFAULTS) < t.index(MONITOR) < t.index("USB PnP Sound Device")
+    assert "dummy load" in NOTE and "distorts" in NOTE
+
+
+def cell_inputs(cell):
+    return [i.get("name") for i in inputs(cell) if i.get("type") in ("number", "checkbox")]
+
+
+def test_one_column_of_levels_and_a_note_beside_each_level(client):
+    table = rows(page(client.get("/sound")))
+    head, speaker, mic, agc = table
+    assert [h.strip() for h in head] == ["Control", "Level %"]
+    # The two number fields stand in the same cell of their rows.
+    assert 'name="c0_playback"' in speaker[1] and 'name="c1_capture"' in mic[1]
+    assert len(speaker) == len(mic) == len(agc) == 2
+    assert PLAYBACK_HEAD in speaker[1] and CAPTURE_HEAD not in speaker[1]
+    assert CAPTURE_HEAD in mic[1] and PLAYBACK_HEAD not in mic[1]
+    assert PLAYBACK_HEAD not in agc[1] and CAPTURE_HEAD not in agc[1]
+    assert cell_inputs(agc[1]) == ["c2_pswitch"]
+    # The number fields keep the directions in their labels.
+    text = page(client.get("/sound"))
+    assert field(text, "c0_playback")["aria-label"] == "Speaker: Playback %"
+    assert field(text, "c1_capture")["aria-label"] == "Mic: Capture %"
+    assert "<th>Playback %" not in text and "<th>Capture %" not in text
+
+
+def test_a_control_with_both_parts_is_one_row_of_two_lines(client, card):
+    card.sound_value[0]["controls"] = [
+        {"name": "PCM", "index": 0, "playback": 50, "capture": 20,
+         "playback_switch": False, "capture_switch": True, "monitor": False}]
+    text = page(client.get("/sound"))
+    table = rows(text)
+    assert len(table) == 2 and table[1][0].startswith("PCM<input") and table[1][0].count("PCM<") == 1
+    lines = re.findall(r'<div class="line">(.*?)</div>', table[1][1], re.S)
+    assert len(lines) == 2
+    assert cell_inputs(lines[0]) == ["c0_playback", "c0_pswitch"] and PLAYBACK_HEAD in lines[0]
+    assert cell_inputs(lines[1]) == ["c0_capture", "c0_cswitch"] and CAPTURE_HEAD in lines[1]
+    assert CAPTURE_HEAD not in lines[0] and PLAYBACK_HEAD not in lines[1]
+
+
+def test_two_switches_and_no_level_each_carry_their_note(client, card):
+    card.sound_value[0]["controls"] = [
+        {"name": "Mute", "index": 0, "playback": None, "capture": None,
+         "playback_switch": True, "capture_switch": False, "monitor": False}]
+    table = rows(page(client.get("/sound")))
+    lines = re.findall(r'<div class="line">(.*?)</div>', table[1][1], re.S)
+    assert len(lines) == 2
+    assert cell_inputs(lines[0]) == ["c0_pswitch"] and PLAYBACK_HEAD in lines[0]
+    assert cell_inputs(lines[1]) == ["c0_cswitch"] and CAPTURE_HEAD in lines[1]
+
+
+def test_a_note_does_not_keep_the_global_sub_margin(client):
+    css = client.get("/static/style.css").get_data(as_text=True)
+    rule = re.search(r'\.levels \.line \.sub\s*\{([^}]*)\}', css).group(1)
+    assert re.search(r'margin:\s*0\s*;', rule)
+
+
+def test_a_monitor_has_no_playback_fields(client):
+    text = page(client.get("/sound"))
+    speaker, mic, agc = rows(text)[1:]
+    # Mic's playback side is the monitor: an empty cell, nothing to set.
+    assert 'name="c1_playback"' not in mic[1] and "monitor" not in mic[1]
+    assert field(text, "c1_playback") is None and field(text, "c1_pswitch") is None
+    assert field(text, "c1_capture")["value"] == "100" and field(text, "c1_cswitch").get("checked")
+    assert 'name="c0_playback"' in speaker[1] and 'name="c2_pswitch"' in agc[1]
+    assert 'class="monitor"' not in text
+
+
+def test_a_control_with_both_sides_and_no_monitor_shows_both(client, card):
+    """PCM alone on a card (its playback the card's only way out)."""
+    card.sound_value[0]["controls"] = [
+        {"name": "PCM", "index": 0, "playback": 50, "capture": 20,
+         "playback_switch": False, "capture_switch": True, "monitor": False}]
+    text = page(client.get("/sound"))
+    assert field(text, "c0_playback")["value"] == "50" and field(text, "c0_capture")["value"] == "20"
+    assert field(text, "c0_pswitch") is not None and field(text, "c0_cswitch").get("checked")
+
+
+def test_a_monitor_is_never_sent_to_the_helper(client, card):
+    r = client.post("/sound/save", data=good_form(c1_playback="100", c1_pswitch="on"))
+    assert r.status_code == 200
+    sent = card.named("sound_set")[0][2]
+    assert not [line for line in sent if line.startswith("Mic\t0\tplayback")]
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_a_list_with_a_bad_monitor_field_is_not_read(client, card, value):
+    card.sound_value[0]["controls"][1]["monitor"] = value
+    assert notice(page(client.get("/sound"))) == ("error", "The sound devices could not be read.")
+
+
 def test_a_box_per_device_with_its_rows(client, card):
     second = {"card": "Headset", "name": "USB Headset", "usbid": "1234:5678", "port": "1-1.3",
               "controls": [{"name": "Capture", "index": 1, "playback": None, "capture": 42,
-                            "playback_switch": None, "capture_switch": False}]}
+                            "playback_switch": None, "capture_switch": False, "monitor": False}]}
     card.sound_value = default_sound() + [second]
     text = page(client.get("/sound"))
     t = html.unescape(text)
@@ -114,14 +226,14 @@ def test_a_box_per_device_with_its_rows(client, card):
     assert (p["type"], p["value"], p["min"], p["max"]) == ("number", "100", "0", "100")
     assert field(first, "c0_capture") is None and field(first, "c0_cswitch") is None
     assert field(first, "c0_pswitch")["type"] == "checkbox" and field(first, "c0_pswitch").get("checked")
-    # Mic: both levels; the playback switch off, the capture switch on.
-    assert field(first, "c1_playback")["value"] == "0" and field(first, "c1_capture")["value"] == "100"
-    assert not field(first, "c1_pswitch").get("checked") and field(first, "c1_cswitch").get("checked")
+    # Mic: its capture level and switch; its playback side is the monitor, not shown.
+    assert field(first, "c1_playback") is None and field(first, "c1_capture")["value"] == "100"
+    assert field(first, "c1_pswitch") is None and field(first, "c1_cswitch").get("checked")
     # Auto Gain Control: a switch only.
     assert field(first, "c2_name")["value"] == "Auto Gain Control"
     assert field(first, "c2_playback") is None and field(first, "c2_capture") is None
     assert field(first, "c2_pswitch").get("checked") and field(first, "c2_cswitch") is None
-    for label in ("Playback %", "Capture %", ">on<", "Speaker", "Mic", "Auto Gain Control"):
+    for label in (">on<", "Speaker", "Mic", "Auto Gain Control"):
         assert label in first, label
     assert re.search(r'<button class="btn[^"]*">Save</button>', first)
     # The second device: its own positions, from 0.
@@ -132,7 +244,7 @@ def test_a_box_per_device_with_its_rows(client, card):
 def test_a_control_with_nothing_settable_is_not_shown(client, card):
     card.sound_value[0]["controls"].insert(1, {
         "name": "Master", "index": 0, "playback": None, "capture": None,
-        "playback_switch": None, "capture_switch": None})
+        "playback_switch": None, "capture_switch": None, "monitor": False})
     text = page(client.get("/sound"))
     assert "Master" not in text
     assert field(text, "c1_name") is None
@@ -185,16 +297,13 @@ def test_no_scripts_and_no_outside_resources(client):
 # --- Save ---
 
 def test_a_good_save_sends_exactly_these_lines(client, card):
-    form = good_form(c0_playback="80", c0_pswitch=None, c1_playback="5", c1_capture="60",
-                     c1_pswitch="on", c1_cswitch=None)
+    form = good_form(c0_playback="80", c0_pswitch=None, c1_capture="60", c1_cswitch=None)
     r = client.post("/sound/save", data=form)
     assert r.status_code == 200
     assert card.named("sound_set") == [("sound_set", "Device", [
         "Speaker\t0\tplayback\t80",
         "Speaker\t0\tplayback-switch\toff",
-        "Mic\t0\tplayback\t5",
         "Mic\t0\tcapture\t60",
-        "Mic\t0\tplayback-switch\ton",
         "Mic\t0\tcapture-switch\toff",
         "Auto Gain Control\t0\tplayback-switch\ton",
     ])]
@@ -279,7 +388,7 @@ def test_the_tx_level_box(client, card):
     f = field(box, "level")
     assert (f["type"], f["value"], f["min"], f["max"]) == ("number", "70", "1", "100")
     assert re.search(r'<button class="btn[^"]*">Save</button>', box)
-    assert t.index("USB PnP Sound Device") < t.index("qFT8's own transmit level")
+    assert t.index("USB PnP Sound Device") < t.index("<h2>qFT8's own transmit level")
 
 
 def test_the_tx_level_box_without_a_saved_level(client, card):

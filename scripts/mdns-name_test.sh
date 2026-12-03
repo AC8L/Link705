@@ -21,9 +21,8 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
 
 root="$tmp/root"; envfile="$root/etc/link705/qft8-bridge.env"
-mkdir -p "$tmp/bin" "$tmp/lib" "$root/etc/link705" "$root/sys/firmware/devicetree/base"
-cp "$repo/deploy/bridge-name.sh" "$tmp/lib/bridge-name-default"
-printf '0000000012ab34cd\0' > "$root/sys/firmware/devicetree/base/serial-number"  # no longer read: the own name is link705
+mkdir -p "$tmp/bin" "$tmp/lib" "$root/etc/link705"
+cp "$repo/deploy/bridge-name-default.sh" "$tmp/lib/bridge-name-default"
 
 log='{ printf "%s" "$0" | sed "s|.*/||"; for a in "$@"; do printf " [%s]" "$a"; done; echo; } >> "'"$tmp"'/calls"'
 cat > "$tmp/bin/timeout" <<EOF

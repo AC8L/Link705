@@ -26,8 +26,14 @@
 #      bridge's settings and config.json replaced by the factory copies in
 #      /usr/local/share/link705, with the owner and mode the installer gives
 #      them (a missing factory copy leaves that file as it is)
-#   5. the stored sound levels removed
-#   6. Wi-Fi, last, because it is what takes the card off the network the
+#   5. the stored sound levels removed, and the list of sound devices the
+#      owner saved (/etc/link705/sound-saved) emptied, as a fresh install
+#      leaves it: every USB sound device gets the card's default levels again
+#   6. what the first boot left on the SD card under the in-memory mounts
+#      on /var/log and /var/lib/NetworkManager (under-clean): cloud-init's
+#      logs (cloud-init.log holds the network set in Imager, with its
+#      password), the journal, NetworkManager's state
+#   7. Wi-Fi, last, because it is what takes the card off the network the
 #      owner is on: Imager's seed file /boot/firmware/network-config (the
 #      boot partition made writable for it and read-only again) and
 #      cloud-init's copies of it (network-config.json and obj.pkl under
@@ -38,9 +44,9 @@
 #      NetworkManager reload: the card restarts. Imager's user-data and
 #      meta-data (the login user, SSH) and the rest of cloud-init's files
 #      stay.
-#   7. the card closed
-#   8. the restart asked for as power reboot asks for it, two seconds later,
-#      so that the page's answer reaches the phone first. It restarts also
+#   8. the card closed
+#   9. the restart asked for as power reboot asks for it, two seconds later,
+#      so that the page's answer reaches the client first. It restarts also
 #      after a step failed: a half-reset card that stays up is worse than one
 #      that comes up and can be reset again.
 #
@@ -50,7 +56,9 @@
 # left as it is, said, and the step counts as failed.
 # One line per step on standard output; each failure on standard error, and
 # the last line there when a step failed. It opens no serial port and sends
-# the radio nothing itself (standby's unit returns the radio to receive).
+# the radio nothing itself: step 1, set-mode standby, returns the radio to
+# receive (the bridge's own after-stop step, once every process of the
+# bridge has gone, then set-mode's RX once both units' stops have returned).
 # Exit 0 done, 1 failed (the card restarts all the same once step 1 is
 # through), 2 refused input.
 set -u
@@ -70,6 +78,7 @@ settings="$etc/qft8-bridge.env"
 config="$etc/config.json"
 bridge_dir="$LINK705_ROOT/var/lib/qft8/.qft8-bridge"
 asound="$LINK705_ROOT/var/lib/alsa/asound.state"
+sound_saved="$etc/sound-saved"
 conns="$LINK705_ROOT/etc/NetworkManager/system-connections"
 ap_file="$conns/link705-ap.nmconnection"
 netplan="$LINK705_ROOT/etc/netplan"
@@ -263,10 +272,28 @@ factory qft8-bridge.env.example "$settings" 644 root:root || r=1
 factory config.example.json "$config" 640 root:link705 || r=1
 step "$r" "settings as shipped" "the settings were not all put back as shipped"
 
-# 5. sound
-remove_file "$asound"; step $? "stored sound levels removed" "the stored sound levels were not removed"
+# 5. sound: the levels, and the list of devices whose levels the owner saved,
+# emptied (written 0644 root:root, as the installer leaves it) rather than
+# removed: a fresh install has it empty.
+r=0
+remove_file "$asound" || r=1
+if linked_dir "$etc"; then
+  r=1
+elif [ -L "$sound_saved" ] || { [ -e "$sound_saved" ] && [ ! -f "$sound_saved" ]; }; then
+  echo "factory-reset: $sound_saved is a symbolic link or not a plain file; it was left as it is" >&2
+  r=1
+else
+  write_atomic "$sound_saved" 644 root:root < /dev/null || r=1
+fi
+step "$r" "stored sound levels removed" "the stored sound levels were not removed"
 
-# 6. Wi-Fi, last
+# 6. the first boot's files under the in-memory mounts: the owner's network
+# and password in cloud-init's log, the networks NetworkManager saw.
+"$LINK705_LIB/under-clean" 7>&- 8>&- </dev/null
+step $? "the first boot's logs and NetworkManager's state under the in-memory mounts removed" \
+  "the first boot's logs and NetworkManager's state under the in-memory mounts were not all removed"
+
+# 7. Wi-Fi, last
 r=0
 # Imager's network, in its seed file and in cloud-init's copies.
 remove_seed || r=1
@@ -314,7 +341,7 @@ fi
 step "$r" "Wi-Fi networks removed; the card's own network is Link-705 with the password abcdefgh" \
   "the Wi-Fi networks were not all removed, or the card's own network not written"
 
-# 7. the card closed
+# 8. the card closed
 trap - EXIT
 # Read-only again is said only when it is so: a card someone made writable
 # (sudo remount) before the reset stays writable until the restart.
@@ -328,7 +355,7 @@ else
   echo "factory-reset: the card stays writable while another action uses it; the restart makes it read-only"
 fi
 
-# 8. the restart
+# 9. the restart
 if ! "$LINK705_LIB/power" reboot 7>&- 8>&- </dev/null; then
   step 1 "" "the restart could not be asked for"
   echo "factory-reset: finished with $failed step$([ "$failed" -eq 1 ] || echo s) failed; the card did not restart: restart it by hand" >&2

@@ -140,6 +140,30 @@ def test_a_state_read_that_fails_after_a_rename_is_the_redirect(client, card):
     assert r.status_code == 303 and r.headers["Location"].endswith("/")
 
 
+def test_a_rename_with_neither_an_mdns_name_nor_an_ipv4_address_names_the_ip_in_words(client, card):
+    renamed(card, "Shack-2", None, ["fe80::1"])
+    raw = page(client.post("/bridge-name", data={"name": "Shack-2"}))
+    assert "<h2>The bridge has a new name</h2>" in raw
+    assert ("The bridge is now called Shack-2. The card's pages are now at the card's IP address "
+            "on this network.") in raw
+
+
+def test_a_state_read_that_fails_after_a_rename_keeps_the_helpers_words(client, card):
+    from link705web.card import CardError, Result
+
+    def bridge_name(new):
+        card.calls.append(("bridge_name", new))
+        card.state_value = CardError("card-state failed")
+        return Result(True, "changed\n", MDNS_FAILED)
+    card.bridge_name = bridge_name
+    r = client.post("/bridge-name", data={"name": "Shack-2"})
+    assert r.status_code == 200 and "Location" not in r.headers
+    text = page(r)
+    assert '<p class="notice error">' in text
+    assert "the card's address could not be changed now; it follows at the next start" in text
+    assert '<table class="modes">' in text       # the Main page, with the state from before
+
+
 MDNS_FAILED = ("mdns-name: avahi is not ready (state i 1); the address was not set\n"
                "bridge-name: the name is saved, but the card's address could not be changed now; "
                "it follows at the next start\n")

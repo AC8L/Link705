@@ -15,11 +15,12 @@ User=qft8
 EnvironmentFile=/etc/link705/qft8-bridge.env
 EnvironmentFile=-/etc/link705/bridge-password.env
 # The bridge needs no radio settings: it passes every radio that is plugged
-# in through to the phone. A card whose settings file names a radio the card
+# in through to the client. A card whose settings file names a radio the card
 # looks after (its return-to-receive command QFT8_RX_COMMAND, RX; on the
 # TX-500MP, with the port and the baud rate) has that command sent to it
-# both after every stop and before every start, so that the radio is never
-# left transmitting when the bridge dies. Both are needed: when every process
+# both after every stop (once every process of the bridge has gone) and
+# before every start, so that the radio is never left transmitting when the
+# bridge dies. Both are needed: when every process
 # of the unit is killed at once (systemctl kill -s KILL), the ExecStopPost
 # command is killed too, and only the ExecStartPre of the automatic restart,
 # two seconds later, reaches the radio. With no RX command, nothing is sent
@@ -39,12 +40,27 @@ ExecStartPre=-/usr/local/lib/link705/bridge-radio rx
 # side alone), when the settings name the sound card and its controls.
 ExecStartPre=-/usr/local/lib/link705/bridge-radio transmit-level
 ExecStartPre=-/usr/local/lib/link705/bridge-radio receive-level
-# Then, for any sound device: the receive level of a USB sound device that
-# is at zero is raised to 100 % (a fresh card's LiNK500MP sound chip comes up
-# that way, and the bridge then receives nothing).
+# Then the card's default sound levels on every USB sound device whose levels
+# the owner has not saved on the Sound page (transmit 100 %, receive 100 %,
+# the monitor and Auto Gain Control off; a card the settings above name, or
+# one saved on the Sound page, keeps its levels but for its monitor, which is
+# kept off). link705-sound-defaults.service also puts them in force when
+# such a device appears.
 ExecStartPre=-/usr/local/lib/link705/bridge-levels
 ExecStart=/usr/local/lib/link705/qft8-bridge-run
+# The launcher above stays the main process until every process of qFT8 has
+# gone (it gives them 10 seconds after a stop, then KILL and up to 5 seconds
+# more), so this runs once every process of the bridge has gone and the
+# serial port is free. bridge-radio still tries again for up to 5 seconds
+# while the port is busy (a closing port can take a moment).
 ExecStopPost=-/usr/local/lib/link705/bridge-radio rx
+# Above the launcher's 10 + 5 seconds: systemd's own KILL must not come first,
+# or the after-stop step could meet a port still held.
+TimeoutStopSec=30
+# The launcher ends with 143, 129 or 130 after TERM, HUP or INT once qFT8 has
+# gone: that is a clean stop, not a failure (without this line every stop
+# would leave the bridge "failed").
+SuccessExitStatus=143 129 130
 # Restart after any exit, clean or not, so every death is followed by the
 # return to receive above. "systemctl stop" and "make use-link705d" still stop it.
 Restart=always

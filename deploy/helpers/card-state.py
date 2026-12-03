@@ -189,12 +189,13 @@ def mdns_name():
 HOST_NAME_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?")
 
 
-def intended_name():
-    """<the bridge's name in effect>.local in lower case: the name mdns-name
-    asks avahi for. None when that name is not a host name."""
+def bridge_name_set():
+    """QFT8_BRIDGE_NAME from the bridge's settings file, its last line
+    counting; "" when it is not there. Line feeds only, as mdns-name reads it
+    (newline="": no translation of carriage returns), so the name the pages
+    show and the address the card answers at are read the same way: a value
+    ending in a carriage return keeps it, and fails the host-name rule."""
     name = ""
-    # Line feeds only, as mdns-name reads it (newline="": no translation of
-    # carriage returns): a value ending in one then fails the rule here too.
     try:
         with open(under_root("/etc/link705/qft8-bridge.env"), encoding="utf-8", errors="replace",
                   newline="") as f:
@@ -204,7 +205,13 @@ def intended_name():
     for line in text.split("\n"):
         if line.startswith("QFT8_BRIDGE_NAME="):
             name = line[len("QFT8_BRIDGE_NAME="):]
-    name = name or own_bridge_name()
+    return name
+
+
+def intended_name():
+    """<the bridge's name in effect>.local in lower case: the name mdns-name
+    asks avahi for. None when that name is not a host name."""
+    name = bridge_name_set() or own_bridge_name()
     return name.lower() + ".local" if HOST_NAME_RE.fullmatch(name) else None
 
 
@@ -665,7 +672,7 @@ def plain_file(path):
 
 def own_bridge_name():
     """The card's own name for the bridge: link705, the same on every card,
-    as deploy/bridge-name.sh (bridge-name-default) prints it. A card whose
+    as deploy/bridge-name-default.sh (bridge-name-default) prints it. A card whose
     QFT8_BRIDGE_NAME is empty or missing goes by it."""
     return "link705"
 
@@ -679,10 +686,7 @@ def bridge():
     tx_volume: QFT8_TX_VOLUME, the level qFT8 itself asks for (the Sound
     page), as a number; None unless it is one qFT8 takes (1 to 100)."""
     own = own_bridge_name()
-    name = ""
-    for line in (read_text(under_root("/etc/link705/qft8-bridge.env")) or "").splitlines():
-        if line.startswith("QFT8_BRIDGE_NAME="):
-            name = line[len("QFT8_BRIDGE_NAME="):]
+    name = bridge_name_set()
     volume = bridge_settings().get("QFT8_TX_VOLUME", "")
     tx_volume = int(volume) if re.fullmatch(r"[1-9][0-9]?|100", volume) else None
     has = (plain_file(under_root("/var/lib/qft8/.qft8-bridge/password"))

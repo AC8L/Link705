@@ -1,0 +1,23 @@
+[Unit]
+Description=Link-705: default sound levels for USB sound devices not saved by the owner
+# Started by /etc/udev/rules.d/90-link705-sound-defaults.rules when a USB
+# sound device appears, at boot or when it is plugged in, and by
+# sound.target at boot. bridge-levels puts the card's defaults in force on
+# every USB sound device whose levels the owner has not saved on the Sound
+# page (transmit 100 %, receive 100 %, Auto Gain Control off); it writes
+# nothing, so it works on the read-only card.
+# After ALSA's own restore, which would otherwise put the stored or ALSA's
+# initial levels back over the defaults: alsa-restore.service (or, where
+# /etc/alsa/state-daemon.conf is used, alsa-state.service) at boot, and the
+# restore udev runs for a device's event before systemd hears of it.
+After=alsa-restore.service alsa-state.service
+
+[Service]
+Type=oneshot
+# Not RemainAfterExit: the unit is started again for each device plugged in.
+# The - and the time limit: a failure or a hang never fails a boot.
+ExecStart=-/usr/local/lib/link705/bridge-levels
+TimeoutStartSec=30
+
+[Install]
+WantedBy=sound.target

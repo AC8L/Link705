@@ -4,6 +4,14 @@
 #   push to main (merge)   the same, then a GitHub release with the image
 #   run by hand            tests and the image, with a Wi-Fi country of choice
 #
+# Where the jobs run: in AC8L/Link705 on all of the above. In a private
+# repository (a fork or a working tree kept apart) on pull requests and runs by
+# hand only, never on a push (the pull request's run already built the merged
+# result), and never the release. A private run makes a test image labelled
+# with its commit (the first 7 hex digits): link705-<VERSION>-<commit>.img.xz,
+# whose pages show <VERSION>+<commit> at their foot, kept 2 days as the run's
+# artifact link705-image-<commit>. Nothing about the public build changes.
+#
 # The image is built natively on an arm64 runner: image/build-image.sh
 # downloads the pinned Raspberry Pi OS Lite (64-bit) image, checks its SHA-256
 # and runs scripts/install-card.sh inside it. A release holds one file, the
@@ -12,7 +20,7 @@
 # in the workflow's cache.
 #
 # This file is kept in the maintainer's private working tree and synced to
-# github.com/AC8L/Link705 (scripts/sync-public.sh). The jobs run only there.
+# github.com/AC8L/Link705 (scripts/sync-public.sh).
 name: Build image
 
 on:
@@ -37,7 +45,7 @@ permissions:
 jobs:
   test:
     name: Tests
-    if: github.repository == 'AC8L/Link705'
+    if: github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name != 'push')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -84,25 +92,49 @@ jobs:
       - name: Build the image
         env:
           WIFI_COUNTRY: ${{ inputs.wifi_country || 'US' }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           sudo git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          sudo bash image/build-image.sh --out dist --work .image-work --wifi-country "$WIFI_COUNTRY"
+          # A private repository builds a test image labelled with its commit:
+          # a pull request's head commit, not the merge commit GITHUB_SHA.
+          label=()
+          if [ "$IS_PRIVATE" = true ]; then
+            sha=${PR_HEAD_SHA:-$GITHUB_SHA}
+            label=(--build-label "${sha:0:7}")
+            echo "BUILD_LABEL=${sha:0:7}" >> "$GITHUB_ENV"
+          fi
+          sudo bash image/build-image.sh --out dist --work .image-work --wifi-country "$WIFI_COUNTRY" "${label[@]}"
           sudo rm -f .image-work/*.img
           sudo chown -R "$(id -u):$(id -g)" dist .image-work
+      - name: Say where the image is
+        if: github.event.repository.private
+        run: |
+          image=$(cd dist && ls *.img.xz)
+          sum=$(grep " $image\$" dist/SHA256SUMS | cut -d' ' -f1)
+          [ -n "$sum" ] || { echo "no SHA-256 of $image in SHA256SUMS" >&2; exit 1; }
+          {
+            echo "Image: \`$image\`"
+            echo ""
+            echo "SHA-256: \`$sum\`"
+            echo ""
+            echo "Download the artifact, unzip it, and flash the .img.xz with Raspberry Pi Imager (Choose OS, Use custom)."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Attach the image to this run
         uses: actions/upload-artifact@v4
         with:
-          name: link705-image
+          name: ${{ github.event.repository.private && format('link705-image-{0}', env.BUILD_LABEL) || 'link705-image' }}
           path: dist/*
           # A merge's image goes on to the release: keep the copy here one day.
-          retention-days: ${{ github.event_name == 'push' && 1 || 7 }}
+          # A private repository's test image is kept 2 days.
+          retention-days: ${{ github.event.repository.private && 2 || (github.event_name == 'push' && 1 || 7) }}
           compression-level: 0
           if-no-files-found: error
 
   release:
     name: Release
     needs: image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'AC8L/Link705' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -128,12 +160,12 @@ jobs:
 
           ### Install
           1. Download \`${image}\` below.
-          2. Flash it with Raspberry Pi Imager: *Choose OS → Use custom*.
+          2. Flash it with Raspberry Pi Imager: *Choose OS → Use custom*. Imager 2 offers no OS customisation for a custom image, and none is needed.
           3. Boot the Pi. It restarts once by itself at the end of its first boot.
           4. Join the Wi-Fi network \`Link-705\` (password \`abcdefgh\`, change it on the Wi-Fi page) and open http://10.42.0.1.
           5. Install qFT8 from the card's qFT8 page.
 
-          SSH login: user \`pi\`, password \`raspberry\` (unless you set a user in Imager). **Change it with \`passwd\`** after \`sudo remount\`.
+          SSH login: user \`pi\`, password \`raspberry\`. **Change it with \`passwd\`** after \`sudo remount\`.
 
           Already running Raspberry Pi OS Lite (64-bit)? Install or update over SSH instead:
           \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sudo bash\`

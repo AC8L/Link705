@@ -43,7 +43,9 @@ test-sh:
 	bash scripts/bridge-env-update_test.sh
 	bash scripts/bridge-precheck_test.sh
 	bash scripts/qft8-bridge-unit_test.sh
+	bash scripts/bridge-radio_test.sh
 	bash scripts/bridge-levels_test.sh
+	bash scripts/sound-defaults-unit_test.sh
 	bash scripts/card-lib_test.sh
 	bash scripts/card-lock_linux_test.sh
 	bash scripts/readonly-fstab_test.sh
@@ -51,6 +53,7 @@ test-sh:
 	bash scripts/bridge-password_test.sh
 	bash scripts/qft8-fetch_test.sh
 	bash scripts/factory-reset_test.sh
+	bash scripts/under-clean_test.sh
 	bash scripts/bridge-once_test.sh
 	bash scripts/radio-save_test.sh
 	bash scripts/find-ports_test.sh
@@ -61,6 +64,8 @@ test-sh:
 	bash scripts/sound_test.sh
 	bash scripts/bridge-name_test.sh
 	bash scripts/mdns-name_test.sh
+	bash scripts/build-image_test.sh
+	bash scripts/build-workflow_test.sh
 
 # The shell tests on Linux, in a Debian container, where flock is real (this
 # Mac has none, so card-lock_linux_test.sh skips here). The repository is

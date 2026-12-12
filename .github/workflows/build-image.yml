@@ -67,6 +67,12 @@ jobs:
     needs: test
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
+    env:
+      # Empty here, so that the name is known where the file is read (an
+      # editor's check of the workflow). "Build the image" sets it, through
+      # GITHUB_ENV, in a private repository; that value replaces this one in
+      # the steps after it.
+      BUILD_LABEL: ''
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

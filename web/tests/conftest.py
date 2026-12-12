@@ -51,10 +51,12 @@ def default_state():
         "qft8": {"installed": True, "fetch": "done", "fetch_reason": "", "version": "3.39",
                  "previous": "", "tested": "3.39", "latest": "3.39", "latest_age": 30,
                  "unpacked": True, "fetch_bytes": None, "fetch_total": None, "present": True},
-        "network": {"on": "ap", "name": "Link-705", "ap_name": "Link-705",
+        "network": {"on": "ap", "name": "Link-705", "mode": "ap", "ap_name": "Link-705",
                     "ap_password": "abcdefgh", "ap_default_password": True,
                     "saved": [{"id": HOME_UUID, "ssid": "HomeWiFi", "active": False}],
                     "nearby": ["HomeWiFi"], "mdns": "tx-500mp.local"},
+        # A card set up with the installer: its SSH login is its owner's.
+        "ssh": {"offered": False, "user": "", "on": False, "generated": False},
     }
 
 
@@ -124,6 +126,12 @@ class FakeCard:
 
     def wifi_scan(self):
         return self._call("wifi_scan")
+
+    def wifi_mode(self, mode):
+        return self._call("wifi_mode", mode)
+
+    def ssh_login(self, action):
+        return self._call("ssh_login", action)
 
     def ap_save(self, name, password):
         return self._call("ap_save", name, password)

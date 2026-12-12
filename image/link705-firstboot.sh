@@ -9,10 +9,10 @@
 # hostname), which arrives through cloud-init. (Imager 2 offers no
 # customisation for an image picked with "Use custom", so a card flashed that
 # way gets none of it; the handling here is for a tool that does provide it.)
-# Once that is done, this gives
-# pi the image's default password (raspberry) if nobody chose a login in
-# Imager, removes cloud-init's logs (they hold the Wi-Fi password set in
-# Imager), and makes the card what install-card.sh makes it on a running card:
+# Once that is done, this makes sure of the SSH host keys, settles the card's
+# login (below: SSH off and no password unless a login was chosen in Imager),
+# removes cloud-init's logs (they hold the Wi-Fi password set in Imager), and
+# makes the card what install-card.sh makes it on a running card:
 #   - /etc/fstab read-only from the next boot (deploy/helpers/readonly-fstab),
 #   - cloud-init off (it cannot write its state on a read-only card),
 # and restarts the card. From the second boot on the card is read-only.
@@ -41,32 +41,74 @@ if command -v cloud-init >/dev/null 2>&1 && [ ! -e /etc/cloud/cloud-init.disable
     echo "link705-firstboot: cloud-init did not report done within ten minutes; going on" >&2
 fi
 
-# The image's login: user pi, password raspberry (README, "Logging in"). Set
-# only when nobody chose otherwise: pi exists, its password is still locked
-# or empty (cloud-init locks it), and no other login user (uid 1000 to 59999)
-# was made in Imager. A password set in Imager for pi is a real hash and kept.
-if getent passwd pi >/dev/null; then
-  others=$(getent passwd | awk -F: '$1 != "pi" && $3 >= 1000 && $3 < 60000 { print $1 }')
-  pw=$(getent shadow pi | cut -d: -f2)
-  if [ -n "$others" ]; then
-    echo "link705-firstboot: a user was set in Imager ($others): pi is left as it is"
+# The SSH host keys. The stock first boot makes them, but the image no longer
+# switches SSH on, and from the next boot /etc is read-only: the Main page's
+# "Generate" (ssh-login) only starts SSH and counts on the keys being there.
+# ssh-keygen -A makes only the kinds that are missing and leaves keys that
+# exist alone. After cloud-init, which may make new ones itself.
+if command -v ssh-keygen >/dev/null 2>&1; then
+  if ssh-keygen -A >/dev/null 2>&1; then
+    echo "link705-firstboot: the SSH host keys are in place"
   else
-    case "$pw" in
-      ''|'!'*|'*'*)
-        if echo 'pi:raspberry' | chpasswd && usermod -s /bin/bash pi 2>/dev/null; then
-          # For the Main page's warning: the default password's hash as set
-          # now. While pi's hash is still this one, the password is still
-          # raspberry (card-state compares them; root only, like /etc/shadow).
-          install -m 600 /dev/null /etc/link705/default-login
-          printf 'user=pi\nhash=%s\n' "$(getent shadow pi | cut -d: -f2)" > /etc/link705/default-login
-          echo "link705-firstboot: login pi with the image's default password (raspberry); change it with passwd"
-        else
-          echo "link705-firstboot: could not set pi's password" >&2
-        fi ;;
-      *) echo "link705-firstboot: pi has a password of its own: kept" ;;
-    esac
+    echo "link705-firstboot: ssh-keygen could not make the SSH host keys" >&2
   fi
 fi
+
+# The card's login (README, "Logging in"). One of two:
+#   the image's  Nobody chose a login: pi exists, its password is still
+#                locked or empty (cloud-init locks it), and no other login
+#                user (uid 1000 to 59999) was made in Imager. The card gets
+#                no password at all and SSH stays off. /etc/link705/ssh-login
+#                (user=pi) tells the card's pages that this login is theirs
+#                to manage: "Generate" on the Main page makes a password,
+#                once, and switches SSH on (deploy/helpers/ssh-login.sh).
+#   the owner's  A user, or a password for pi (a real hash), was set in
+#                Imager. It is kept, SSH is switched on for it as on images
+#                before this one, and there is no ssh-login file: the pages
+#                do not touch a login that is not theirs.
+others=$(getent passwd | awk -F: '$1 != "pi" && $3 >= 1000 && $3 < 60000 { print $1 }')
+login=owner
+if [ -n "$others" ]; then
+  echo "link705-firstboot: a user was set in Imager ($others): the login is its owner's"
+elif getent passwd pi >/dev/null; then
+  case "$(getent shadow pi | cut -d: -f2)" in
+    ''|'!'*|'*'*) login=image ;;
+    *) echo "link705-firstboot: pi has a password of its own: the login is its owner's" ;;
+  esac
+else
+  login=none
+fi
+# The file the pages read: one line, a plain file, root's, readable by all.
+ssh_login_file() {
+  rm -f /etc/link705/ssh-login
+  install -m 644 /dev/null /etc/link705/ssh-login || return 1
+  printf 'user=pi\n' > /etc/link705/ssh-login
+}
+case "$login" in
+  image)
+    if ssh_login_file; then
+      # The same word the factory reset uses, so a fresh card and a reset
+      # card are alike: SSH off (whatever the stock first boot did) and the
+      # password locked (an empty one too). LINK705_CARD_HELD=1: the card
+      # is still writable on this boot, so the helper must not open or close
+      # it.
+      if LINK705_CARD_HELD=1 "$lib/ssh-login" reset </dev/null; then
+        echo "link705-firstboot: SSH is off and pi has no password; one is generated on the Main page"
+      else
+        echo "link705-firstboot: ssh-login reset failed: SSH or pi's password may not be as the image ships them" >&2
+      fi
+    else
+      echo "link705-firstboot: could not write /etc/link705/ssh-login: the Main page will not offer SSH" >&2
+    fi ;;
+  owner)
+    if systemctl enable ssh.service >/dev/null 2>&1; then
+      echo "link705-firstboot: SSH is on for the login set in Imager"
+    else
+      echo "link705-firstboot: SSH could not be switched on for the login set in Imager" >&2
+    fi ;;
+  none)
+    echo "link705-firstboot: the card has no login user: SSH stays off" ;;
+esac
 
 # cloud-init's logs: cloud-init.log holds the network set in Imager, with its
 # Wi-Fi password, and the login's password hash. From the next boot /var/log

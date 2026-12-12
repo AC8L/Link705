@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# wifi save <name> | forget <uuid> | ap-save <name> | ap-default | scan:
+# wifi save <name> | forget <uuid> | ap-save <name> | ap-default | scan |
+# mode <ap|client>:
 # the Wi-Fi networks the card knows. Run through sudo by the web page. "save"
 # and "ap-save" read the password from standard input.
 #
-#   save        store a network to join (NetworkManager loads it at once)
+#   save        store a network to join (NetworkManager loads it at once),
+#               and set the card to Wi-Fi Client (as "mode client" does)
 #   forget      remove a saved Wi-Fi network, given its UUID (never the
 #               card's own): its files are removed here and NetworkManager
 #               reloads (on the read-only card NetworkManager cannot remove
@@ -12,16 +14,27 @@
 #               standard output, so that the page's answer still reaches the
 #               phone before the card reboots
 #   ap-save     the card's own network, Link-705 as shipped: its name and
-#               password, in force from the next boot
+#               password, in force from the next boot, and the card set to
+#               Access Point (as "mode ap" does): the page saves it from that
+#               side of its switch
 #   ap-default  the card's own network back to Link-705 and abcdefgh
 #   scan        look for networks now and save their names, strongest first,
 #               one per line, in $LINK705_RUN/nearby (in memory: the card is
 #               not opened)
+#   mode        what the card is from the next boot: "ap", its own network
+#               (Access Point), or "client", one of its saved networks (Wi-Fi
+#               Client), in /etc/link705/wifi-mode. net-choose reads it at
+#               boot; without the file the card is an Access Point. "client"
+#               is refused while no network is saved
 #
 # A saved network's file, id and UUID come from the SHA-256 of its name, so
 # saving the same name again replaces it, and no name can clash with another
 # connection's id (the name is only in ssid=). The card's own network has a
 # fixed UUID and is always addressed by it.
+#
+# The card keeps up to 15 saved networks (the one set in Raspberry Pi Imager
+# counts). A sixteenth is refused: one is forgotten first. Saving a network
+# that is saved already is always possible.
 #
 # A name is 1 to 32 bytes, with no control characters. A password is 8 to 63
 # characters, each a printable ASCII character (space included). The password
@@ -36,9 +49,10 @@ export LC_ALL=C
 conns="$LINK705_ROOT/etc/NetworkManager/system-connections"
 ap_file="$conns/link705-ap.nmconnection"
 ap_uuid=1f70507a-0705-4a05-8705-a00000000705
+mode_file="$LINK705_ROOT/etc/link705/wifi-mode"
 
 refuse() { echo "wifi: $1" >&2; exit 2; }
-usage() { refuse "usage: wifi save <name> | forget <uuid> | ap-save <name> | ap-default | scan (passwords on standard input)"; }
+usage() { refuse "usage: wifi save <name> | forget <uuid> | ap-save <name> | ap-default | scan | mode <ap|client> (passwords on standard input)"; }
 
 # check_name <name>: 1 to 32 bytes, no byte below 0x20 and no 0x7f.
 check_name() {
@@ -134,6 +148,37 @@ is_saved_wifi() {
   return 1
 }
 
+# has_saved_wifi: 0 if NetworkManager has a Wi-Fi connection other than the
+# card's own (by UUID), 1 if not, 2 if nmcli could not tell.
+has_saved_wifi() {
+  local list line
+  list=$(nmcli -t -f TYPE,UUID connection show) || return 2
+  while IFS= read -r line; do
+    case "$line" in
+      "802-11-wireless:$ap_uuid") ;;
+      802-11-wireless:?*) return 0 ;;
+    esac
+  done <<< "$list"
+  return 1
+}
+
+# room_for <uuid>: 0 if a network with that UUID may be saved: it is saved
+# already, or fewer than MAX_SAVED Wi-Fi networks other than the card's own
+# are. 1 if the card is full, 2 if nmcli could not tell.
+MAX_SAVED=15
+room_for() {
+  local list line n=0
+  list=$(nmcli -t -f TYPE,UUID connection show) || return 2
+  while IFS= read -r line; do
+    case "$line" in
+      "802-11-wireless:$ap_uuid") ;;
+      "802-11-wireless:$1") return 0 ;;
+      802-11-wireless:?*) n=$((n + 1)) ;;
+    esac
+  done <<< "$list"
+  [ "$n" -lt "$MAX_SAVED" ]
+}
+
 # on_wlan0 <uuid>: 0 if wlan0 is on that connection now, 1 if not, 2 if nmcli
 # could not tell. A device name and a UUID hold no : or \.
 on_wlan0() {
@@ -209,6 +254,19 @@ case "$cmd" in
     [ $# -eq 0 ] || usage
     scan_nearby || exit 1
     exit 0 ;;
+  mode)
+    [ $# -eq 1 ] || usage
+    want=$1
+    case "$want" in
+      ap) ;;
+      client)
+        has_saved_wifi; case $? in
+          0) ;;
+          1) refuse "no network is saved to join: save one first" ;;
+          *) echo "wifi: cannot list the saved networks (nmcli failed)" >&2; exit 1 ;;
+        esac ;;
+      *) refuse "the mode is ap or client, not: $want" ;;
+    esac ;;
   forget)
     [ $# -eq 1 ] || usage
     uuid=$1
@@ -236,6 +294,11 @@ case "$cmd" in
     [ "${#hash}" -eq 64 ] || { echo "wifi: sha256sum failed" >&2; exit 1; }
     file="$conns/link705-${hash:0:12}.nmconnection"
     file_uuid="${hash:0:8}-${hash:8:4}-${hash:12:4}-${hash:16:4}-${hash:20:12}"
+    room_for "$file_uuid"; case $? in
+      0) ;;
+      1) refuse "the card has $MAX_SAVED Wi-Fi networks saved, the most it keeps: forget one first" ;;
+      *) echo "wifi: cannot list the saved networks (nmcli failed); nothing was saved" >&2; exit 1 ;;
+    esac
     ssid=$(ssid_bytes "$name") || { echo "wifi: od failed" >&2; exit 1; }
     content=$(client_file "$hash" "$ssid" "$pass") || { echo "wifi: could not make the file" >&2; exit 1; } ;;
   ap-save|ap-default)
@@ -291,6 +354,13 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 card_open || exit 1
 
+# write_mode <ap|client>: the mode in force from the next boot. Returns 1 if
+# it could not be written.
+write_mode() {
+  mkdir -p "${mode_file%/*}" || { echo "wifi: cannot make ${mode_file%/*}" >&2; return 1; }
+  printf '%s\n' "$1" | write_atomic "$mode_file" 0644
+}
+
 # write_keyfile: $content to $file, mode 0600. Returns 1 if it could not.
 write_keyfile() {
   mkdir -p -m 0700 "$conns" || { echo "wifi: cannot make $conns" >&2; return 1; }
@@ -322,6 +392,11 @@ case "$cmd" in
     nm_load "$file" "$file_uuid"
     if [ $? -eq 0 ]; then
       rm -f -- "$file~"
+      # Saving a network means joining it: Wi-Fi Client from the next boot.
+      write_mode client || {
+        echo "wifi: the network was saved, but the card could not be set to Wi-Fi Client; it stays an Access Point" >&2
+        exit 1
+      }
     else
       back=no
       if [ "$earlier" = yes ]; then
@@ -340,8 +415,16 @@ case "$cmd" in
       fi
       exit 1
     fi ;;
-  ap-save|ap-default)
+  ap-save)
+    write_keyfile || exit 1
+    write_mode ap || {
+      echo "wifi: the card's own network was saved, but the card could not be set to Access Point; it stays a Wi-Fi Client" >&2
+      exit 1
+    } ;;
+  ap-default)
     write_keyfile || exit 1 ;;
+  mode)
+    write_mode "$want" || exit 1 ;;
   forget)
     # remove_file <path>: 0 removed, 1 nothing there, 2 could not.
     # Never a directory: rm without -r does not remove one.

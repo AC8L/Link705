@@ -201,6 +201,14 @@ def test_remove_starts_the_removal_and_the_factory_reset_has_the_time_of_the_bri
     assert seen == [("qft8-fetch", ("start-remove",), None), ("factory-reset", ("RESET",), 240)]
 
 
+def test_ssh_login_runs_the_helper_with_the_action_and_no_input(lib, card, tmp_path):
+    out = tmp_path / "seen"
+    helper(lib, "ssh-login", 'printf "%%s|" "$@" > %s\ncat >> %s\necho Abcd-Efgh-jkmn-2345\n' % (out, out))
+    r = card.ssh_login("generate")
+    assert r.ok and r.out == "Abcd-Efgh-jkmn-2345\n"
+    assert out.read_text() == "generate|"
+
+
 def test_the_factory_reset_takes_no_word_from_the_caller():
     import inspect
     assert list(inspect.signature(Card.factory_reset).parameters) == ["self"]

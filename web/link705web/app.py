@@ -432,6 +432,12 @@ def sound_lines(device, form):
     return None, lines
 
 
+# In ssh-login's refusal of a second "generate" (deploy/helpers/ssh-login.sh).
+SSH_GENERATED_ONCE = "it is generated only once"
+# How many Wi-Fi networks the card keeps (MAX_SAVED in deploy/helpers/wifi.sh).
+MAX_SAVED_WIFI = 15
+
+
 def notice_for(result):
     """What the page says about a helper that did not do what was asked."""
     if result is TIMED_OUT:
@@ -542,9 +548,11 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             response.headers[k] = v
         return response
 
-    def main_page(notice=None, status=200, password=None, fresh=False, typed_name=None):
+    def main_page(notice=None, status=200, password=None, fresh=False, typed_name=None,
+                  ssh_password=None):
         """The Main page. typed_name: what was typed into the bridge's name,
-        drawn in its field again. fresh: an action may have changed the state, so it is
+        drawn in its field again. ssh_password: the SSH password just made,
+        drawn this once. fresh: an action may have changed the state, so it is
         read again. It is also read again when a mode has failed, this time
         clearing the failure, because this page now shows its reason once."""
         modes = g.state.get("modes", {})
@@ -552,10 +560,11 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             try:
                 g.state = card.state(clear_failed=True)
             except CardError:
-                if not password:
+                if not password and not ssh_password:
                     raise
                 # A new password must not be lost from view: every client
-                # needs it. Draw it with the state from before the action.
+                # needs it, and the SSH password cannot be shown again. Draw
+                # it with the state from before the action.
         state = g.state
         model = model_of(state)
         port = next((p for p in state.get("ports", [])
@@ -570,6 +579,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             default_login_user=state.get("default_login_user") if state.get("default_login") is True else None,
             ssh_address=ssh_address(state),
             busy=fetch_busy(state), notice=notice, password=password,
+            ssh=state.get("ssh") or {}, ssh_password=ssh_password,
             typed_name=typed_name), status
 
     def confirm(title, text, button, fields, tab="main", back="/"):
@@ -621,6 +631,42 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         if not result.ok:
             return main_page(notice_for(result), fresh=changed)
         return main_page(password=result.out.strip(), fresh=changed)
+
+    @app.post("/ssh")
+    def ssh_login():
+        """The SSH login of a card made from the image. generate: a
+        password, SSH on, the password drawn this once (the card keeps only
+        its hash). It is done once: these pages ask nobody who they are, so
+        a second password would be anybody's for the asking; a forgotten one
+        is replaced only after a factory reset. The helper refuses it itself;
+        the check here only saves the call. A second generate gets the page
+        with no notice: the box already says that the password is generated
+        once. on, off: SSH switched, the password kept."""
+        action = request.form.get("action", "")
+        ssh = g.state.get("ssh") or {}
+        if action not in ("generate", "on", "off"):
+            return refused("Unknown action.")
+        if not ssh.get("offered"):
+            return refused("This card's SSH login is its owner's: it is not managed on this page.")
+        if action == "generate" and ssh.get("generated"):
+            return main_page(status=400)
+        result = card.ssh_login(action)
+        if not result.ok:
+            if action == "generate" and SSH_GENERATED_ONCE in result.err:
+                # Generated meanwhile from another browser: the state read
+                # again shows it, and the box says the rest.
+                return main_page(status=400, fresh=True)
+            return main_page(notice_for(result), fresh=True)
+        if action == "on":
+            return main_page({"kind": "ok", "text": "SSH is on."}, fresh=True)
+        if action == "off":
+            return main_page({"kind": "ok", "text": "SSH is off. The password is kept."}, fresh=True)
+        password = result.out.strip()
+        if not password:
+            return main_page({"kind": "error", "text": "SSH is on, but the card did not say the "
+                              "password, and it cannot be generated again: do a factory reset."},
+                             fresh=True)
+        return main_page(ssh_password=password, fresh=True)
 
     @app.post("/bridge-name")
     def bridge_name():
@@ -715,11 +761,21 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         modes, so a failed mode is left for the Main page to show."""
         g.state = card.state()
 
-    def wifi_page(notice=None, status=200):
+    def wifi_page(notice=None, status=200, side=None, show_ap_password=False):
+        """The page shows one side: "ap" (the card's own network) or "client"
+        (the networks to join). The switch only asks for the other side
+        (?as=ap, ?as=client): nothing is saved by it. side says which one an
+        answer to a form shows; without either, the side the card is on."""
         net = g.state["network"]
+        client_mode = net.get("mode") == "client"
+        asked = side or request.args.get("as")
+        showing = asked == "client" if asked in ("ap", "client") else client_mode
         return render_template("wifi.html", tab="wifi", head=head_of(g.state), net=net,
+                               client_mode=client_mode, showing_client=showing,
                                leaving=leaving(net), open_at=open_after_join(net),
-                               notice=notice), status
+                               open_own=open_on_own_network(net),
+                               show_ap_password=show_ap_password,
+                               max_saved=MAX_SAVED_WIFI, notice=notice), status
 
     def then_reboot(title, text):
         """After a saved network: reboot, so that the choice made at boot is
@@ -739,23 +795,55 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def wifi():
         return wifi_page()
 
+    NO_NETWORK_CHOSEN = "Choose a network from the list or type its name."
+
+    def saved_then_reboot(result, side, text):
+        """After a save that went through: the reboot, and what happens next.
+        One that did not: the page again, on the side it was saved from."""
+        if not result.ok:
+            fresh_state()
+            return wifi_page(notice_for(result), side=side)
+        return then_reboot("Saved: the card is restarting", text)
+
     @app.post("/wifi/save")
     def wifi_save():
+        """"Save and reboot" on the Wi-Fi Client side: the card becomes a
+        Wi-Fi Client. With a network and its password, that network is saved
+        first. With neither, the card joins a network it has saved already;
+        a network and a password are needed only when it has none."""
         # A typed name wins over one picked from the list. One that is empty
         # or only spaces counts as not typed; any other is passed on exactly
         # as typed, spaces at either end included.
         name = next((v for v in (request.form.get("name", ""), request.form.get("pick", ""))
                      if v.strip()), "")
-        if not name:
-            return wifi_page({"kind": "error", "text": "Choose a network from the list or type its name."},
-                             400)
-        result = card.wifi_save(name, request.form.get("password", ""))
-        if not result.ok:
-            fresh_state()
-            return wifi_page(notice_for(result))
+        password = request.form.get("password", "")
         net = g.state["network"]
-        return then_reboot(
-            "Saved: the card is restarting",
+        saved = net.get("saved") or []
+        joined_next = ("%s It joins one of its saved networks: join the same one on your phone or "
+                       "computer and open %s. If the card cannot join one (out of range, a changed "
+                       'password), it comes back as "%s" after a few minutes.'
+                       % (leaving(net), open_after_join(net), ap_name(net)))
+        if not name:
+            # A password with no network is a slip, not a wish for a saved one.
+            if password or not saved:
+                return wifi_page({"kind": "error", "text": NO_NETWORK_CHOSEN}, 400, side="client")
+        elif not password and not any(s.get("ssid") == name for s in saved):
+            return wifi_page({"kind": "error", "text": "Type the password of the network you chose."},
+                             400, side="client")
+        if (password and len(saved) >= MAX_SAVED_WIFI
+                and not any(s.get("ssid") == name for s in saved)):
+            # The helper refuses it too; this saves the call and its wait.
+            return wifi_page({"kind": "error", "text": "The card has %d Wi-Fi networks saved, the "
+                              "most it keeps. Forget one first." % MAX_SAVED_WIFI}, 400, side="client")
+        if not password:
+            # Nothing new to save: the card joins a network it has saved.
+            if net.get("mode") == "client":
+                return wifi_page({"kind": "ok", "text": "Nothing to save: the card is a Wi-Fi Client "
+                                  "already. To join another network, choose it and type its password."},
+                                 side="client")
+            return saved_then_reboot(card.wifi_mode("client"), "client", joined_next)
+        return saved_then_reboot(
+            card.wifi_save(name, password), "client",
             '%s Join your own network, "%s", on your phone or computer and open %s. '
             "If the card cannot join it (a wrong password, out of range), it comes back "
             'as "%s" after a few minutes.' % (leaving(net), name, open_after_join(net), ap_name(net)))
@@ -764,28 +852,63 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def wifi_scan():
         result = card.wifi_scan()
         fresh_state()
-        return wifi_page(None if result.ok else notice_for(result))
+        # Scan again is only on the Wi-Fi Client side of the page.
+        return wifi_page(None if result.ok else notice_for(result), side="client")
+
+    @app.post("/wifi/ap/show")
+    def wifi_ap_show():
+        """The card's own network's password, drawn in place of the dots. It
+        is in the state already: nothing is run."""
+        return wifi_page(side="ap", show_ap_password=True)
 
     @app.post("/wifi/ap")
     def wifi_ap():
+        """"Save and reboot" on the Access Point side: the card becomes an
+        Access Point. A password left empty keeps the one it has; with the
+        name unchanged too, only the switch is saved."""
         name = request.form.get("name", "")
-        result = card.ap_save(name, request.form.get("password", ""))
-        if not result.ok:
-            fresh_state()
-            return wifi_page(notice_for(result))
-        return then_reboot(
-            "Saved: the card is restarting",
-            'When the card puts up its own network, it is now called "%s" and has the new '
-            "password. Join it on your phone or computer and open %s."
-            % (name, open_on_own_network(g.state["network"])))
+        password = request.form.get("password", "")
+        net = g.state["network"]
+        where = "Join it on your phone or computer and open %s." % open_on_own_network(net)
+        if not name:
+            return wifi_page({"kind": "error", "text": "Type a name for the card's own network."},
+                             400, side="ap")
+        if not password and name == net.get("ap_name"):
+            if net.get("mode") != "client":
+                return wifi_page({"kind": "ok", "text": "Nothing to save: the card is an Access Point "
+                                  "already, with this name and password."}, side="ap")
+            return saved_then_reboot(
+                card.wifi_mode("ap"), "ap",
+                'The card comes back as an Access Point: its own network, "%s". %s' % (name, where))
+        keep = net.get("ap_password") or ""
+        if not password and not keep:
+            return wifi_page({"kind": "error", "text": "Type a password for the card's own network."},
+                             400, side="ap")
+        # The helper also sets the card to Access Point.
+        return saved_then_reboot(
+            card.ap_save(name, password or keep), "ap",
+            'The card comes back as an Access Point: its own network, now called "%s", with %s. %s'
+            % (name, "the new password" if password else "the password it had", where))
 
     @app.post("/wifi/forget")
     def wifi_forget():
         uuid = request.form.get("id", "")
         entry = next((s for s in g.state["network"].get("saved", []) if s.get("id") == uuid), None)
+        net = g.state["network"]
+        # With no other network saved the card can only be its own network:
+        # the switch is set to say so. A failure there is not fatal (a Wi-Fi
+        # Client with nothing to join becomes its own network at boot anyway),
+        # so it is not reported.
+        last = not any(s.get("id") != uuid for s in net.get("saved", []))
         result = card.wifi_forget(uuid)
-        after = ("After the reboot it joins another saved network, or puts up its own, "
-                 '"%s".' % ap_name(g.state["network"]))
+        if result.ok and last and net.get("mode") == "client":
+            card.wifi_mode("ap")
+        if last:
+            after = ('After the reboot it is an Access Point: its own network, "%s". Join it on '
+                     "your phone or computer and open %s." % (ap_name(net), open_on_own_network(net)))
+        else:
+            after = ("After the reboot it joins another saved network, or puts up its own, "
+                     '"%s".' % ap_name(net))
         active = bool(entry and entry.get("active"))
         # The helper prints "reboot" when the card is on that network, also
         # when the state read before the forget did not say so.
@@ -813,11 +936,12 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
                 return message("Forget did not finish: the card is restarting",
                                "%s The card may have left that network, so it is restarting. %s"
                                % (said, after), 200, with_state=False)
-            return wifi_page(notice_for(result))
+            return wifi_page(notice_for(result), side="client")
         fresh_state()
+        # The saved networks are on the Wi-Fi Client side of the page.
         if not result.ok:
-            return wifi_page(notice_for(result))
-        return wifi_page({"kind": "ok", "text": "Forgotten."})
+            return wifi_page(notice_for(result), side="client")
+        return wifi_page({"kind": "ok", "text": "Forgotten."}, side="client")
 
     # The qFT8 page
 

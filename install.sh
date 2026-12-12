@@ -150,9 +150,23 @@ if [ "$held" = yes ]; then
 else
   echo "Done. Reboot to make the card read-only: sudo reboot"
 fi
-echo "Then open the card's pages: on its own Wi-Fi network Link-705 at http://10.42.0.1;"
-echo "on this network at http://link705.local, or <bridge name>.local once the bridge is given a name"
-echo "(the Main page shows the address that works)."
+# Where the card is after its next boot: the Wi-Fi page's switch decides
+# (net-choose reads it). Only the word "client" as the first line joins a
+# saved network; anything else, or no file, is the card's own network.
+# install-card.sh has just set a card with no setting that is on a saved
+# Wi-Fi network to "client", so the file is read here, after it.
+wifi_mode=''
+IFS= read -r wifi_mode 2>/dev/null < /etc/link705/wifi-mode || true
+if [ "$wifi_mode" = client ]; then
+  echo "The card is a Wi-Fi Client: after a boot it joins its saved network, and its pages are at"
+  echo "http://link705.local, or <bridge name>.local once the bridge is given a name"
+  echo "(the Main page shows the address that works)."
+else
+  echo "The card is an Access Point: after a boot it puts up its own Wi-Fi network, Link-705 with the"
+  echo "password abcdefgh (unless you changed them on the Wi-Fi page). Join it and open http://10.42.0.1."
+  echo "To have the card join your network instead: on its Wi-Fi page move the switch to Wi-Fi Client"
+  echo "and press \"Save and reboot\" (for a network not saved yet, choose it and type its password first)."
+fi
 }
 
 main "$@"

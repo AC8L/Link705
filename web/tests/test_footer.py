@@ -41,7 +41,7 @@ def test_every_page_ends_with_the_strip(card, tmp_path):
     for name, r in pages(app_with(card, f)).items():
         assert r.status_code in (200, 404), name
         text, said = footer_of(r)
-        assert said == "1.0-Beta1 AC8L ©2026", (name, said)
+        assert said == "ver 1.0-Beta1 AC8L ©2026", (name, said)
         main = text[text.index('<main class="page">'):text.index("</main>")]
         assert '<footer class="foot">' in main, name
         before = text[:text.index('<footer class="foot">')]
@@ -65,9 +65,9 @@ def test_no_version_unless_it_is_one(card, tmp_path, content):
 def test_the_first_line_is_the_version(card, tmp_path):
     f = tmp_path / "version"
     f.write_text("x" * 24 + "\nsecond line\n")
-    assert footer_of(app_with(card, f).get("/"))[1] == "x" * 24 + " AC8L ©2026"
+    assert footer_of(app_with(card, f).get("/"))[1] == "ver " + "x" * 24 + " AC8L ©2026"
     f.write_text("2.0+rc_1")
-    assert footer_of(app_with(card, f).get("/"))[1] == "2.0+rc_1 AC8L ©2026"
+    assert footer_of(app_with(card, f).get("/"))[1] == "ver 2.0+rc_1 AC8L ©2026"
 
 
 def test_the_version_is_read_once_when_the_program_starts(card, tmp_path):
@@ -75,7 +75,7 @@ def test_the_version_is_read_once_when_the_program_starts(card, tmp_path):
     f.write_text("1.0-Beta1\n")
     client = app_with(card, f)
     f.write_text("9.9\n")
-    assert footer_of(client.get("/"))[1] == "1.0-Beta1 AC8L ©2026"
+    assert footer_of(client.get("/"))[1] == "ver 1.0-Beta1 AC8L ©2026"
 
 
 def test_a_directory_in_place_of_the_file_is_no_version(card, tmp_path):
@@ -86,7 +86,7 @@ def test_the_repositorys_version_passes_the_programs_check():
     from link705web.app import CARD_VERSION_RE
     first = (REPO / "VERSION").read_bytes().split(b"\n")[0].decode("ascii")
     assert CARD_VERSION_RE.fullmatch(first), first
-    assert first == "1.0-Beta2"
+    assert first == "1.0"
 
 
 def test_the_callsign_and_year_are_constants_of_the_program():
@@ -107,7 +107,7 @@ def test_the_qft8_version_check_is_still_the_qft8_one():
 def strip_only(r, status):
     assert r.status_code == status, r.status_code
     text, said = footer_of(r)
-    assert said == "1.0-Beta1 AC8L ©2026"
+    assert said == "ver 1.0-Beta1 AC8L ©2026"
     assert "Traceback" not in text and "boom-detail" not in text
     return text
 

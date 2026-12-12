@@ -53,6 +53,7 @@ case "$*" in
       printf '%s:%s:%s\n' "$t" "$u" "$f"
     done < "$T/list" ;;
   "-t -f UUID connection show") [ -e "$T/list-fails" ] && exit 8; cut -d: -f3 "$T/list" 2>/dev/null ;;
+  "-t -f TYPE,UUID connection show") [ -e "$T/list-fails" ] && exit 8; cut -d: -f1,3 "$T/list" 2>/dev/null ;;
   "connection load "*)
     [ -e "$T/load-locks-dir" ] && chmod u-w "$(dirname "$3")"
     [ -e "$T/load-says" ] && { echo "Could not load file '$3'"; exit 0; }
@@ -103,6 +104,8 @@ calls() { tr '\n' '|' < "$tmp/calls"; }
 # wifi <password-or-empty> <args...>: run the helper with the password on stdin.
 wifi() { local pass=$1; shift; printf '%s\n' "$pass" | bash "$script" "$@" >"$tmp/out" 2>"$tmp/err"; }
 home="$conns/link705-52b23b0349e9.nmconnection"
+# The Wi-Fi page's switch: Access Point without the file.
+mode_file="$root/etc/link705/wifi-mode"
 # refused <what>: exit 2 (in $rc), a message, no file, no nmcli, no mount.
 refused() {
   [ "$rc" -eq 2 ] || fail "$1: exit $rc"
@@ -136,7 +139,8 @@ grep -q 'correct horse' "$tmp/calls" && fail "save: the password is in the calls
 grep -q 'correct horse' "$tmp/envs" && fail "save: the password is in nmcli's environment"
 grep -q 'correct horse' "$tmp/out" "$tmp/err" && fail "save: the password was printed"
 opened_around save
-ok "save: keyfile with the name's bytes and the password, mode 600, loaded, card open around it"
+[ "$(cat "$mode_file" 2>/dev/null)" = client ] || fail "save: the card was not set to Wi-Fi Client: '$(cat "$mode_file" 2>/dev/null)'"
+ok "save: keyfile with the name's bytes and the password, mode 600, loaded, card open around it; the card set to Wi-Fi Client"
 
 reset; : > "$tmp/load-ignored"
 wifi 'correct horse' save HomeWiFi; rc=$?
@@ -145,6 +149,7 @@ grep -q -x -F "wifi: NetworkManager did not accept this network; nothing was sav
 [ -z "$(ls -A "$conns")" ] || fail "save, load ignored: a file is left: $(ls -A "$conns")"
 grep -q 'correct horse' "$tmp/calls" "$tmp/envs" "$tmp/out" "$tmp/err" && fail "save, load ignored: the password was shown or passed on"
 opened_around "save, load ignored"
+[ ! -e "$mode_file" ] || fail "save, load ignored: the card was set to Wi-Fi Client"
 sed -n '/remount,rw/,/remount,ro/p' "$tmp/calls" | grep -q -x 'nmcli -t -f UUID connection show' || fail "save, load ignored: not checked with the card open: $(calls)"
 ok "save: a file NetworkManager loads with exit 0 but does not list: exit 1, said so, file removed with the card open, card closed, no password shown"
 
@@ -210,10 +215,15 @@ reset; : > "$tmp/load-says"
 wifi 'correct horse' save HomeWiFi; rc=$?
 refused_cleanly "first save refused" 'correct horse'
 [ -z "$(ls -A "$conns")" ] || fail "first save refused: files: $(ls -A "$conns")"
+# The listing is read before anything is written (the limit of saved
+# networks needs it): one that fails stops the save with the card unopened.
 reset; : > "$tmp/list-fails"
 wifi 'correct horse' save HomeWiFi; rc=$?
-refused_cleanly "listing fails" 'correct horse'
-[ -z "$(ls -A "$conns")" ] || fail "listing fails: files: $(ls -A "$conns")"
+[ "$rc" -eq 1 ] || fail "listing fails: exit $rc"
+grep -q -x -F "wifi: cannot list the saved networks (nmcli failed); nothing was saved" "$tmp/err" || fail "listing fails: message: $(cat "$tmp/err")"
+grep -q -E '^(mount|nmcli connection load)' "$tmp/calls" && fail "listing fails: the card was opened or a file loaded: $(calls)"
+grep -q -F 'correct horse' "$tmp/calls" "$tmp/envs" "$tmp/out" "$tmp/err" && fail "listing fails: the password was shown or passed on"
+[ -z "$(ls -A "$conns" 2>/dev/null)" ] || fail "listing fails: files: $(ls -A "$conns")"
 ok "a first save that is refused, or whose listing cannot be read, leaves no file"
 
 reset; : > "$tmp/load-locks-dir"; : > "$tmp/load-says"
@@ -588,7 +598,8 @@ wifi '' forget "$home_uuid"; rc=$?
 [ "$rc" -eq 1 ] || fail "forget, nmcli fails: exit $rc"
 grep -q -E '^(nmcli connection (delete|reload)|mount)' "$tmp/calls" && fail "forget, nmcli fails: calls: $(calls)"
 reset
-fake nmcli 'exit 8'; chmod 0755 "$tmp/bin/nmcli"
+# The listing answers (nothing saved yet); it is the load that fails.
+fake nmcli 'case "$*" in "connection load "*) exit 8 ;; esac; exit 0'; chmod 0755 "$tmp/bin/nmcli"
 wifi 'correct horse' save HomeWiFi; rc=$?
 [ "$rc" -eq 1 ] || fail "save, load fails: exit $rc"
 [ "$(cat "$tmp/opts")" = ro ] || fail "save, load fails: card left open"
@@ -659,6 +670,73 @@ grep -q -x -F "$lookfail" "$tmp/err" || fail "sort fails: message: $(cat "$tmp/e
 [ -z "$(ls -A "$tmp/run" | grep -v -x nearby)" ] || fail "sort fails: left: $(ls -A "$tmp/run")"
 ok "scan: a stage of the pipeline that fails counts as a failed scan: the old list kept, exit 1"
 
+# --- mode ---
+ap_uuid=1f70507a-0705-4a05-8705-a00000000705
+reset
+wifi '' mode client; rc=$?
+[ "$rc" -eq 2 ] || fail "mode client, nothing saved: exit $rc"
+grep -q 'no network is saved' "$tmp/err" || fail "mode client, nothing saved: message: $(cat "$tmp/err")"
+[ ! -e "$mode_file" ] || fail "mode client, nothing saved: written"
+grep -q '^mount' "$tmp/calls" && fail "mode client, nothing saved: the card was opened"
+echo "802-11-wireless:link705-ap:$ap_uuid" >> "$tmp/list"
+wifi '' mode client; rc=$?
+[ "$rc" -eq 2 ] || fail "mode client, only the card's own network: exit $rc"
+[ ! -e "$mode_file" ] || fail "mode client, only the card's own network: written"
+ok "mode client with no saved network (the card's own does not count): refused, nothing opened or written"
+
+reset; echo '802-11-wireless:home:52b23b03-49e9-19ae-c940-a5c90be40170' >> "$tmp/list"
+wifi '' mode client || fail "mode client: exit $?: $(cat "$tmp/err")"
+[ "$(cat "$mode_file")" = client ] || fail "mode client: file is '$(cat "$mode_file")'"
+[ "$(stat -f %Lp "$mode_file" 2>/dev/null || stat -c %a "$mode_file")" = 644 ] || fail "mode client: mode is not 644"
+opened_around "mode client"
+: > "$tmp/calls"
+wifi '' mode ap || fail "mode ap: exit $?: $(cat "$tmp/err")"
+[ "$(cat "$mode_file")" = ap ] || fail "mode ap: file is '$(cat "$mode_file")'"
+opened_around "mode ap"
+grep -q '^nmcli' "$tmp/calls" && fail "mode ap: nmcli was asked: $(calls)"
+[ "$(ls -A "$conns")" = "" ] || fail "mode: a network file was written: $(ls -A "$conns")"
+ok "mode client and mode ap: the word in /etc/link705/wifi-mode, mode 644, card open around it; ap asks nmcli nothing"
+
+reset
+wifi '' mode ap || fail "mode ap, nothing saved: exit $?"
+[ "$(cat "$mode_file")" = ap ] || fail "mode ap, nothing saved: file is '$(cat "$mode_file")'"
+ok "mode ap needs no saved network"
+
+# The card's own network is saved from the Access Point side of the page.
+reset; echo '802-11-wireless:home:52b23b03-49e9-19ae-c940-a5c90be40170' >> "$tmp/list"
+wifi '' mode client || fail "ap-save over client: mode client: exit $?"
+wifi 'new-ap-pass' ap-save Shack || fail "ap-save over client: exit $?: $(cat "$tmp/err")"
+[ "$(cat "$mode_file")" = ap ] || fail "ap-save over client: the card is still '$(cat "$mode_file")'"
+opened_around "ap-save over client"
+wifi '' mode client || fail "ap-default over client: mode client: exit $?"
+wifi '' ap-default || fail "ap-default over client: exit $?"
+[ "$(cat "$mode_file")" = client ] || fail "ap-default over client: the switch was changed to '$(cat "$mode_file")'"
+ok "ap-save also sets the card to Access Point; ap-default (net-choose, the installer, the factory reset) leaves the switch alone"
+
+reset; echo '802-11-wireless:home:52b23b03-49e9-19ae-c940-a5c90be40170' >> "$tmp/list"; : > "$tmp/list-fails"
+wifi '' mode client; rc=$?
+[ "$rc" -eq 1 ] || fail "mode client, nmcli fails: exit $rc"
+[ ! -e "$mode_file" ] || fail "mode client, nmcli fails: written"
+grep -q '^mount' "$tmp/calls" && fail "mode client, nmcli fails: the card was opened"
+ok "mode client when the saved networks cannot be listed: exit 1, nothing opened or written"
+
+for args in 'mode' 'mode AP' 'mode Client' 'mode client ap' 'mode both' 'mode ../x'; do
+  reset
+  # shellcheck disable=SC2086
+  wifi '' $args; rc=$?
+  [ "$rc" -eq 2 ] || fail "wifi $args: exit $rc"
+  [ ! -e "$mode_file" ] || fail "wifi $args: written"
+  grep -q -E '^(nmcli|mount)' "$tmp/calls" && fail "wifi $args: calls: $(calls)"
+done
+ok "mode with no word, two, or any word but ap and client: exit 2, nothing asked, opened or written"
+
+reset
+wifi 'correct horse' save HomeWiFi || fail "save over ap: first save: exit $?"
+wifi '' mode ap || fail "save over ap: mode ap: exit $?"
+wifi 'correct horse' save Other || fail "save over ap: second save: exit $?"
+[ "$(cat "$mode_file")" = client ] || fail "save over ap: file is '$(cat "$mode_file")'"
+ok "a save on a card set to Access Point sets it to Wi-Fi Client again"
+
 # --- usage ---
 for args in "" "bogus" "forget" "forget a b"; do
   reset
@@ -678,5 +756,34 @@ sleep 0.5; kill -TERM "$sp"; wait "$sp" 2>/dev/null
 sleep 2
 [ "$(cat "$tmp/run/card.users" 2>/dev/null)" = 0 ] || fail "TERM during the open: card.users is $(cat "$tmp/run/card.users" 2>/dev/null)"
 [ "$(cat "$tmp/opts")" = ro ] || fail "TERM during the open: card left $(cat "$tmp/opts")"
-grep -q '^nmcli' "$tmp/calls" && fail "TERM during the open: nmcli was called: $(calls)"
+# The listing for the limit of saved networks comes before the open; nothing after it.
+grep '^nmcli' "$tmp/calls" | grep -q -v -x 'nmcli -t -f TYPE,UUID connection show' && fail "TERM during the open: nmcli was called for more than the listing: $(calls)"
 ok "a signal during the open leaves the card read-only and loads nothing"
+
+# --- the limit: the card keeps 15 saved networks ---
+# full <n>: a list of n saved Wi-Fi networks besides the card's own and a wired one.
+full() {
+  local i
+  { printf '802-3-ethernet:Wired connection 1:%s\n' "$wired_uuid"
+    printf '802-11-wireless:link705-ap:%s\n' "$ap_uuid"
+    for i in $(seq 1 "$1"); do printf '802-11-wireless:net-%s:00000000-0000-4000-8000-%012d\n' "$i" "$i"; done
+  } > "$tmp/list"
+}
+reset; full 14
+wifi 'correct horse' save HomeWiFi || fail "limit: the 15th network was refused: $(cat "$tmp/err")"
+[ -e "$home" ] || fail "limit: the 15th network has no file"
+reset; full 15
+wifi 'correct horse' save HomeWiFi; rc=$?
+[ "$rc" -eq 2 ] || fail "limit: a 16th network: exit $rc: $(cat "$tmp/err")"
+grep -q -x -F "wifi: the card has 15 Wi-Fi networks saved, the most it keeps: forget one first" "$tmp/err" || fail "limit: message: $(cat "$tmp/err")"
+[ -z "$(ls -A "$conns" 2>/dev/null)" ] || fail "limit: a file was written: $(ls -A "$conns")"
+grep -q -E '^(mount|nmcli connection (load|reload))' "$tmp/calls" && fail "limit: the card was opened or a file loaded: $(calls)"
+grep -q -F 'correct horse' "$tmp/calls" "$tmp/envs" "$tmp/out" "$tmp/err" && fail "limit: the password was shown or passed on"
+[ ! -e "$mode_file" ] || fail "limit: the card was made a Wi-Fi Client"
+# One of the 15 may be saved again (a new password), and the card's own network is never counted or refused.
+reset; full 14; printf '802-11-wireless:link705-wifi-52b23b0349e9:%s\n' "$home_uuid" >> "$tmp/list"
+wifi 'battery staple' save HomeWiFi || fail "limit: a saved network could not be saved again: $(cat "$tmp/err")"
+grep -q -x 'psk=battery staple' "$home" || fail "limit: the new password is not in the file"
+reset; full 15
+wifi 'new-ap-pass' ap-save Link-705 || fail "limit: the card's own network was refused: $(cat "$tmp/err")"
+ok "the card keeps 15 saved networks: the 15th is saved, a 16th is refused (exit 2, said, nothing written, card unopened), one of the 15 can be saved again, and the card's own network is not counted"

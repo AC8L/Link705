@@ -30,10 +30,11 @@
 # its first boot stays writable with cloud-init on, so that the stock first
 # boot and Raspberry Pi Imager's settings (user, SSH key, Wi-Fi, country) can
 # do their work; link705-firstboot then makes the card read-only and restarts
-# it (image/link705-firstboot.sh). Its login is pi / raspberry with SSH on,
-# unless a user is set in Imager (see link705-firstboot.sh; Imager 2 offers
-# no customisation for an image picked with "Use custom"). The image
-# contains no qFT8: qFT8 is installed from the card's qFT8 page.
+# it (image/link705-firstboot.sh). SSH is off and its login, pi, has no
+# password until one is generated on the card's Main page, unless a login is
+# set in Imager (see link705-firstboot.sh; Imager 2 offers no customisation
+# for an image picked with "Use custom"). The image contains no qFT8: qFT8 is
+# installed from the card's qFT8 page.
 #
 # Writes <out>/link705-<VERSION>[-<LABEL>].img.xz and <out>/SHA256SUMS with its
 # checksum. (The name leaves out Raspberry Pi OS on purpose: the file must
@@ -227,17 +228,22 @@ chroot "$mnt" systemctl enable link705-firstboot.service
 install -d -m 755 "$mnt/etc/systemd/system/link705-net.service.d"
 install -m 644 "$here/link705-net-wifi.conf" "$mnt/etc/systemd/system/link705-net.service.d/link705-image.conf"
 
-say "login: user pi, SSH on"
-# The image's login is pi / raspberry (README, "Logging in"). The password
-# itself is set at the first boot, after cloud-init (link705-firstboot.sh):
-# Raspberry Pi OS's cloud-init makes pi its default user with the password
-# locked, and a user set in Imager must not find pi open beside it. Here the
+say "login: user pi, no password, SSH off"
+# The image's login is pi, with no password and SSH off (README, "Logging
+# in"): "Generate" on the card's Main page makes a password, once, and
+# switches SSH on (deploy/helpers/ssh-login.sh). Raspberry Pi OS's cloud-init
+# makes pi its default user with the password locked, and it stays locked;
+# the first boot (link705-firstboot.sh) tells the pages that this login is
+# theirs, or, for a login set in Imager, switches SSH on for it. Here the
 # rest of what Raspberry Pi's userconf does for a chosen user: a shell, no
 # first-boot dialog asking for a user, no "rename the user" banner on SSH.
 chroot "$mnt" usermod -s /bin/bash pi
 rm -f "$mnt/etc/ssh/sshd_config.d/rename_user.conf"
 chroot "$mnt" systemctl disable userconfig.service
-chroot "$mnt" systemctl enable getty@tty1.service ssh.service
+chroot "$mnt" systemctl enable getty@tty1.service
+# SSH off, whatever the stock image has. ssh.socket is not in every image.
+chroot "$mnt" systemctl disable ssh.service
+chroot "$mnt" systemctl disable ssh.socket 2>/dev/null || true
 
 say "Wi-Fi country $wifi_country, host name $host_name"
 cmdline="$mnt/boot/firmware/cmdline.txt"

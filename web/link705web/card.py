@@ -138,6 +138,12 @@ class Card:
     def wifi_scan(self) -> Result:
         return self._run("wifi", "scan")
 
+    def wifi_mode(self, mode: str) -> Result:
+        return self._run("wifi", "mode", mode)
+
+    def ssh_login(self, action: str) -> Result:
+        return self._run("ssh-login", action)
+
     def ap_save(self, name: str, password: str) -> Result:
         return self._run("wifi", "ap-save", name, password=password)
 

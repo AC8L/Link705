@@ -246,13 +246,13 @@ ok "resolv.conf: the plain file is kept as resolv.conf.link705-orig and becomes 
 
 # --- the sudo rule ---
 rules=$(grep -v -E '^[[:space:]]*(#|$)' "$root/etc/sudoers.d/link705-web.unchecked")
-[ "$(printf '%s\n' "$rules" | wc -l | tr -d ' ')" = 9 ] || fail "sudo: not nine rules: $rules"
+[ "$(printf '%s\n' "$rules" | wc -l | tr -d ' ')" = 10 ] || fail "sudo: not ten rules: $rules"
 printf '%s\n' "$rules" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
   fail "sudo: a line of another form: $(printf '%s\n' "$rules" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
 names=$(printf '%s\n' "$rules" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
-[ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound wifi " ] || fail "sudo: helpers named: $names"
+[ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login wifi " ] || fail "sudo: helpers named: $names"
 for n in $names; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
-ok "the sudo rule: nine lines of the one form (factory-reset and bridge-name among them), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+ok "the sudo rule: ten lines of the one form (factory-reset, bridge-name and ssh-login among them), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
 
 # --- nothing that changes a running system ---
 grep -q -E '^(apt-get|dpkg-query|useradd|usermod|groupadd|loginctl|visudo|systemctl|systemd-tmpfiles|nmcli|findmnt|mount|umount|amixer|alsactl|chown|pkill|udevadm) ' "$tmp/calls" &&
@@ -563,7 +563,15 @@ fake busctl '[ -e '"$tmp"'/avahi-down ] && { echo "Failed to connect to bus" >&2
 # timeout <limit> <command...>: runs the command.
 fake timeout 'shift; exec "$@"'
 fake systemd-tmpfiles '[ -e '"$tmp"'/live-fails ] && exit 1; exit 0'
-fake nmcli '[ -e '"$tmp"'/live-fails ] && exit 1; exit 0'
+# nmcli also says what wlan0 is on, from $tmp/wlan0 (a DEVICE:STATE:CON-UUID
+# line; without the file, nothing), and lists that connection as a saved
+# Wi-Fi network (for wifi mode client).
+fake nmcli '[ -e '"$tmp"'/live-fails ] && exit 1
+case "$*" in
+  "-t -f DEVICE,STATE,CON-UUID device") echo "eth0:unavailable:"; cat '"$tmp"'/wlan0 2>/dev/null ;;
+  "-t -f TYPE,UUID connection show") sed -n "s/^wlan0:[^:]*:\\(..*\\)\$/802-11-wireless:\\1/p" '"$tmp"'/wlan0 2>/dev/null ;;
+esac
+exit 0'
 fake visudo '[ -e '"$tmp"'/visudo-refuses ] && { echo "parse error" >&2; exit 1; }; exit 0'
 # loginctl fails when $tmp/loginctl-fails exists (a card where no services run).
 fake loginctl '[ -e '"$tmp"'/loginctl-fails ] && exit 1; exit 0'
@@ -621,7 +629,7 @@ grep -q -x 'under-clean  card=rw,noatime' "$tmp/calls" || fail "full run: under-
 ok "the first boot's files under the in-memory mounts are cleaned once per run (under-clean), in the files part, with the card open"
 
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl restart link705-mdns-name.service|"
+want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl restart link705-mdns-name.service|"
 [ "$live" = "$want_live" ] || fail "live part: calls were $live"
 grep -q -x "no sound card is named in $sys/etc/link705/qft8-bridge.env: sound levels left as they are" "$tmp/out" ||
   fail "live part, no sound card named: the skip is not said plainly: $(cat "$tmp/out")"
@@ -652,7 +660,7 @@ fresh_sys; mkdir -p "$sys/etc/link705"; filled_settings "$sys/etc/link705/qft8-b
 full
 [ "$rc" -eq 0 ] || fail "filled settings: exit $rc: $(cat "$tmp/err")"
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl restart link705-mdns-name.service|" ] ||
+[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl restart link705-mdns-name.service|" ] ||
   fail "filled settings: live calls were $live"
 ok "the live part on a card whose settings name the sound card: the transmit and receive levels set then stored, between nmcli reload and the pages' restart"
 
@@ -888,3 +896,38 @@ grep -q 'journalctl -u link705-web' "$tmp/err" || fail "pages down: no word on h
 grep -q '^systemctl try-restart qft8-bridge' "$tmp/calls" || fail "pages down: the rest of the live part did not run"
 [ "$(cat "$tmp/opts")" = ro,noatime ] || fail "pages down: the card was left writable"
 ok "pages that are not running after the restart: said loudly, the rest runs, non-zero exit"
+
+# The Wi-Fi page's switch: a card on a saved Wi-Fi network during the run,
+# with no setting yet, becomes a Wi-Fi Client; every other card is left alone.
+wifi_mode="$sys/etc/link705/wifi-mode"
+home_uuid=52b23b03-49e9-19ae-c940-a5c90be40170
+ap_uuid=1f70507a-0705-4a05-8705-a00000000705
+rm -f "$tmp/web-dead"
+fresh_sys
+full
+[ "$rc" -eq 0 ] || fail "wifi mode, wlan0 on nothing: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$wifi_mode" ] || fail "wifi mode, wlan0 on nothing: a setting was written: $(cat "$wifi_mode")"
+for on in "wlan0:disconnected:" "wlan0:connecting (getting IP configuration):$home_uuid" "wlan0:connected:$ap_uuid"; do
+  fresh_sys; echo "$on" > "$tmp/wlan0"
+  full
+  [ "$rc" -eq 0 ] || fail "wifi mode, $on: exit $rc: $(cat "$tmp/err")"
+  [ ! -e "$wifi_mode" ] || fail "wifi mode, $on: a setting was written: $(cat "$wifi_mode")"
+  grep -q 'Wi-Fi Client' "$tmp/out" "$tmp/err" && fail "wifi mode, $on: something was said about it"
+done
+ok "a card on no Wi-Fi network, still connecting, or on its own network gets no switch setting: an Access Point"
+for on in "wlan0:connected:$home_uuid" "wlan0:connected (site only):$home_uuid"; do
+  fresh_sys; echo "$on" > "$tmp/wlan0"
+  full
+  [ "$rc" -eq 0 ] || fail "wifi mode, $on: exit $rc: $(cat "$tmp/err")"
+  [ "$(cat "$wifi_mode" 2>/dev/null)" = client ] || fail "wifi mode, $on: the setting is '$(cat "$wifi_mode" 2>/dev/null)'"
+  grep -q "the Wi-Fi page's switch was set to Wi-Fi Client" "$tmp/out" || fail "wifi mode, $on: not said: $(cat "$tmp/out")"
+  [ "$(cat "$tmp/opts")" = ro,noatime ] || fail "wifi mode, $on: the card was left writable"
+done
+ok "a card on a saved Wi-Fi network during the run, with no switch setting: set to Wi-Fi Client, said so, card read-only at the end"
+echo ap > "$wifi_mode"
+full
+[ "$rc" -eq 0 ] || fail "wifi mode, set to ap: exit $rc"
+[ "$(cat "$wifi_mode")" = ap ] || fail "wifi mode, set to ap: changed to '$(cat "$wifi_mode")'"
+grep -q "switch was set" "$tmp/out" && fail "wifi mode, set to ap: said it was set"
+ok "a card whose switch is set keeps its setting, also Access Point while it is on a saved network"
+rm -f "$tmp/wlan0"

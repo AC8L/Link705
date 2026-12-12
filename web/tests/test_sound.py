@@ -170,6 +170,27 @@ def test_a_note_does_not_keep_the_global_sub_margin(client):
     assert re.search(r'margin:\s*0\s*;', rule)
 
 
+def test_a_lines_field_and_switch_columns_grow_with_what_they_hold(client):
+    """The level field's width is in em, so a browser's smallest font size
+    (Safari: "Never use font sizes smaller than") widens it. A column of a
+    fixed width then left the switch drawn on top of the field. So the two
+    columns take their width from what is in them, and the widths that line
+    the rows up are the least widths of the field and the switch."""
+    css = client.get("/static/style.css").get_data(as_text=True)
+
+    def rule(selector):
+        return re.search(r'(?<![\w.-])%s\s*\{([^}]*)\}' % re.escape(selector), css).group(1)
+
+    tracks = re.search(r'grid-template-columns:\s*([^;]*);', rule(".levels .line")).group(1)
+    assert tracks.split() == ["max-content", "max-content", "1fr"]
+    assert re.search(r'min-width:\s*64px', rule(".levels .line input[type=number]"))
+    assert re.search(r'min-width:\s*46px', rule(".levels .line .check"))
+    # A switch with no field before it takes both columns, so its note
+    # starts where the notes of the other lines do (64 + 4 + 46).
+    alone = rule(".levels .line .check:first-child")
+    assert re.search(r'grid-column:\s*1\s*/\s*3', alone) and re.search(r'min-width:\s*114px', alone)
+
+
 def test_a_monitor_has_no_playback_fields(client):
     text = page(client.get("/sound"))
     speaker, mic, agc = rows(text)[1:]

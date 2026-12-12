@@ -26,8 +26,8 @@
     <th>qFT8</th>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page: the bridge switched on, the address, password and bridge name to enter in qFT8, and the reboot, shut down and factory reset buttons"></a></td>
-    <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="140" alt="The Wi-Fi page on the card's own network: the networks found nearby, the card's own network name and password, and the saved networks"></a></td>
+    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page: the bridge switched on, the address, password and bridge name to enter in qFT8, the SSH login box, and the reboot, shut down and factory reset buttons"></a></td>
+    <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="190" alt="The Wi-Fi page of a card that is a Wi-Fi Client: the switch between Access Point and Wi-Fi Client, the networks found nearby with the fields for a network's name and password, and the saved networks"></a></td>
     <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page: playback and capture levels of a USB sound device, and qFT8's own transmit level"></a></td>
     <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, and the Remove button"></a></td>
   </tr>
@@ -35,8 +35,8 @@
 
 | Page | What it does |
 |---|---|
-| **Main** | The bridge's switch and status, the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with your login kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager. |
-| **Wi-Fi** | Join a network nearby, rename the card's own network or change its password, forget saved networks. |
+| **Main** | The bridge's switch and status, the name and password to enter in qFT8, a password or name of your own, the **SSH login** of a card flashed from the image (SSH is off until you generate a password there), reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager. |
+| **Wi-Fi** | Switch the card between Access Point (its own network) and Wi-Fi Client (a network nearby); rename the card's own network or change its password; join and forget saved networks. |
 | **Sound** | Transmit and receive levels of every USB sound device, with defaults for a device you have not saved, kept across reboots. |
 | **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
 
@@ -139,7 +139,7 @@ There are three ways to get a Link705 card. The first is the easiest.
    *Choose device → Raspberry Pi Zero 2 W*, *Choose OS → Use custom*, pick the
    downloaded file, then your SD card. Raspberry Pi Imager 2 offers no OS
    customisation for a custom image, and none is needed: the card starts with
-   its own Wi-Fi network and a default login (see
+   its own Wi-Fi network and with SSH off (see
    [Logging in](#logging-in-ssh)), and you add your home Wi-Fi network from
    the card's Wi-Fi page. The image's Wi-Fi country is `US`; for another
    country, [build the image yourself](#c-build-the-image-yourself) with
@@ -178,10 +178,17 @@ There are three ways to get a Link705 card. The first is the easiest.
    network and the read-only file system. It is safe to run again: the same
    one line **updates** a Link705 card and keeps its settings; a card that
    is already read-only is writable for the run and read-only again after.
-3. `sudo reboot`. The card comes back read-only. From now on it answers at
-   `link705.local`, or at `<bridge name>.local` once the bridge has a name,
-   not at the host name set in Imager (that stays only the name the card
-   gives your router). Carry on with [First use](#first-use).
+3. `sudo reboot`. The card comes back read-only.
+   - **Set up over Wi-Fi** (the usual way): the installer sets the card to
+     Wi-Fi Client, so it stays on that network. It answers at
+     `link705.local`, or at `<bridge name>.local` once the bridge has a
+     name, not at the host name set in Imager (that stays only the name the
+     card gives your router).
+   - **Set up over a cable**, with no Wi-Fi joined: it comes back as an
+     Access Point, its own network `Link-705`.
+
+   The switch on the card's Wi-Fi page changes between the two. Carry on
+   with [First use](#first-use).
 
 ### C. Build the image yourself
 
@@ -215,9 +222,12 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 ### First use
 
 1. **Join the card's Wi-Fi** on your device: network **`Link-705`**, password
-   **`abcdefgh`**. (If the card knows a Wi-Fi network that is in range, it
-   joins that instead. Find it there by its address in your router, or, once
-   you have seen it, by the name on its Main page.)
+   **`abcdefgh`**. (A card from the image is always this Access Point. A
+   card set up with `install.sh` over Wi-Fi stays on that network, and any
+   card joins yours once you have moved the switch on its Wi-Fi page to
+   Wi-Fi Client and saved. Find it there at `http://link705.local`, by its
+   address in your router, or, once you have seen it, by the name on its
+   Main page, and open that in place of `10.42.0.1` below.)
 2. **Open `http://10.42.0.1`**, the card's pages.
    - On the **Wi-Fi** page, change the card's network password first: the
      shipped one is public.
@@ -231,34 +241,36 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 ### Logging in (SSH)
 
 You never need to log in to use the card: everything is on its web pages.
-While the default password below is unchanged, the card's Main page shows a
-warning.
-For tinkering, a card flashed from the image (way A or C) has SSH on, with
-this login:
 
-| User | Password |
-|---|---|
-| `pi` | `raspberry` |
+A card flashed from the image (way A or C) starts with **SSH off**, and its
+login, `pi`, has no password: nobody can log in. For tinkering, use the
+**SSH login** box on the card's Main page:
+
+- **Generate** makes a password for `pi`, switches SSH on and shows the
+  password **once**. Write it down: the card keeps only its hash and cannot
+  show it again.
+- **Switch SSH off** and **Switch SSH on** stop SSH and bring it back. The
+  password stays the same.
 
 ```sh
 ssh pi@10.42.0.1            # on the card's own network, Link-705
 ssh pi@<card's name>.local  # on another network: the address shown on the Main page
 ```
 
-> [!CAUTION]
-> **This password is public. Change it** before the card joins any network
-> other than its own, since anyone on that network could log in otherwise.
-> The card is read-only, so make it writable first:
->
-> ```sh
-> sudo remount      # writable until the next reboot
-> passwd            # choose a new password for pi
-> sudo reboot       # read-only again
-> ```
+> [!IMPORTANT]
+> **The password is generated only once.** The card's pages are open to
+> anyone on its network, so a button that made a new password would hand
+> them a login. If you forget the password, do a **factory reset** on the
+> Main page: it switches SSH off again and brings "Generate" back.
 
-Raspberry Pi Imager 2 offers no OS customisation for a custom image, so
-this is the login of every card flashed from the image.
-`pi` can use `sudo`. A factory reset keeps the login as it is.
+`pi` can use `sudo`, with the same password. The card is read-only:
+`sudo remount` makes it writable until the next reboot.
+
+A card set up with `install.sh` (way B) keeps the login and the SSH access
+you gave it, and has no SSH login box. A card flashed from an image up to
+1.0-Beta2 had SSH on with a public password (`pi` / `raspberry`): once it is
+brought up to date, the SSH login box on its Main page says so; press
+"Generate" there for a password of the card's own, or "Switch SSH off".
 
 > [!WARNING]
 > **Lab599 TX-500MP owners:** select **DIG** on the radio by hand, choose radio
@@ -280,7 +292,7 @@ not been tried.
 
 ## Status
 
-**1.0 beta.** The qFT8 bridge appliance is the part that is ready. The
+**1.0.** The qFT8 bridge appliance is the part that is ready. The
 repository also holds `link705d`, the start of an **Icom IC-705 network
 emulator** that will let apps written for the IC-705 (such as RadioMail for
 Winlink) use other radios. It is under construction and hidden on the card

@@ -53,14 +53,14 @@ def test_no_page_text_names_link705_local(client, card):
 def test_after_a_wifi_save_the_mdns_address_is_named(client, card):
     text = page(client.post("/wifi/save", data={"name": "HomeWiFi", "password": "correct horse"}))
     assert 'Join your own network, "HomeWiFi", on your phone or computer and open http://tx-500mp.local.' in text
-    text = page(client.get("/wifi"))
+    text = page(client.get("/wifi?as=client"))
     assert "Join your own network on your phone or computer and open <b>http://tx-500mp.local</b>." in text
 
 
 def test_after_a_wifi_save_without_an_mdns_name_no_local_address_is_promised(client, card):
     card.state_value["network"]["mdns"] = None
     for text in (page(client.post("/wifi/save", data={"name": "HomeWiFi", "password": "correct horse"})),
-                 page(client.get("/wifi"))):
+                 page(client.get("/wifi?as=client"))):
         assert ".local" not in text
         assert "the card's IP address on that network" in text
 

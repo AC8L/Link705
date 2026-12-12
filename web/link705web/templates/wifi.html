@@ -3,7 +3,47 @@
 {% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
 
 <div class="box first">
-  <h2>Your network</h2>
+  <h2>Wi-Fi mode</h2>
+  {# The switch: left is Access Point, right is Wi-Fi Client. Moving it only
+     changes which side of the page is shown (a plain link to this page);
+     nothing is saved and the card does not reboot. The card changes, and
+     reboots, only with the "Save and reboot" button of the side shown. #}
+  <div class="wifi-modes">
+    <span{% if not showing_client %} class="sel"{% endif %}>Access Point</span>
+    <form method="get" action="/wifi"><input type="hidden" name="as" value="{{ 'ap' if showing_client else 'client' }}">
+      <button class="switch{{ ' on' if showing_client }}" aria-label="{{ 'Show Access Point' if showing_client else 'Show Wi-Fi Client' }}"></button></form>
+    <span{% if showing_client %} class="sel"{% endif %}>Wi-Fi Client</span>
+  </div>
+  {% set own = net.ap_name or "Link-705" %}
+  {% if showing_client and client_mode %}
+  {% if net.on == "client" %}
+  <p class="note">The card is a Wi-Fi Client, on "{{ net.name }}".</p>
+  {% else %}
+  <p class="note">The card is a Wi-Fi Client, but it could not join a saved network, so it is its own network, "{{ own }}", until the next boot.</p>
+  {% endif %}
+  {% elif showing_client %}
+  {# The switch moved to Wi-Fi Client on a card that is an Access Point. #}
+  {% if net.saved %}
+  <p class="note"><b>Not saved yet:</b> the card is still an Access Point. "Save and reboot" below makes it a Wi-Fi Client: it reboots and joins a network it has saved, or the one you choose.</p>
+  {% else %}
+  <p class="note"><b>Not saved yet:</b> the card is still an Access Point. It becomes a Wi-Fi Client, and reboots, when you choose a network below and press "Save and reboot".</p>
+  {% endif %}
+  {% elif client_mode %}
+  {# The switch moved to Access Point on a card that is a Wi-Fi Client. #}
+  <p class="note"><b>Not saved yet:</b> the card is still a Wi-Fi Client{% if net.on == "client" %}, on "{{ net.name }}"{% endif %}. "Save and reboot" below makes it an Access Point: it reboots and comes back as its own network, and you open {{ open_own }} there. The saved networks are kept.</p>
+  {% elif net.on == "client" %}
+  {# A card with no setting of the switch that is on a network it joined
+     before, where the installer did not set it to Wi-Fi Client (it does for
+     a card on a saved network; this is the case where that failed). #}
+  <p class="note">The card is on "{{ net.name }}" until the next boot; it then comes up as its own network, "{{ own }}". To keep it on a network of your own, move the switch to Wi-Fi Client and press "Save and reboot".</p>
+  {% else %}
+  <p class="note">The card is an Access Point: its own network, "{{ own }}".</p>
+  {% endif %}
+</div>
+
+{% if showing_client %}
+<div class="box">
+  <h2>Wi-Fi networks nearby</h2>
   <form method="post" action="/wifi/scan">
     <button class="btn plain small">Scan again</button>
   </form>
@@ -13,7 +53,7 @@
   <form method="post" action="/wifi/save">
     {% if net.nearby %}
     <fieldset class="picks">
-      <legend>Found nearby</legend>
+      <legend>Wi-Fi SSID's Found Nearby</legend>
       {% for ssid in net.nearby %}
       <label class="pick"><input type="radio" name="pick" value="{{ ssid }}"><span class="ssid">{{ ssid }}</span>
         {%- if ssid[:1] == " " or ssid[-1:] == " " %} <span class="hint">(has a space at the start or end)</span>{% endif %}</label>
@@ -22,39 +62,24 @@
     {% else %}
     <p>No networks found yet.</p>
     {% endif %}
+    {% if net.saved %}
+    <p class="note">The card has {{ "a network" if net.saved|length == 1 else "networks" }} saved ({% for s in net.saved %}{{ ", " if not loop.first }}"{{ s.ssid or "(no name)" }}"{% endfor %}). To join {{ "it" if net.saved|length == 1 else "one of them" }}, leave the name and the password empty. Fill them in only for another network.</p>
+    {% endif %}
     <label class="field">or type its name
       <input type="text" name="name" maxlength="32" autocomplete="off"
         autocapitalize="none" spellcheck="false">
     </label>
     <label class="field">Password
-      <input type="password" name="password" minlength="8" maxlength="63" required autocomplete="off">
+      <input type="password" name="password" minlength="8" maxlength="63"{{ " required" if not net.saved }} autocomplete="off">
     </label>
     <button class="btn">Save and reboot</button>
   </form>
   <p class="note">{{ leaving }} Join your own network on your phone or computer and open <b>{{ open_at }}</b>. If the card cannot join it (a wrong password, out of range), it comes back as "{{ net.ap_name or "Link-705" }}".</p>
 </div>
 
+{% if net.saved %}
 <div class="box">
-  <h2>The card's own network</h2>
-  <div class="kv"><span>Name now</span><span>{{ net.ap_name }}</span></div>
-  <div class="kv"><span>Password now</span><span>{{ net.ap_password }}</span></div>
-  {% if net.ap_default_password %}
-  <p class="warning">This is the password the card was shipped with, and anyone who has the image knows it: change it.</p>
-  {% endif %}
-  <form method="post" action="/wifi/ap">
-    <label class="field">New name
-      <input type="text" name="name" value="{{ net.ap_name }}" maxlength="32" required autocomplete="off"
-        autocapitalize="none" spellcheck="false">
-    </label>
-    <label class="field">New password
-      <input type="password" name="password" minlength="8" maxlength="63" required autocomplete="new-password">
-    </label>
-    <button class="btn plain">Save and reboot</button>
-  </form>
-</div>
-
-<div class="box">
-  <h2>Saved networks</h2>
+  <h2>Saved Wi-Fi's</h2>
   {% for s in net.saved %}
   <div class="kv"><span>{{ s.ssid or "(no name)" }}</span>
     <form method="post" action="/wifi/forget">
@@ -62,8 +87,41 @@
       <button class="link">{{ "Forget and reboot" if s.active else "Forget" }}</button>
     </form>
   </div>
-  {% else %}
-  <p>None.</p>
   {% endfor %}
+  {% for s in net.saved if s.active %}
+  {% if net.saved|length == 1 %}
+  <p class="note">"Forget and reboot" takes the card off "{{ s.ssid }}" and puts it in Access Point mode: it reboots and comes back as its own network, "{{ net.ap_name or "Link-705" }}".</p>
+  {% else %}
+  <p class="note">"Forget and reboot" takes the card off "{{ s.ssid }}": it reboots and joins another saved network. If it can join none, it comes back as its own network, "{{ net.ap_name or "Link-705" }}".</p>
+  {% endif %}
+  {% endfor %}
+  {# The card keeps up to max_saved networks (the helper's rule). #}
+  <p class="note">{{ net.saved|length }} of {{ max_saved }} saved.{% if net.saved|length >= max_saved %} Forget one before you save another.{% endif %}</p>
 </div>
+{% endif %}
+{% else %}
+<div class="box">
+  <h2>The card's own network</h2>
+  <div class="kv"><span>Wi-Fi SSID</span><span>{{ net.ap_name }}</span></div>
+  {# The password is drawn only after Show, as the bridge's is on the Main page. #}
+  <div class="kv"><span>Wi-Fi Password</span>
+    {% if show_ap_password %}<span>{{ net.ap_password }}</span>
+    {% else %}<form method="post" action="/wifi/ap/show">••••••••
+      <button class="link">Show</button></form>{% endif %}
+  </div>
+  {% if net.ap_default_password %}
+  <p class="warning">This is the password the card was shipped with, and anyone who has the image knows it: change it.</p>
+  {% endif %}
+  <form method="post" action="/wifi/ap">
+    <label class="field">Wi-Fi SSID Name
+      <input type="text" name="name" value="{{ net.ap_name }}" maxlength="32" required autocomplete="off"
+        autocapitalize="none" spellcheck="false">
+    </label>
+    <label class="field">New password (leave empty to keep the one it has)
+      <input type="password" name="password" minlength="8" maxlength="63" autocomplete="new-password">
+    </label>
+    <button class="btn">Save and reboot</button>
+  </form>
+</div>
+{% endif %}
 {% endblock %}

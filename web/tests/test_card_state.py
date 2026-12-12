@@ -147,14 +147,15 @@ def card(tmp_path):
 
 
 TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network",
-       "default_login", "default_login_user"}
+       "default_login", "default_login_user", "ssh"}
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
     "modes": {"bridge", "emulator", "bridge_error", "emulator_error"},
     "bridge": {"name", "name_own", "name_set", "has_password", "tx_volume"},
     "qft8": {"installed", "fetch", "fetch_reason", "version", "previous", "tested", "latest",
              "latest_age", "unpacked", "fetch_bytes", "fetch_total", "present"},
-    "network": {"on", "name", "ap_name", "ap_password", "ap_default_password", "saved", "nearby", "mdns"},
+    "network": {"on", "name", "mode", "ap_name", "ap_password", "ap_default_password", "saved", "nearby", "mdns"},
+    "ssh": {"offered", "user", "on", "generated"},
 }
 
 
@@ -710,6 +711,18 @@ def test_network_ap_and_client(card):
     assert "link705-ap" not in " ".join(card.calls())
 
 
+def test_wifi_mode_is_client_only_when_the_file_says_so(card):
+    """The Wi-Fi page's switch: Access Point without the file, or with
+    anything in it but the word client on its first line."""
+    f = card.root / "etc/link705/wifi-mode"
+    assert card.run()["network"]["mode"] == "ap"
+    for text, want in (("client\n", "client"), ("client", "client"), ("ap\n", "ap"), ("", "ap"),
+                       ("Client\n", "ap"), ("client \n", "ap"), ("ap\nclient\n", "ap"),
+                       ("\nclient\n", "ap")):
+        write(f, text)
+        assert card.run()["network"]["mode"] == want, repr(text)
+
+
 def test_nearby_on_its_own_network_comes_from_the_saved_scan(card):
     card.state("nm.devices", "wlan0:connected:%s\n" % AP_UUID)
     card.state("nm.wifi", "FromNmcli\n")
@@ -1188,24 +1201,24 @@ def test_a_32_character_bridge_name_is_the_intended_name(card):
 
 
 def test_the_marker_the_first_boot_writes_is_what_card_state_reads(card, tmp_path):
-    """image/link705-firstboot.sh's own printf line, run with a getent that
-    answers a made-up hash, writes a marker that card-state accepts against a
-    shadow line holding that hash."""
+    """image/link705-firstboot.sh's own printf line writes the marker of a
+    card made from the image, /etc/link705/ssh-login: card-state accepts what
+    it prints, and with the login's password locked, as the first boot leaves
+    it, the box is offered with SSH off and nothing generated. The first boot
+    writes no default-login any more: that was the public password's record
+    on images up to 1.0-Beta2."""
     fb = (REPO / "image" / "link705-firstboot.sh").read_text()
     lines = [l.strip() for l in fb.splitlines() if l.strip().startswith("printf 'user=")]
     assert len(lines) == 1, lines
     cmd, sep, target = lines[0].rpartition(" > ")
-    assert sep and target == "/etc/link705/default-login"
-    bin_dir = tmp_path / "fb-bin"
-    bin_dir.mkdir()
-    getent = bin_dir / "getent"
-    getent.write_text("#!/bin/sh\n[ \"$*\" = \"shadow pi\" ] && echo 'pi:%s:19000:0:99999:7:::'\n" % MADE_UP_HASH)
-    getent.chmod(0o755)
-    out = subprocess.run(["sh", "-c", cmd], capture_output=True, check=True,
-                         env={"PATH": "%s:%s" % (bin_dir, os.environ["PATH"])}).stdout
-    login_files(card, out, SHADOW)
-    s = run_login(card)
-    assert s["default_login"] is True and s["default_login_user"] == "pi"
+    assert sep and target == "/etc/link705/ssh-login"
+    assert "default-login" not in fb and "chpasswd" not in fb
+    out = subprocess.run(["sh", "-c", cmd], capture_output=True, check=True).stdout
+    ssh_marker(card, "ssh-login", out.decode())
+    login_files(card, None, SHADOW.replace(MADE_UP_HASH, "!"))
+    s = card.run()
+    assert s["ssh"] == {"offered": True, "user": "pi", "on": False, "generated": False}
+    assert s["default_login"] is False and s["default_login_user"] is None
 
 
 @pytest.mark.parametrize("body", ["QFT8_BRIDGE_NAME=shack\r\n", "QFT8_TX_VOLUME=10\r\nQFT8_BRIDGE_NAME=shack\r\n"])
@@ -1218,3 +1231,99 @@ def test_carriage_returns_are_read_alike_for_the_name_and_the_address(card, body
     s = card.run()
     assert s["bridge"]["name"] == "shack\r"
     assert "shack.local" not in s["hosts"]
+
+
+# --- The SSH login of a card made from the image (ssh) ---
+
+def ssh_marker(card, name, text):
+    return write(card.root / "etc/link705" / name, text)
+
+
+def test_no_marker_is_a_card_whose_login_is_its_owners(card):
+    card.state("active.ssh.service", "active\n")
+    assert card.run()["ssh"] == {"offered": False, "user": "", "on": False, "generated": False}
+    # Its SSH is not asked about at all.
+    assert not [c for c in card.calls() if "ssh.service" in c]
+
+
+def test_the_images_marker_offers_the_box_with_ssh_off(card):
+    ssh_marker(card, "ssh-login", "user=pi\n")
+    assert card.run()["ssh"] == {"offered": True, "user": "pi", "on": False, "generated": False}
+    assert "systemctl is-active ssh.service" in card.calls()
+
+
+def test_ssh_is_on_only_while_its_service_is_active(card):
+    ssh_marker(card, "ssh-login", "user=pi\n")
+    for word, on in (("active", True), ("inactive", False), ("failed", False), ("activating", False)):
+        card.state("active.ssh.service", word + "\n")
+        assert card.run()["ssh"]["on"] is on, word
+
+
+def test_the_marker_of_an_older_image_counts_too(card):
+    login_files(card, MARKER, SHADOW)
+    card.state("active.ssh.service", "active\n")
+    s = card.run()
+    # Its public password is not one of its own: one can still be generated.
+    assert s["ssh"] == {"offered": True, "user": "pi", "on": True, "generated": False}
+    assert s["default_login_user"] == "pi"
+    # Once the password is another, none is generated again.
+    login_files(card, None, SHADOW.replace(MADE_UP_HASH, OTHER_HASH))
+    s = card.run()
+    assert s["ssh"]["generated"] is True and s["default_login_user"] is None
+
+
+def test_the_newer_marker_comes_first(card):
+    ssh_marker(card, "ssh-login", "user=radio\n")
+    ssh_marker(card, "default-login", "user=pi\n")
+    assert card.run()["ssh"]["user"] == "radio"
+    # One that names nobody leaves it to the older one, as in the helper.
+    ssh_marker(card, "ssh-login", "# nothing\n")
+    assert card.run()["ssh"]["user"] == "pi"
+
+
+@pytest.mark.parametrize("text", ["", "user=\n", "user=Pi\n", "user=root;x\n", "user=" + "a" * 33 + "\n",
+                                  "name=pi\n", " user=pi\n", "user=pi \n", "user=pï\n"])
+def test_a_marker_that_names_no_possible_login_offers_nothing(card, text):
+    ssh_marker(card, "ssh-login", text)
+    card.state("active.ssh.service", "active\n")
+    assert card.run()["ssh"] == {"offered": False, "user": "", "on": False, "generated": False}
+
+
+def test_a_marker_that_is_a_link_or_a_directory_offers_nothing(card, tmp_path):
+    real = write(tmp_path / "elsewhere", "user=pi\n")
+    marker = card.root / "etc/link705/ssh-login"
+    os.symlink(real, marker)
+    assert card.run()["ssh"]["offered"] is False
+    marker.unlink()
+    marker.mkdir()
+    assert card.run()["ssh"]["offered"] is False
+
+
+def test_ssh_without_systemctl_is_off(card):
+    ssh_marker(card, "ssh-login", "user=pi\n")
+    (card.fakes / "systemctl").unlink()
+    assert card.run(path=str(card.fakes))["ssh"] == {"offered": True, "user": "pi", "on": False,
+                                                     "generated": False}
+
+
+@pytest.mark.parametrize("field, generated", [
+    ("!", False), ("*", False), ("", False), ("!" + OTHER_HASH, False), ("!!", False),
+    (OTHER_HASH, True),
+])
+def test_generated_is_a_password_of_the_logins_own(card, field, generated):
+    """Empty or locked (as the image ships it, and as a factory reset leaves
+    it): none yet. Anything else: one was generated, or set by hand."""
+    ssh_marker(card, "ssh-login", "user=pi\n")
+    write(card.root / "etc/shadow", "root:*:19000:0:99999:7:::\npi:%s:19000:0:99999:7:::\n" % field)
+    out = card.run()
+    assert out["ssh"]["generated"] is generated
+    assert OTHER_HASH not in json.dumps(out)
+
+
+def test_generated_looks_at_the_named_login_only(card):
+    ssh_marker(card, "ssh-login", "user=pi\n")
+    write(card.root / "etc/shadow", "pix:%s:1::::::\nroot:%s:1::::::\n" % (OTHER_HASH, OTHER_HASH))
+    assert card.run()["ssh"]["generated"] is False
+    # No shadow file at all: not generated; the helper says what is wrong when asked.
+    (card.root / "etc/shadow").unlink()
+    assert card.run()["ssh"]["generated"] is False

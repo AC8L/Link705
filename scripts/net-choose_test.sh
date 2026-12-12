@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for deploy/helpers/net-choose.sh and deploy/link705-net.service: at
-# boot the card joins a saved network or becomes Link-705, and a link705-reset
-# file on the boot partition puts Link-705 back as shipped.
+# boot a card set to Wi-Fi Client joins a saved network or becomes Link-705,
+# one set to Access Point (as shipped) becomes Link-705 at once, and a
+# link705-reset file on the boot partition puts Link-705 back as shipped.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/.."
@@ -106,8 +107,14 @@ old_template() {
     '[ipv4]' 'method=shared' 'address1=10.42.0.1/24' '' '[ipv6]' 'method=ignore' > "$ap"
 }
 loopback_only() { printf '%s\n' 'loopback:lo:6d2b7a5c-0000-4000-8000-00000000006c' > "$tmp/list"; }
+# client_mode: the Wi-Fi page's switch on Wi-Fi Client, as wifi mode client
+# and wifi save leave it. Without it the card is an Access Point.
+mode_file="$root/etc/link705/wifi-mode"
+client_mode() { mkdir -p "$root/etc/link705" && echo client > "$mode_file"; }
 no_saved() { printf '%s\n' "802-11-wireless:link705-ap:$ap_uuid" > "$tmp/list"; }
-saved() { printf '%s\n' '802-3-ethernet:Wired connection 1:0c0c0c0c-1111-2222-3333-444444444444' "802-11-wireless:link705-ap:$ap_uuid" "802-11-wireless:netplan-wlan0-HomeWiFi:$home_uuid" > "$tmp/list"; }
+saved() { printf '%s\n' '802-3-ethernet:Wired connection 1:0c0c0c0c-1111-2222-3333-444444444444' "802-11-wireless:link705-ap:$ap_uuid" "802-11-wireless:netplan-wlan0-HomeWiFi:$home_uuid" > "$tmp/list"; client_mode; }
+# saved_only: the same network on a card whose switch was never moved.
+saved_only() { saved; rm -f "$mode_file"; }
 calls() { tr '\n' '|' < "$tmp/calls"; }
 run() { bash "$script" >"$tmp/out" 2>"$tmp/err"; }
 net() { cat "$tmp/run/net" 2>/dev/null; }
@@ -129,6 +136,29 @@ ap_up "no saved network"
 grep -q '^sleep' "$tmp/calls" && fail "no saved network: waited: $(calls)"
 [ "$(net)" = ap ] || fail "no saved network: net is '$(net)'"
 ok "no saved network: Link-705 at once, net says ap"
+
+# --- Access Point: the saved networks are not waited for ---
+reset; saved_only; echo 1 > "$tmp/join-at"
+run || fail "access point, no mode file: exit $?: $(cat "$tmp/err")"
+ap_up "access point, no mode file"
+[ "$(polls)" -eq 0 ] || fail "access point, no mode file: polled $(polls) times"
+grep -q '^sleep' "$tmp/calls" && fail "access point, no mode file: waited: $(calls)"
+[ "$(net)" = ap ] || fail "access point, no mode file: net is '$(net)'"
+[ ! -e "$mode_file" ] || fail "access point, no mode file: a mode file was written"
+grep -q '^mount' "$tmp/calls" && fail "access point, no mode file: the card was opened: $(calls)"
+ok "a saved network in reach, the switch never moved: Link-705 at once, nothing waited for, net says ap"
+
+for word in ap '' Client 'client ' 'clients'; do
+  reset; saved; echo 1 > "$tmp/join-at"; printf '%s\n' "$word" > "$mode_file"
+  run || fail "access point, mode '$word': exit $?: $(cat "$tmp/err")"
+  ap_up "access point, mode '$word'"
+  [ "$(polls)" -eq 0 ] || fail "access point, mode '$word': polled $(polls) times"
+  [ "$(net)" = ap ] || fail "access point, mode '$word': net is '$(net)'"
+done
+reset; saved; echo 1 > "$tmp/join-at"; printf 'client' > "$mode_file"
+run || fail "mode without a line end: exit $?"
+[ "$(net)" = client ] || fail "mode without a line end: net is '$(net)'"
+ok "only the word client joins a saved network (also without a line end); ap, nothing or anything else is Link-705 at once"
 
 # --- saved network joins ---
 reset; saved; echo 2 > "$tmp/join-at"
@@ -163,6 +193,7 @@ ok "saved network never joins: Link-705 after the wait, net says ap"
 # --- names do not count, uuids do ---
 reset
 printf '%s\n' "802-11-wireless:link705-ap:$ap_uuid" '802-11-wireless:link705-ap:d1dec396-7b07-3712-ff08-e9e08ab706a3' > "$tmp/list"
+client_mode
 run || fail "client named link705-ap: exit $?: $(cat "$tmp/err")"
 [ "$(polls)" -eq 3 ] || fail "client named link705-ap: not waited for: polled $(polls) times"
 ap_up "client named link705-ap"
@@ -170,6 +201,7 @@ ap_up "client named link705-ap"
 reset
 printf '%s\n' "802-11-wireless:link705-ap:$ap_uuid" '802-11-wireless:link705-ap:d1dec396-7b07-3712-ff08-e9e08ab706a3' > "$tmp/list"
 echo 2 > "$tmp/join-at"; echo link705-ap > "$tmp/join-name"; echo d1dec396-7b07-3712-ff08-e9e08ab706a3 > "$tmp/join-uuid"
+client_mode
 run || fail "client named link705-ap joins: exit $?"
 grep -q 'connection up' "$tmp/calls" && fail "client named link705-ap joins: the access point was brought up"
 [ "$(net)" = client ] || fail "client named link705-ap joins: net is '$(net)'"
@@ -207,7 +239,8 @@ calls | grep -q -F "mount -o remount,rw $boot|sync |mount -o remount,ro $boot|" 
 [ "$(cat "$tmp/boot-opts")" = ro ] || fail "reset: boot partition left writable"
 [ "$(cat "$tmp/opts")" = ro ] || fail "reset: card left writable"
 [ "$(net)" = ap ] || fail "reset: net is '$(net)'"
-ok "reset file: Link-705 and abcdefgh again, file gone, up at once, nothing deleted"
+[ "$(cat "$mode_file")" = ap ] || fail "reset: the switch is still on '$(cat "$mode_file")'"
+ok "reset file: Link-705 and abcdefgh again, the switch on Access Point, file gone, up at once, nothing deleted"
 
 reset
 echo rw,noatime > "$tmp/boot-opts"; chmod u+w "$boot"; : > "$boot/link705-reset"
@@ -231,11 +264,12 @@ grep -q -x "nmcli connection up uuid $ap_uuid" "$tmp/calls" || fail "reset, cann
 [ "$(net)" = ap ] || fail "reset, cannot remove: net is '$(net)'"
 ok "reset file that cannot be removed: said on stderr, Link-705 as shipped still comes up"
 
-reset
+reset; client_mode
 chmod u+w "$boot"; : > "$boot/link705-reset"; chmod u-w "$boot"
 fake mount 'exit 32'; chmod 0755 "$tmp/bin/mount"
 run || fail "reset, card stays shut: exit $?: $(cat "$tmp/err")"
 grep -q 'link705-reset is kept' "$tmp/err" || fail "reset, card stays shut: no message: $(cat "$tmp/err")"
+[ "$(cat "$mode_file")" = client ] || fail "reset, card stays shut: the switch was changed"
 [ -e "$boot/link705-reset" ] || fail "reset, card stays shut: the reset file was removed"
 grep -q -x "nmcli connection up uuid $ap_uuid" "$tmp/calls" || fail "reset, card stays shut: no Link-705: $(calls)"
 [ "$(net)" = ap ] || fail "reset, card stays shut: net is '$(net)'"

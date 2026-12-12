@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# net-choose: run once at boot by link705-net.service. The card joins one of
-# its saved Wi-Fi networks, or, if it has none or is on none of them after
-# LINK705_NET_WAIT seconds, becomes its own network, Link-705, until the next
-# boot. Writes "client" or "ap" to $LINK705_RUN/net for the pages.
+# net-choose: run once at boot by link705-net.service. The Wi-Fi page's
+# switch (/etc/link705/wifi-mode, written by wifi mode) decides:
+#   Access Point (the file missing, or anything but "client"): the card is its
+#     own network, Link-705, at once, whatever networks are saved.
+#   Wi-Fi Client ("client"): the card joins one of its saved Wi-Fi networks,
+#     or, if it has none or is on none of them after LINK705_NET_WAIT seconds,
+#     becomes its own network, Link-705, until the next boot (the switch stays
+#     on Wi-Fi Client, so the page can still be reached to change it).
+# Writes "client" or "ap" to $LINK705_RUN/net for the pages.
 #
 # A file named link705-reset on the boot partition skips the saved networks:
-# the card's own network goes back to Link-705 and abcdefgh and comes up at
-# once, and the file is removed. The saved networks are kept.
+# the card's own network goes back to Link-705 and abcdefgh, the switch to
+# Access Point, Link-705 comes up at once, and the file is removed. The saved
+# networks are kept.
 #
 # The worst outcome is a card nobody can reach, so every fault on the way
 # (the reset file cannot be removed, the shipped file cannot be written) is
@@ -26,6 +32,7 @@ export LC_ALL=C
 export LINK705_ROOT LINK705_LIB LINK705_RUN
 ap_file="$LINK705_ROOT/etc/NetworkManager/system-connections/link705-ap.nmconnection"
 reset_file="$LINK705_BOOT/link705-reset"
+mode_file="$LINK705_ROOT/etc/link705/wifi-mode"
 # The card's own network is always addressed by its fixed UUID (wifi.sh writes
 # it): a saved network could have the same name.
 ap_uuid=1f70507a-0705-4a05-8705-a00000000705
@@ -187,10 +194,19 @@ if [ -e "$reset_file" ]; then
   # The file is kept until the shipped network is written, so a failed reset
   # is tried again at the next boot.
   if "$LINK705_LIB/wifi" ap-default </dev/null; then
+    "$LINK705_LIB/wifi" mode ap </dev/null ||
+      echo "net-choose: could not set the card to Access Point; it stays on what the Wi-Fi page chose" >&2
     remove_reset || echo "net-choose: could not remove $reset_file; the next boot resets again" >&2
   else
     echo "net-choose: could not write the shipped network; $reset_file is kept" >&2
   fi
+  bring_up_ap
+fi
+
+# The switch on the Wi-Fi page: only "client" joins a saved network.
+mode=''
+IFS= read -r mode 2>/dev/null < "$mode_file" || true
+if [ "$mode" != client ]; then
   bring_up_ap
 fi
 

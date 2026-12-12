@@ -8,9 +8,12 @@
 # Wi-Fi network (neither the card's own saved ones nor the one set in
 # Raspberry Pi Imager), no radio check, the shipped settings and no stored
 # sound levels, and the card comes up as its own network, Link-705 with the
-# password abcdefgh. The card's software, its read-only setup, its users,
-# their SSH access and the wired network are part of the image and are not
-# touched.
+# password abcdefgh. On a card made from the image SSH is off again and its
+# login's password locked, as the image ships (ssh-login reset): this is the
+# one way to a new SSH password, which the Main page generates only once. The card's
+# software, its read-only setup, its users and the wired network are part of
+# the image and are not touched; nor is the SSH access of a card its owner set
+# up with the installer.
 #
 # In this order, going on after a step that fails and counting it:
 #   1. standby (set-mode): the bridge stopped and no longer enabled. If that
@@ -33,19 +36,26 @@
 #      on /var/log and /var/lib/NetworkManager (under-clean): cloud-init's
 #      logs (cloud-init.log holds the network set in Imager, with its
 #      password), the journal, NetworkManager's state
-#   7. Wi-Fi, last, because it is what takes the card off the network the
+#   7. the SSH login of a card made from the image: SSH off and the login's
+#      password locked (ssh-login reset, which tells the cards apart: a card
+#      set up with the installer keeps its owner's login and SSH, and that is
+#      said). Before Wi-Fi, so that the card never comes up as Link-705 with
+#      the public password abcdefgh and a login still open.
+#   8. Wi-Fi, last, because it is what takes the card off the network the
 #      owner is on: Imager's seed file /boot/firmware/network-config (the
 #      boot partition made writable for it and read-only again) and
 #      cloud-init's copies of it (network-config.json and obj.pkl under
 #      /var/lib/cloud/instances/*/); every file in NetworkManager's
 #      directory but the card's own network, whatever its name; every
 #      netplan file that holds a Wi-Fi network (one without wifis: stays);
-#      then the card's own network as shipped (wifi ap-default). No
+#      the Wi-Fi page's switch (/etc/link705/wifi-mode) removed, so the card
+#      is an Access Point; then the card's own network as shipped (wifi
+#      ap-default). No
 #      NetworkManager reload: the card restarts. Imager's user-data and
 #      meta-data (the login user, SSH) and the rest of cloud-init's files
 #      stay.
-#   8. the card closed
-#   9. the restart asked for as power reboot asks for it, two seconds later,
+#   9. the card closed
+#  10. the restart asked for as power reboot asks for it, two seconds later,
 #      so that the page's answer reaches the client first. It restarts also
 #      after a step failed: a half-reset card that stays up is worse than one
 #      that comes up and can be reset again.
@@ -293,7 +303,18 @@ step "$r" "stored sound levels removed" "the stored sound levels were not remove
 step $? "the first boot's logs and NetworkManager's state under the in-memory mounts removed" \
   "the first boot's logs and NetworkManager's state under the in-memory mounts were not all removed"
 
-# 7. Wi-Fi, last
+# 7. the SSH login of a card made from the image: off, as the image ships.
+# ssh-login tells the cards apart itself: exit 2 is a card whose login is its
+# owner's.
+ssh_said=$("$LINK705_LIB/ssh-login" reset 7>&- 8>&- </dev/null 2>&1)
+case $? in
+  0) step 0 "SSH is off and its login's password is locked, as the image ships: a new password can be generated" "" ;;
+  2) echo "factory-reset: the SSH login is the owner's (the card was not made from the image): left as it is" ;;
+  *) [ -z "$ssh_said" ] || printf '%s\n' "$ssh_said" >&2
+     step 1 "" "SSH was not switched off, or its login's password not locked" ;;
+esac
+
+# 8. Wi-Fi, last
 r=0
 # Imager's network, in its seed file and in cloud-init's copies.
 remove_seed || r=1
@@ -329,6 +350,8 @@ else
     fi
   done
 fi
+# The switch on the Wi-Fi page: without its file the card is an Access Point.
+remove_file "$etc/wifi-mode" || r=1
 if [ -L "$conns" ]; then
   : # said above; the card's own network is not written through it
 elif [ -L "$ap_file" ] || [ -d "$ap_file" ]; then
@@ -341,7 +364,7 @@ fi
 step "$r" "Wi-Fi networks removed; the card's own network is Link-705 with the password abcdefgh" \
   "the Wi-Fi networks were not all removed, or the card's own network not written"
 
-# 8. the card closed
+# 9. the card closed
 trap - EXIT
 # Read-only again is said only when it is so: a card someone made writable
 # (sudo remount) before the reset stays writable until the restart.
@@ -355,7 +378,7 @@ else
   echo "factory-reset: the card stays writable while another action uses it; the restart makes it read-only"
 fi
 
-# 9. the restart
+# 10. the restart
 if ! "$LINK705_LIB/power" reboot 7>&- 8>&- </dev/null; then
   step 1 "" "the restart could not be asked for"
   echo "factory-reset: finished with $failed step$([ "$failed" -eq 1 ] || echo s) failed; the card did not restart: restart it by hand" >&2

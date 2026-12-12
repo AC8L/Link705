@@ -63,6 +63,7 @@ test-sh:
 	bash scripts/helpers-env_test.sh
 	bash scripts/sound_test.sh
 	bash scripts/bridge-name_test.sh
+	bash scripts/ssh-login_test.sh
 	bash scripts/mdns-name_test.sh
 	bash scripts/build-image_test.sh
 	bash scripts/build-workflow_test.sh

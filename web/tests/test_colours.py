@@ -91,3 +91,20 @@ def test_the_state_words_are_readable_on_the_rows_ground():
     ground = _luminance("#e6f0f8")
     for colour in ("#167a16", "#14263a", "#b81414"):
         assert (ground + 0.05) / (_luminance(colour) + 0.05) >= 4.5, colour
+
+
+def test_the_wifi_pages_switch_does_not_style_the_main_pages_table_of_modes():
+    """The Wi-Fi page's row of two names had the class of the Main page's
+    table (.modes) and drew that table as a centred flex row. Every rule for
+    .modes itself must be a table's."""
+    plain = re.sub(r'/\*.*?\*/', '', CSS, flags=re.S)
+    rules = [(sel, body) for sel, body in re.findall(r'([^{}]+)\{([^}]*)\}', plain)
+             if re.search(r'(?<![\w-])\.modes(?![\w-])', sel)]
+    assert rules
+    for selector, body in rules:
+        assert "flex" not in body, selector
+    assert re.search(r'\.wifi-modes\s*\{[^}]*display:\s*flex', CSS)
+    wifi = (Path(__file__).resolve().parents[1] / "link705web/templates/wifi.html").read_text()
+    main = (Path(__file__).resolve().parents[1] / "link705web/templates/main.html").read_text()
+    assert 'class="wifi-modes"' in wifi and 'class="modes"' not in wifi
+    assert '<table class="modes">' in main

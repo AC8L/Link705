@@ -6,7 +6,10 @@
 # "make card-install" fills: bin/ (link705d, benchprobe), deploy/,
 # web/link705web/ and scripts/. Safe to run again: the settings, the saved
 # networks, the card's own network as its owner saved it, the chosen mode,
-# qFT8 and the bridge's password are all kept.
+# qFT8 and the bridge's password are all kept. A card that is on a saved
+# Wi-Fi network during the run, and has no setting of the Wi-Fi page's switch
+# yet, is set to Wi-Fi Client, so that it stays on that network (the live
+# part's keep_wifi_client).
 #
 # Three parts, so that an image build can run the first two where nothing is
 # running:
@@ -633,6 +636,34 @@ live_step() {
   "$@" || { echo "install-card: failed: $*" >&2; live_failed=yes; }
 }
 
+# keep_wifi_client: without /etc/link705/wifi-mode a card is an Access Point
+# from its next boot (net-choose). A card that has no such file and is on a
+# saved Wi-Fi network at this moment (one brought up to date from a version
+# without the Wi-Fi page's switch, or a stock card set up over its Wi-Fi) is a
+# Wi-Fi Client in fact: the switch is set to say so (wifi mode client), and
+# the card stays on its network. A card that has the file keeps it. A card on
+# its own network, on a wired one only, or on none stays an Access Point, and
+# so does a card made from the image (no live part runs there). Never fatal:
+# a failure is said, and the card is then an Access Point from its next boot.
+keep_wifi_client() {
+  local mode_file="$R/etc/link705/wifi-mode" list line
+  if [ -e "$mode_file" ] || [ -L "$mode_file" ]; then return 0; fi
+  list=$(nmcli -t -f DEVICE,STATE,CON-UUID device 2>/dev/null) || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      "wlan0:"*":$AP_UUID") return 0 ;;
+      wlan0:connected:?*|wlan0:connected\ \(*\):?*)
+        if LINK705_ROOT="$R" LINK705_LIB="$lib" LINK705_RUN="$run" bash "$lib/wifi" mode client </dev/null; then
+          echo "the card is on a saved Wi-Fi network: the Wi-Fi page's switch was set to Wi-Fi Client, so it stays on that network"
+        else
+          echo "install-card: the card is on a saved Wi-Fi network, but the Wi-Fi page's switch could not be set to Wi-Fi Client: from its next boot the card is an Access Point (its own network) until the switch is moved" >&2
+        fi
+        return 0 ;;
+    esac
+  done <<< "$list"
+  return 0
+}
+
 live_part() {
   echo "== live"
   live_step systemctl daemon-reload
@@ -642,6 +673,7 @@ live_part() {
   live_step udevadm control --reload
   live_step systemd-tmpfiles --create "$tmpfiles"
   live_step nmcli connection reload
+  keep_wifi_client
   [ "$SOUND_SERVER_NEEDED" = yes ] || end_sound_servers
   level_step
   # The card's default levels on every USB sound device not saved by the

@@ -37,6 +37,8 @@ SERIAL_DIRS = os.environ.get("LINK705_SERIAL_DIRS",
 AP_UUID = "1f70507a-0705-4a05-8705-a00000000705"
 AP_FILE = "/etc/NetworkManager/system-connections/link705-ap.nmconnection"
 DEFAULT_AP_PASSWORD = "abcdefgh"
+# The Wi-Fi page's switch (wifi mode writes it; net-choose reads it at boot).
+WIFI_MODE_FILE = "/etc/link705/wifi-mode"
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 TIMEOUT = 5
 # A unit that restarted by itself counts as failed until its present run is
@@ -401,13 +403,20 @@ def ap_settings():
     return name, password
 
 
+def wifi_mode():
+    """The switch on the Wi-Fi page: "client" when its file's first line says
+    so, otherwise "ap" (the file missing too), as net-choose reads it."""
+    first = (read_text(under_root(WIFI_MODE_FILE)) or "").split("\n", 1)[0]
+    return "client" if first == "client" else "ap"
+
+
 def unescape_terse(v):
     return re.sub(r"\\(.)", r"\1", v)
 
 
 def network():
     ap_name, ap_password = ap_settings()
-    net = {"on": "none", "name": "", "ap_name": ap_name, "ap_password": ap_password,
+    net = {"on": "none", "name": "", "mode": wifi_mode(), "ap_name": ap_name, "ap_password": ap_password,
            "ap_default_password": ap_password == DEFAULT_AP_PASSWORD, "saved": [], "nearby": []}
     active = ""
     for line in (run("nmcli", "-t", "-f", "DEVICE,STATE,CON-UUID", "device") or "").splitlines():
@@ -751,6 +760,67 @@ def default_login():
     return None
 
 
+# A card made from the image names the login its Main page manages (SSH off
+# until a password is generated there, once): /etc/link705/ssh-login, one
+# line user=<name>. A card from an image before that one has default-login
+# instead; its user= line counts too. As deploy/helpers/ssh-login.sh reads
+# them.
+SSH_LOGIN_MARKERS = ("/etc/link705/ssh-login", "/etc/link705/default-login")
+NO_SSH_LOGIN = {"offered": False, "user": "", "on": False, "generated": False}
+
+
+def has_own_password(user):
+    """Whether the login has a password of its own: its field in /etc/shadow
+    is neither empty nor locked (! or *), and it is not the public password of
+    an older image. The helper generates none over it. An entry that cannot be
+    read counts as none: the helper then says so itself. Nothing of the field
+    is returned."""
+    try:
+        with open(under_root("/etc/shadow"), "rb") as f:
+            for raw in f:
+                if not raw.startswith(user.encode() + b":"):
+                    continue
+                field = raw.rstrip(b"\n").split(b":")
+                have = field[1] if len(field) > 1 else b""
+                if not have or have[:1] in (b"!", b"*"):
+                    return False
+                return default_login() != user
+    except OSError:
+        return False
+    return False
+
+
+def marker_user(path):
+    """What follows user= on the first such line of a plain marker file, as
+    it is; None without the file or the line."""
+    marker = under_root(path)
+    if not plain_file(marker):
+        return None
+    try:
+        with open(marker, "rb") as f:
+            text = f.read(MARKER_LIMIT).decode("ascii")
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in text.split("\n"):
+        if line.startswith("user="):
+            return line[5:]
+    return None
+
+
+def ssh_login():
+    """The SSH login box of the Main page. offered: the card was made from
+    the image, so its login is managed there; user: that login; on: SSH is
+    running now (asked only on such a card); generated: the login has a
+    password of its own, so none is generated again before a factory reset."""
+    # The first marker that names anyone decides, as in the helper; a name no
+    # login can have counts as no marker (the helper refuses it).
+    user = next((u for u in map(marker_user, SSH_LOGIN_MARKERS) if u), None)
+    if not user or not LOGIN_USER_RE.fullmatch(user):
+        return dict(NO_SSH_LOGIN)
+    on = (run("systemctl", "is-active", "ssh.service") or "").strip() == "active"
+    return {"offered": True, "user": user, "on": on, "generated": has_own_password(user)}
+
+
 def safely(fn, empty, *args):
     try:
         return fn(*args)
@@ -780,7 +850,8 @@ def main():
                               "present": False}),
         "default_login": False,
         "default_login_user": None,
-        "network": safely(network, {"on": "none", "name": "", "ap_name": "", "ap_password": "",
+        "ssh": safely(ssh_login, dict(NO_SSH_LOGIN)),
+        "network": safely(network, {"on": "none", "name": "", "mode": "ap", "ap_name": "", "ap_password": "",
                                     "ap_default_password": False, "saved": [], "nearby": [],
                                     "mdns": None}),
     }

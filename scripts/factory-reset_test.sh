@@ -91,6 +91,17 @@ printf '#!/bin/sh\necho "bridge-radio $* $QFT8_RX_COMMAND" >> "%s/calls"\n' "$tm
 # under-clean notes its call with whether the card was writable then, and
 # fails when $tmp/under-fails exists.
 printf '#!/bin/sh\necho "under-clean $* card=$(cat %s/opts)" >> "%s/calls"\n[ -e "%s/under-fails" ] && { echo "under-clean: /var/log/journal: some entries could not be removed" >&2; exit 1; }\necho "under-clean: /var/log: 1 of cloud-init'"'"'s logs removed"\n' "$tmp" "$tmp" "$tmp" > "$tmp/lib/under-clean"
+# ssh-login notes its call with whether the card was writable then. It
+# answers as on a card made from the image (0), as on a card set up with the
+# installer when $tmp/ssh-owner exists (2, with the helper's words), and
+# fails when $tmp/ssh-fails exists.
+cat > "$tmp/lib/ssh-login" <<EOT
+#!/bin/sh
+echo "ssh-login \$* card=\$(cat $tmp/opts)" >> "$tmp/calls"
+[ -e "$tmp/ssh-owner" ] && { echo "ssh-login: this card's login is its owner's (it was not made from the image): its SSH is not managed here" >&2; exit 2; }
+[ -e "$tmp/ssh-fails" ] && { echo "ssh-login: the password of pi could not be locked" >&2; exit 1; }
+exit 0
+EOT
 chmod 0755 "$tmp/bin/"* "$tmp/lib/"*
 export QFT8_STRAY_WAIT=1
 export PATH="$tmp/bin:$PATH"
@@ -175,6 +186,7 @@ dirty() {
   echo '{"cat_device": "/dev/serial/by-id/usb-x"}' > "$root/etc/link705/config.json"; chmod 600 "$root/etc/link705/config.json"
   echo 'state.Device {}' > "$root/var/lib/alsa/asound.state"
   echo Device > "$root/etc/link705/sound-saved"
+  echo client > "$root/etc/link705/wifi-mode"
   printf '[connection]\nid=link705-wifi-0123456789ab\n' > "$conns/link705-0123456789ab.nmconnection"
   printf '[connection]\nid=link705-wifi-ba9876543210\n' > "$conns/link705-ba9876543210.nmconnection"
   cp "$conns/link705-0123456789ab.nmconnection" "$conns/link705-0123456789ab.nmconnection~"
@@ -199,7 +211,7 @@ dirty() {
 reset_run() {
   /bin/rm -rf "$tmp/run" "$tmp/fetch-busy" "$tmp/radio-busy" "$tmp/ro-fails" "$tmp/setmode-fails" "$tmp/setmode-keeps-bridge" \
     "$tmp/boot-opts" "$tmp/boot-rw-fails" "$tmp/rm-fails" "$tmp/radio-busy-later" "$tmp/radio-n" "$tmp/stray" "$tmp/stray-survives-term" "$tmp/stray-survives-kill" \
-    "$tmp/under-fails"
+    "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; echo active > "$tmp/active"
 }
 run() { LINK705_ROOT="$root" LINK705_LIB="$tmp/lib" LINK705_RUN="$tmp/run" bash "$script" "$@" >"$tmp/out" 2>"$tmp/err"; rc=$?; }
@@ -261,6 +273,9 @@ grep -q -i 'home' "$tmp/out" "$tmp/err" && fail "reset: a network's name was pri
 grep -q -E '^(mount|findmnt) .*/boot' "$tmp/calls" && fail "reset: the boot partition was remounted under a made-up root: $(calls)"
 ok "Imager's seed file and cloud-init's two copies, every file in NetworkManager's directory but the own one (whatever its name), every netplan file with wifis: and half-written settings are gone; user-data, meta-data, cloud-init.disabled and the rest of /var/lib/cloud are kept; no copy of the password is left anywhere; netplan names and the count of network files are said, never a network's name"
 
+[ ! -e "$root/etc/link705/wifi-mode" ] || fail "reset: the Wi-Fi page's switch is still on '$(cat "$root/etc/link705/wifi-mode")'"
+ok "the Wi-Fi page's switch (wifi-mode) is removed: the card is an Access Point again"
+
 [ -f "$root/etc/link705/sound-saved" ] && [ ! -s "$root/etc/link705/sound-saved" ] && [ "$(mode "$root/etc/link705/sound-saved")" = 644 ] ||
   fail "reset: the saved sound devices are not an empty file, 0644: $(cat "$root/etc/link705/sound-saved" 2>&1)"
 grep -q -x 'factory-reset: stored sound levels removed' "$tmp/out" || fail "reset: no line for the sound step: $(cat "$tmp/out")"
@@ -281,7 +296,8 @@ ok "the settings are byte for byte the factory copies, 0644 root:root and 0640 r
 [ "$(line_of '^set-mode standby$')" -lt "$(line_of '^mount -o remount,rw')" ] || fail "order: the card opened before standby: $(calls)"
 [ "$(line_of '^mount -o remount,rw')" -lt "$(line_of '^rm ')" ] || fail "order: removed before the card was opened: $(calls)"
 first_wifi=$(line_of '^rm .*(system-connections|netplan)/')
-last_other=$(grep -n -E '^rm ' "$tmp/calls" | grep -v -E 'system-connections|netplan' | tail -1 | cut -d: -f1)
+# The Wi-Fi page's switch (wifi-mode) is part of the Wi-Fi step.
+last_other=$(grep -n -E '^rm ' "$tmp/calls" | grep -v -E 'system-connections|netplan|/etc/link705/wifi-mode$' | tail -1 | cut -d: -f1)
 [ -n "$first_wifi" ] && [ "$last_other" -lt "$first_wifi" ] || fail "order: Wi-Fi was not removed last: $(calls)"
 grep -q -E "^rm .*(qft8|staging|alsa|link705/(bridge-password|radio-check))" "$tmp/calls" || fail "order: no other removal was noted: $(calls)"
 ap_written=$(line_of "^mv .*link705-ap\\.nmconnection\\.[A-Za-z0-9]+ $ap\$")
@@ -304,6 +320,34 @@ grep -q -x 'under-clean  card=rw' "$tmp/calls" || fail "under-clean: not called 
 grep -q -x 'factory-reset: the first boot.s logs and NetworkManager.s state under the in-memory mounts removed' "$tmp/out" || fail "under-clean: no line for the step: $(cat "$tmp/out")"
 grep -q -x "under-clean: /var/log: 1 of cloud-init's logs removed" "$tmp/out" || fail "under-clean: its count is not shown: $(cat "$tmp/out")"
 ok "the first boot's logs and NetworkManager's state under the in-memory mounts (under-clean): a step of its own, once, with the card open, after the sound levels and before Wi-Fi; its counts and the step's line said"
+
+# The SSH login of a card made from the image: off again, a step of its own
+# with the card open, before the Wi-Fi step.
+[ "$(grep -c '^ssh-login' "$tmp/calls")" -eq 1 ] || fail "ssh-login: not called once: $(calls)"
+grep -q -x 'ssh-login reset card=rw' "$tmp/calls" || fail "ssh-login: not 'reset' with the card open: $(grep '^ssh-login' "$tmp/calls")"
+[ "$(line_of '^ssh-login')" -gt "$(line_of '^under-clean')" ] || fail "ssh-login: before under-clean: $(calls)"
+[ "$(line_of '^ssh-login')" -lt "$first_wifi" ] || fail "ssh-login: not before the Wi-Fi step: $(calls)"
+grep -q -x "factory-reset: SSH is off and its login's password is locked, as the image ships: a new password can be generated" "$tmp/out" || fail "ssh-login: no line for the step: $(cat "$tmp/out")"
+ok "a card made from the image: SSH switched off and its password locked (ssh-login reset), once, with the card open, before Wi-Fi; the step's line said"
+
+fresh_card; dirty; reset_run; : > "$tmp/ssh-owner"
+run RESET
+[ "$rc" -eq 0 ] || fail "owner's login: exit $rc: $(cat "$tmp/err")"
+grep -q -x "factory-reset: the SSH login is the owner's (the card was not made from the image): left as it is" "$tmp/out" || fail "owner's login: not said: $(cat "$tmp/out")"
+[ ! -s "$tmp/err" ] || fail "owner's login: something on standard error: $(cat "$tmp/err")"
+[ "$(tail -n 1 "$tmp/out")" = "factory-reset: done; the card restarts as Link-705" ] || fail "owner's login: last line: $(tail -n 1 "$tmp/out")"
+ok "a card set up with the installer (ssh-login refuses, exit 2): the owner's SSH is left as it is, said, no failure, nothing on standard error"
+
+fresh_card; dirty; reset_run; : > "$tmp/ssh-fails"
+run RESET
+[ "$rc" -eq 1 ] || fail "ssh-login fails: exit $rc"
+grep -q -x 'ssh-login: the password of pi could not be locked' "$tmp/err" || fail "ssh-login fails: the helper's words are not shown: $(cat "$tmp/err")"
+grep -q -x "factory-reset: failed: SSH was not switched off, or its login's password not locked" "$tmp/err" || fail "ssh-login fails: not said: $(cat "$tmp/err")"
+[ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "ssh-login fails: last line: $(tail -n 1 "$tmp/err")"
+[ ! -e "$conns/preconfigured.nmconnection" ] && grep -q -x 'psk=abcdefgh' "$ap" || fail "ssh-login fails: the Wi-Fi step was not done"
+[ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "ssh-login fails: no restart: $(calls)"
+[ "$(cat "$tmp/opts")" = ro ] || fail "ssh-login fails: card left writable"
+ok "ssh-login that fails: counted, its words and the step's said, the Wi-Fi step still done, the card closed and restarted"
 
 fresh_card; dirty; reset_run; : > "$tmp/under-fails"
 run RESET

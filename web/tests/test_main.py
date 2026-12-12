@@ -688,3 +688,12 @@ def test_without_qft8_the_status_edge_is_off_like_the_words(client, card, unit):
     row = row_of(page(client.get("/")), "bridge")
     assert 'class="status off"' in row
     assert "Bridge is Off" in row
+
+
+def test_the_row_of_power_buttons_wraps_when_it_does_not_fit(client):
+    """With a large smallest font size on a narrow phone the three buttons
+    are wider than the page: the last one goes under, not off the edge."""
+    css = client.get("/static/style.css").get_data(as_text=True)
+    rule = re.search(r'(?<![\w.-])\.foot\s*\{([^}]*)\}', css).group(1)
+    assert re.search(r'flex-wrap:\s*wrap', rule)
+

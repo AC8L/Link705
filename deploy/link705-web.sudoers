@@ -13,3 +13,4 @@ link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/qft8-fetch
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/sound
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/factory-reset
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/bridge-name
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/ssh-login

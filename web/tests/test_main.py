@@ -697,3 +697,352 @@ def test_the_row_of_power_buttons_wraps_when_it_does_not_fit(client):
     rule = re.search(r'(?<![\w.-])\.foot\s*\{([^}]*)\}', css).group(1)
     assert re.search(r'flex-wrap:\s*wrap', rule)
 
+
+
+# --- The Tailscale row ---
+
+def ts_row(text):
+    return re.search(r'<tr class="mode" id="tailscale">.*?</tr>', text, re.S).group(0)
+
+
+def ts_state(card, **kw):
+    card.state_value["network"]["on"] = "client"
+    card.state_value["tailscale"].update(**kw)
+
+
+def row_text(text):
+    return " ".join(re.sub(r"<[^>]+>", " ", ts_row(text)).split())
+
+
+def test_the_row_comes_after_the_bridges_with_the_same_markup(client, card):
+    text = page(client.get("/"))
+    assert text.index('id="bridge"') < text.index('id="tailscale"')
+    b = re.search(r'<tr class="mode" id="bridge">.*?</tr>', text, re.S).group(0)
+    t = ts_row(text)
+    cells = lambda row: re.findall(r'<td class="([^"]*)"', row)
+    assert cells(t) == cells(b)
+    assert '<td class="sw"><form method="post" action="/tailscale/switch">' in t
+    assert '<td class="sw"><form method="post" action="/mode">' in b
+    assert '<button class="switch"' in t and '<button class="switch"' in b
+    assert t.count("<td") == b.count("<td") == 3
+
+
+def test_row_off(client, card):
+    t = ts_row(page(client.get("/")))
+    assert "Tailscale is Off" in t and "operate your radio from internet" in t
+    assert 'name="to" value="on"' in t and 'class="switch"' in t and 'aria-label="Switch on"' in t
+    assert 'class="status off"' in t
+
+
+@pytest.mark.parametrize("fields, line", [
+    (dict(switch=True, state="not-installed"), "Tailscale is On · not installed"),
+    (dict(switch=True, installed=True, state="needs-login"), "Tailscale is On · not joined"),
+    (dict(switch=True, installed=True, joined=True, state="starting", network="example.ts.net"),
+     "Tailscale is On · joined, waiting for its address"),
+    (dict(switch=True, installed=True, joined=True, state="connected", in_force=True,
+          bridge_bind="100.101.102.103", address="100.101.102.103", network="example.ts.net"),
+     "Tailscale is On · bridge listens on Tailscale only"),
+    (dict(switch=True, installed=True, joined=True, state="connected", in_force=True, bridge_bind="all"),
+     "Tailscale is On · connected"),
+    (dict(switch=True, installed=True, joined=True, state="invalid"),
+     "Tailscale is On · sign-in no longer valid"),
+    (dict(switch=True, installed=True, joined=True, state="ap"),
+     "Tailscale is On · stopped: the card is its own network"),
+    (dict(switch=True, state="not-installed", fetch="installing"), "Tailscale is On · being installed"),
+    # a "removing" left by an earlier build is no status
+    (dict(switch=True, installed=True, state="starting", fetch="removing"), "Tailscale is On · not joined"),
+])
+def test_main_row_off_on_states(client, card, fields, line):
+    ts_state(card, **fields)
+    text = page(client.get("/"))
+    assert line in row_text(text)
+    t = ts_row(text)
+    assert 'name="to" value="off"' in t and 'class="switch on"' in t and 'aria-label="Switch off"' in t
+
+
+def test_the_dot_is_green_only_while_in_force(client, card):
+    ts_state(card, switch=True, installed=True, joined=True, state="connected", in_force=True,
+             bridge_bind="100.101.102.103")
+    assert 'class="status running"' in ts_row(page(client.get("/")))
+    ts_state(card, in_force=False, bridge_bind="")
+    assert 'class="status off"' in ts_row(page(client.get("/")))
+
+
+def test_the_row_points_at_the_tab(client, card):
+    ts_state(card, switch=True, state="not-installed")
+    assert 'install it on the <a href="/tailscale">Tailscale page</a>' in ts_row(page(client.get("/")))
+    ts_state(card, installed=True, state="needs-login")
+    assert '<a href="/tailscale">Tailscale page</a>' in ts_row(page(client.get("/")))
+    ts_state(card, switch=False)
+    assert 'href="/tailscale"' not in page(client.get("/"))
+
+
+@pytest.mark.parametrize("switch", [True, False])
+def test_main_names_the_network_of_a_joined_card_when_off(client, card, switch):
+    ts_state(card, switch=switch, installed=True, joined=True, network="example.ts.net", state="starting")
+    assert "in the Tailscale network example.ts.net" in row_text(page(client.get("/")))
+    ts_state(card, network="")
+    assert "in a Tailscale network" in row_text(page(client.get("/")))
+    ts_state(card, joined=False, network="example.ts.net")
+    line = row_text(page(client.get("/")))
+    assert not re.search(r"\bin (a|the) Tailscale network", line)
+
+
+def test_main_does_not_repeat_the_way_in_under_the_switch(client, card):
+    # Sardar, 2026-12-13: the row under the switch does not say how to connect;
+    # the box "Enter in qFT8 on the client" does, and it alone.
+    card.state_value["modes"]["bridge"] = "active"
+    ts_state(card, switch=True, installed=True, joined=True, state="connected", in_force=True, network="example.ts.net",
+             address="100.101.102.103", dns_name="link705.example.ts.net", bridge_bind="100.101.102.103")
+    text = page(client.get("/"))
+    row = row_text(text)
+    assert "example.ts.net" not in row and "in Tailscale as" not in row and "Tailscale network" not in row
+    assert "operate your radio from internet" in row
+    assert '<div class="kv"><span>Address</span><span>link705.example.ts.net or 100.101.102.103</span></div>' in text
+
+
+@pytest.mark.parametrize("switch", [True, False])
+def test_main_names_the_network_while_the_address_row_does_not_name_the_card(client, card, switch):
+    # A join that is not the owner's is still seen: while the Address row is
+    # the local one, the row names the network, never the way in.
+    ts_state(card, switch=switch, installed=True, joined=True, state="starting", network="example.ts.net",
+             dns_name="link705.example.ts.net")
+    text = page(client.get("/"))
+    assert "link705.example.ts.net" not in text
+    row = row_text(text)
+    assert "in the Tailscale network example.ts.net" in row and "in Tailscale as" not in row
+    ts_state(card, dns_name="")
+    row = row_text(page(client.get("/")))
+    assert "in the Tailscale network example.ts.net" in row and "in Tailscale as" not in row
+    ts_state(card, network="", dns_name="link705.example.ts.net")
+    row = row_text(page(client.get("/")))
+    assert "in a Tailscale network" in row and "in Tailscale as" not in row
+    ts_state(card, joined=False)
+    assert not re.search(r"\bin (a|the) Tailscale network", row_text(page(client.get("/"))))
+
+
+@pytest.mark.parametrize("value", [5, None, ["link705.example.ts.net"]])
+def test_main_draws_a_full_name_that_is_not_a_string_as_empty(client, card, value):
+    ts_state(card, switch=True, installed=True, joined=True, state="connected", network="example.ts.net",
+             dns_name=value)
+    row = row_text(page(client.get("/")))
+    assert "in the Tailscale network example.ts.net" in row and "in Tailscale as" not in row
+
+
+@pytest.mark.parametrize("value", ["<script>x</script>", "link 705.example.ts.net", "<b>.example.ts.net", "l\u00efnk705.example.ts.net",
+                                 "link705", "-x.example.ts.net", "a" * 64 + ".example.ts.net", "x..example.ts.net"])
+def test_a_full_name_that_is_not_a_dns_name_does_not_arrive(client, card, value):
+    ts_state(card, switch=True, installed=True, joined=True, network="example.ts.net", dns_name=value)
+    text = page(client.get("/"))
+    assert "script" not in text and "705.example" not in text
+    row = row_text(text)
+    assert "in the Tailscale network example.ts.net" in row and "in Tailscale as" not in row
+
+
+OLD_PARAGRAPH = ("qFT8 finds the bridge by its name on the same network. If it does not, type the address by "
+                 "hand. Then the password.")
+
+
+def ts_in_force(card, bridge, bind):
+    card.state_value["modes"]["bridge"] = bridge
+    ts_state(card, switch=True, installed=True, joined=True, state="connected", in_force=True,
+             address="100.101.102.103", dns_name="link705.example.ts.net", bridge_bind=bind)
+
+
+def test_in_force_with_the_bridge_off_says_enter_the_password(client, card):
+    ts_in_force(card, "inactive", "")
+    text = html.unescape(page(client.get("/")))
+    assert "finds the bridge by its name" not in text
+    assert "Enter the password. In qFT8, choose your radio's type" in text
+
+
+def test_in_force_and_bound_says_enter_the_password(client, card):
+    ts_in_force(card, "active", "100.101.102.103")
+    text = html.unescape(page(client.get("/")))
+    assert "finds the bridge by its name" not in text and "Enter the password." in text
+
+
+def test_in_force_with_the_bridge_running_unbound_keeps_the_sentence(client, card):
+    ts_in_force(card, "active", "all")
+    text = html.unescape(page(client.get("/")))
+    assert OLD_PARAGRAPH in text and "Enter the password." not in text
+
+
+def test_not_in_force_keeps_the_sentence(client, card):
+    ts_in_force(card, "active", "all")
+    card.state_value["tailscale"]["in_force"] = False
+    text = html.unescape(page(client.get("/")))
+    assert OLD_PARAGRAPH in text and "Enter the password." not in text
+
+
+def test_main_says_key_expiry_on_a_connected_card_without_a_name_line(client, card):
+    ts_state(card, switch=True, installed=True, joined=True, state="connected", in_force=True, network="example.ts.net",
+             address="100.101.102.103", dns_name="link705.example.ts.net", key_expiry="2027-06-11")
+    row = ts_row(page(client.get("/")))
+    assert '<div class="hint">key expiry is on: see the <a href="/tailscale">Tailscale page</a></div>' in row
+    assert "example.ts.net" not in row
+
+
+def test_main_says_key_expiry_is_on_with_a_link_to_the_tab(client, card):
+    ts_state(card, switch=True, installed=True, joined=True, state="connected", network="example.ts.net",
+             key_expiry="2027-06-11")
+    row = ts_row(page(client.get("/")))
+    assert '<div class="hint">key expiry is on: see the <a href="/tailscale">Tailscale page</a></div>' in row
+    assert row.index("in the Tailscale network example.ts.net") < row.index("key expiry is on")
+
+
+def test_main_says_key_expiry_is_on_without_a_link_while_switched_off(client, card):
+    ts_state(card, switch=False, installed=True, joined=True, state="off", network="example.ts.net",
+             key_expiry="2027-06-11")
+    text = page(client.get("/"))
+    assert '<div class="hint">key expiry is on</div>' in ts_row(text)
+    assert 'href="/tailscale"' not in text
+
+
+@pytest.mark.parametrize("value", ["off", ""])
+def test_main_says_nothing_of_key_expiry_when_off_or_unknown(client, card, value):
+    ts_state(card, switch=True, installed=True, joined=True, state="connected", key_expiry=value)
+    assert "key expiry" not in ts_row(page(client.get("/"))).lower()
+
+
+def test_main_says_nothing_of_key_expiry_for_a_card_that_has_not_joined(client, card):
+    ts_state(card, switch=True, installed=True, joined=False, state="connected", key_expiry="2027-06-11")
+    assert "key expiry" not in ts_row(page(client.get("/"))).lower()
+
+
+def test_the_network_name_is_drawn_as_text(client, card):
+    ts_state(card, switch=True, installed=True, joined=True, network="<script>x</script>")
+    text = page(client.get("/"))
+    assert "<script>x</script>" not in text and "&lt;script&gt;x&lt;/script&gt;" in text
+
+
+def test_a_state_without_the_tailscale_part_still_draws(client, card):
+    card.state_value.pop("tailscale")
+    assert "Tailscale is Off" in page(client.get("/"))
+
+
+def test_no_refresh_for_the_tailscale_row(client, card):
+    ts_state(card, switch=True, state="not-installed", fetch="installing")
+    assert REFRESH not in client.get("/").data
+
+
+@pytest.mark.parametrize("fields", [
+    {}, dict(switch=True, state="not-installed"), dict(switch=True, installed=True, state="needs-login"),
+    dict(switch=True, installed=True, joined=True, state="connected", in_force=True),
+    dict(switch=True, state="not-installed", fetch="installing")])
+def test_the_row_always_says_what_it_is_for(client, card, fields):
+    ts_state(card, **fields)
+    assert '<div class="hint">operate your radio from internet</div>' in ts_row(page(client.get("/")))
+
+
+OLD_NAME_SENTENCES = ("qFT8 finds the bridge by its name on the same network", "type the address by hand",
+                      "found under its new name", ".local.")
+
+
+def test_the_old_paragraphs_about_finding_the_bridge_by_name_stay_unless_it_is_bound(client, card):
+    text = page(client.get("/"))
+    for words in ("qFT8 finds the bridge by its name on the same network. If it does not, type the address by hand. Then the password.",
+                  "in qFT8 the bridge is then found under its new name. The card's address changes with it: &lt;name&gt;.local."):
+        assert words in text
+    card.state_value["tailscale"].update(switch=True, bridge_bind="all")
+    text = page(client.get("/"))                     # not bound ("all"): the paragraphs are as they were
+    assert all(words in text for words in (
+        "qFT8 finds the bridge by its name on the same network. If it does not, type the address by hand. Then the password.",
+        "in qFT8 the bridge is then found under its new name. The card's address changes with it: &lt;name&gt;.local."))
+
+
+def test_when_the_bridge_is_bound_no_sentence_says_qft8_finds_it_by_name(client, card):
+    card.state_value["tailscale"].update(switch=True, bridge_bind="100.101.102.103", in_force=True)
+    text = html.unescape(page(client.get("/")))
+    for words in OLD_NAME_SENTENCES:
+        assert words not in text, words
+    assert "qFT8 does not find the bridge by itself through Tailscale: type this address." in text
+    assert "In qFT8, choose your radio's type, its port and its sound device." in text
+    assert "Leave it empty for the card's own name (link705). The bridge restarts." in text
+
+
+NOTE_START = "1 to 32 letters, digits or -. Leave it empty for the card's own name (link705)."
+
+
+def name_note(text):
+    m = re.search(r'<p class="note">(1 to 32 letters.*?)</p>', html.unescape(text), re.S)
+    return m.group(1)
+
+
+def test_the_bridge_name_note_without_tailscale_is_the_note_of_before(client, card):
+    assert name_note(page(client.get("/"))) == (
+        NOTE_START + " The bridge restarts, and in qFT8 the bridge is then found under its new name. "
+        "The card's address changes with it: <name>.local.")
+    ts_in_force(card, "active", "all")
+    card.state_value["tailscale"]["in_force"] = False
+    assert name_note(page(client.get("/"))).endswith("The card's address changes with it: <name>.local.")
+
+
+@pytest.mark.parametrize("bridge, bind", [("inactive", ""), ("active", "100.101.102.103")])
+def test_the_bridge_name_note_through_tailscale_alone(client, card, bridge, bind):
+    ts_in_force(card, bridge, bind)
+    assert name_note(page(client.get("/"))) == (
+        NOTE_START + " The bridge restarts. The card's name in Tailscale changes with it.")
+
+
+def test_the_bridge_name_note_through_tailscale_and_the_wifi(client, card):
+    ts_in_force(card, "active", "all")
+    assert name_note(page(client.get("/"))) == (
+        NOTE_START + " The bridge restarts, and in qFT8 on the Wi-Fi the bridge is then found under its new "
+        "name. The card's name changes with it, in Tailscale and on the Wi-Fi (<name>.local).")
+
+
+# --- SSH: its own page; one line stays here ---
+
+SSH_FRESH = {"offered": True, "user": "pi", "on": False, "generated": False}
+SSH_ON = {"offered": True, "user": "pi", "on": True, "generated": True}
+SSH_OFF = {"offered": True, "user": "pi", "on": False, "generated": True}
+SSH_OLDER = {"offered": True, "user": "pi", "on": True, "generated": False}
+SSH_LINE = ('<p class="notice error">The login pi still has the public password of the image this card '
+            'was made from (raspberry). Make one of this card\'s own on the <a href="/ssh">SSH page</a>.</p>')
+
+
+@pytest.mark.parametrize("ssh", [SSH_FRESH, SSH_ON, SSH_OFF, SSH_OLDER])
+@pytest.mark.parametrize("lock", ["", "100.101.102.103"])
+def test_the_main_page_holds_no_ssh_box_and_no_ssh_button(client, card, ssh, lock):
+    card.state_value["ssh"] = dict(ssh)
+    card.state_value["tailscale"]["ssh_only"] = lock
+    text = page(client.get("/"))
+    assert "SSH login" not in text and 'id="ssh"' not in text
+    assert 'action="/ssh"' not in text
+    assert "SSH password" not in text and "Generate" not in text
+    assert "SSH answers only at its Tailscale address" not in text
+
+
+def test_the_main_page_never_holds_the_ssh_password(client, card):
+    card.state_value["ssh"] = dict(SSH_FRESH)
+    card.results["ssh_login"] = Result(True, "Abcd-Efgh-jkmn-2345\n", "")
+    client.post("/ssh", data={"action": "generate"})
+    card.state_value["ssh"] = dict(SSH_ON)
+    assert "Abcd-Efgh-jkmn-2345" not in page(client.get("/"))
+
+
+def test_the_line_for_a_login_with_the_images_public_password(client, card):
+    card.state_value.update(default_login=True, default_login_user="pi")
+    card.state_value["ssh"] = dict(SSH_OLDER)
+    text = page(client.get("/"))
+    assert text.count(SSH_LINE) == 1
+    # Where the box was: after the bridge's box, before the reboot row.
+    assert text.index("Bridge name") < text.index(SSH_LINE) < text.index('<div class="foot">')
+
+
+@pytest.mark.parametrize("login, ssh", [
+    ({"default_login": True, "default_login_user": "pi"}, SSH_ON),        # a password of its own
+    ({"default_login": True, "default_login_user": "pi"}, SSH_OFF),
+    ({"default_login": True, "default_login_user": "pi"}, SSH_FRESH),     # SSH off
+    ({"default_login": True, "default_login_user": "op"}, SSH_OLDER),     # another login
+    ({"default_login": False, "default_login_user": "pi"}, SSH_OLDER),    # a name alone is not believed
+    ({}, SSH_OLDER),
+    ({"default_login": True, "default_login_user": "pi"},
+     {"offered": False, "user": "pi", "on": True, "generated": False}),   # the owner's login
+])
+def test_the_line_only_in_its_case(client, card, login, ssh):
+    card.state_value.update(login)
+    card.state_value["ssh"] = dict(ssh)
+    text = page(client.get("/"))
+    assert "raspberry" not in text and 'href="/ssh">SSH page' not in text

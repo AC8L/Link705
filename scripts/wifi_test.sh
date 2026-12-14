@@ -188,6 +188,88 @@ grep -q -x 'uuid=52b23b03-49e9-19ae-c940-a5c90be40170' "$home" || fail "save twi
 [ ! -e "$home~" ] || fail "save twice: the earlier file's ~ copy is left"
 ok "save twice: one file, same id and uuid, with the new password; no ~ copy left"
 
+# A password saved again leaves the first in no file under the root: a hard
+# link the test makes to the old file shows that its blocks were
+# overwritten, and rm keeps a copy of each file it is given (what was on the
+# card at its removal) to show that the ~ copy was overwritten first.
+removed_copies() {
+  fake rm 'mkdir -p '"$tmp"'/removed; for a; do [ -f "$a" ] && [ ! -L "$a" ] && cp "$a" '"$tmp"'/removed/; done; exec /bin/rm "$@"'
+  chmod 0755 "$tmp/bin/rm"; /bin/rm -rf "$tmp/removed"
+}
+no_old_password() {
+  grep -r -l -F "$2" "$root" && fail "$1: the first password is still in a file under the root"
+  [ ! -d "$tmp/removed" ] || ! grep -r -l -F "$2" "$tmp/removed" >/dev/null || fail "$1: a file was removed still holding the first password: $(grep -r -l -F "$2" "$tmp/removed")"
+  ls -A "$conns" | grep -q -E '\.[A-Za-z0-9]{6}$' && fail "$1: a leftover in NetworkManager's directory: $(ls -A "$conns")"
+  return 0
+}
+reset
+wifi 'correct horse' save HomeWiFi || fail "save again: first: exit $?"
+ln "$home" "$root/old-home"; removed_copies
+wifi 'battery staple' save HomeWiFi || fail "save again: second: exit $?: $(cat "$tmp/err")"
+grep -q -x 'psk=battery staple' "$home" || fail "save again: the new password is not saved"
+[ -s "$root/old-home" ] || fail "save again: the old file's other name is empty (not overwritten in place)"
+no_old_password "save again" 'correct horse'
+reset
+wifi longer-password ap-save Shack || fail "ap-save again: first: exit $?"
+ln "$ap" "$root/old-ap"; removed_copies
+wifi other-password ap-save Shack || fail "ap-save again: second: exit $?: $(cat "$tmp/err")"
+grep -q -x 'psk=other-password' "$ap" || fail "ap-save again: the new password is not saved"
+no_old_password "ap-save again" 'longer-password'
+/bin/rm -f "$root/old-ap"; ln "$ap" "$root/old-ap"; removed_copies
+wifi '' ap-default || fail "ap-default after ap-save: exit $?: $(cat "$tmp/err")"
+grep -q -x 'psk=abcdefgh' "$ap" || fail "ap-default after ap-save: not abcdefgh"
+no_old_password "ap-default after ap-save" 'other-password'
+ok "a network saved again, the card's own network saved again, and ap-default: the first password in no file under the root (a hard link made to the old file beforehand holds none of it), no ~ copy removed holding it, no leftover"
+
+# A ~ copy left over from before is overwritten before it is removed.
+reset
+wifi 'correct horse' save HomeWiFi || fail "stale copy: first save: exit $?"
+printf 'psk=stale secret\n' > "$home~"; ln "$home~" "$root/old-copy"; removed_copies
+wifi 'battery staple' save HomeWiFi || fail "stale copy: second save: exit $?: $(cat "$tmp/err")"
+no_old_password "stale copy" 'stale secret'
+no_old_password "stale copy" 'correct horse'
+ok "a ~ copy left from before is overwritten before it is removed"
+
+# The guard: a ~ copy that is the network's file itself (another name of it)
+# is only removed, never overwritten: a save NetworkManager then refuses puts
+# the earlier file back whole.
+reset
+wifi 'correct horse' save HomeWiFi || fail "~ is the file: first save: exit $?"
+ln "$home" "$home~"; cp -p "$home" "$tmp/home-whole"
+: > "$tmp/load-says"
+wifi 'battery staple' save HomeWiFi; rc=$?
+[ "$rc" -eq 1 ] || fail "~ is the file: exit $rc"
+cmp -s "$home" "$tmp/home-whole" || fail "~ is the file: the earlier file is not back whole: $(od -c "$home" | head -2)"
+[ ! -e "$home~" ] || fail "~ is the file: the ~ copy is left"
+/bin/rm -f "$tmp/home-whole" "$tmp/load-says"
+ok "a ~ copy that is another name of the network's file itself is removed without being overwritten: a refused save puts the earlier file back whole"
+
+# A save NetworkManager refuses: the password just typed is in no file
+# under the root afterwards, a hard link the test makes to the refused file
+# (made by the fake load, the moment NetworkManager reads it) included.
+refused_link() {
+  fake nmcli 'case "$*" in "connection load "*) [ -e '"$tmp"'/refused-link ] || /bin/ln "$3" '"$tmp"'/refused-link ;; esac
+'"$nmcli_ok"
+  chmod 0755 "$tmp/bin/nmcli"; /bin/rm -f "$tmp/refused-link"
+}
+reset; : > "$tmp/load-says"; refused_link; removed_copies
+wifi 'typed-secret-1' save HomeWiFi; rc=$?
+[ "$rc" -eq 1 ] && [ -z "$(ls -A "$conns")" ] || fail "first save refused: exit $rc, files $(ls -A "$conns")"
+[ -s "$tmp/refused-link" ] || fail "first save refused: the refused file's other name is empty (not overwritten in place)"
+grep -l -F 'typed-secret-1' "$tmp/refused-link" >/dev/null && fail "first save refused: the refused file was not overwritten before it was removed"
+no_old_password "first save refused" 'typed-secret-1'
+reset
+wifi 'correct horse' save HomeWiFi || fail "re-save refused: first save: exit $?"
+: > "$tmp/load-says"; refused_link; removed_copies
+wifi 'typed-secret-2' save HomeWiFi; rc=$?
+[ "$rc" -eq 1 ] && grep -q -x 'psk=correct horse' "$home" || fail "re-save refused: exit $rc, or the earlier file not back: $(cat "$home")"
+[ "$(stat -f %Lp "$home" 2>/dev/null || stat -c %a "$home")" = 600 ] || fail "re-save refused: the earlier file is not mode 600"
+grep -l -F 'typed-secret-2' "$tmp/refused-link" >/dev/null && fail "re-save refused: the refused file was not overwritten when the earlier one was put back"
+no_old_password "re-save refused" 'typed-secret-2'
+[ ! -e "$home~" ] || fail "re-save refused: the ~ copy is left"
+/bin/rm -f "$tmp/refused-link"
+ok "a save NetworkManager refuses, first or again: the password just typed in no file under the root (a hard link to the refused file holds none of it), the earlier file back (600) and no ~ copy left"
+
 nothing='wifi: NetworkManager did not accept this network; nothing was saved'
 # refused_cleanly <what> <password>: exit 1 (in $rc), the first message, the
 # card closed, the password nowhere.
@@ -433,7 +515,8 @@ reset; listing
 wifi '' forget "$home_uuid" || fail "forget saved: exit $?: $(cat "$tmp/err")"
 only_gone "forget saved" "$home"
 [ ! -s "$tmp/out" ] || fail "forget saved: printed: $(cat "$tmp/out")"
-calls | grep -q -F "rm -f -- $home|  card was rw|nmcli connection reload|  card was rw|" || fail "forget saved: no removal then reload: $(calls)"
+# remove_secret sets the file aside (<file>.XXXXXX) before it removes it.
+calls | sed -E 's#(\.nmconnection)\.[A-Za-z0-9]{6}\|#\1.ASIDE|#g' | grep -q -F "rm -f -- $home.ASIDE|  card was rw|nmcli connection reload|  card was rw|" || fail "forget saved: no removal then reload: $(calls)"
 no_delete "forget saved"
 opened_around "forget saved"
 sed -n '/remount,rw/,/remount,ro/p' "$tmp/calls" | grep -q -x 'nmcli -t -f UUID connection show' || fail "forget saved: not checked with the card open: $(calls)"
@@ -443,11 +526,31 @@ ok "forget a network saved here: its file removed with the card open, reloaded, 
 reset; listing
 wifi '' forget "$plan_uuid" || fail "forget netplan: exit $?: $(cat "$tmp/err")"
 only_gone "forget netplan" "$plan_yaml" "$plan_run"
-grep -q -x -F "rm -f -- $plan_yaml" "$tmp/calls" || fail "forget netplan: netplan file not removed by rm: $(calls)"
+grep -F "rm -f -- $plan_yaml." "$tmp/calls" | grep -q -E '\.yaml\.[A-Za-z0-9]{6}$' || fail "forget netplan: netplan file not set aside and removed by rm: $(calls)"
 grep -q -x 'nmcli connection reload' "$tmp/calls" || fail "forget netplan: no reload: $(calls)"
 no_delete "forget netplan"
 opened_around "forget netplan"
 ok "forget a network set in Imager: its /etc/netplan file and its /run file removed, another's netplan file untouched, reloaded, exit 0"
+
+# forget: each file overwritten in place before it is removed; a link there
+# is removed as a link, its target untouched.
+reset; listing
+printf 'psk=forget-secret-1\n' > "$home"; ln "$home" "$tmp/home-link"
+wifi '' forget "$home_uuid" || fail "forget, overwritten: exit $?: $(cat "$tmp/err")"
+[ -s "$tmp/home-link" ] && ! grep -q -F 'forget-secret-1' "$tmp/home-link" || fail "forget, overwritten: the file was not overwritten before it was removed"
+grep -r -l -F 'forget-secret-1' "$root" && fail "forget, overwritten: the password is still in a file under the root"
+reset; listing
+printf 'psk=forget-secret-2\n' > "$plan_yaml"; printf 'psk=forget-secret-2\n' > "$plan_run"; ln "$plan_yaml" "$tmp/plan-link"; ln "$plan_run" "$tmp/run-link"
+wifi '' forget "$plan_uuid" || fail "forget netplan, overwritten: exit $?: $(cat "$tmp/err")"
+for l in "$tmp/plan-link" "$tmp/run-link"; do
+  [ -s "$l" ] && ! grep -q -F 'forget-secret-2' "$l" || fail "forget netplan, overwritten: ${l##*/} was not overwritten"
+done
+reset; listing
+echo 'outside-secret' > "$tmp/outside-target"; /bin/rm -f "$home"; ln -s "$tmp/outside-target" "$home"
+wifi '' forget "$home_uuid" || fail "forget, a link: exit $?: $(cat "$tmp/err")"
+[ ! -L "$home" ] && [ "$(cat "$tmp/outside-target")" = outside-secret ] || fail "forget, a link: not removed as a link, or its target written"
+/bin/rm -f "$tmp/home-link" "$tmp/plan-link" "$tmp/run-link" "$tmp/outside-target"
+ok "forget: the network's files (saved here, or set in Imager: the netplan file and its /run copy) overwritten in place before they are removed; a link there removed as a link, its target untouched"
 
 reset; listing; /bin/rm "$plan_yaml"; snapshot
 wifi '' forget "$plan_uuid"; rc=$?

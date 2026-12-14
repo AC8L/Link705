@@ -23,7 +23,9 @@
 # a running bridge is restarted through its unit, whose stop step returns the
 # radio to receive, and one that is off stays off. Before that, mdns-name
 # tells avahi the new name, so the card answers at <name>.local (a failure
-# is said and changes nothing else). Prints "changed", or
+# is said and changes nothing else), and tailscale set-name gives Tailscale
+# the same name as its device name (it says its own failures, and they are
+# ignored here too). Prints "changed", or
 # "unchanged" (nothing written, nothing restarted) when the file holds that
 # name already. Never touches a serial port or the password, and prints no
 # other key's value.
@@ -122,6 +124,14 @@ card_close || { echo "bridge-name: the card could not be made read-only again" >
 # holds qFT8's lock and the radio lock meanwhile.
 "$LINK705_LIB/mdns-name" --quick </dev/null >/dev/null 7>&- 8>&- ||
   echo "bridge-name: the name is saved, but the card's address could not be changed now; it follows at the next start" >&2
+# Tailscale's device name follows the bridge's name (set-name says and ignores
+# its own failures, and so does this: the name is saved either way). Run on
+# every new name, also when Tailscale is off. Without Tailscale's program it
+# only says so; with the program but no tailscaled running (switched off, or
+# the card its own network) it runs tailscale set --hostname, which fails at
+# once (at most 10 seconds), and says on standard error that the name is set
+# at Tailscale's next start; its exit is 0 either way.
+"$LINK705_LIB/tailscale" set-name </dev/null 7>&- 8>&- || true
 # Once the card is closed: the bridge, if it runs, starts again under the new
 # name. try-restart leaves a stopped bridge stopped.
 systemctl try-restart qft8-bridge || { echo "bridge-name: the name is saved, but the bridge could not be restarted" >&2; exit 1; }

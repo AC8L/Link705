@@ -76,14 +76,23 @@ AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 # installer never starts either. link705-sound-defaults (the card's default
 # sound levels) is also started by its udev rule when a USB sound device
 # appears; enabled, sound.target starts it at boot too.
-UNITS="qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults"
+# Tailscale's four units (the program, the watcher, the join and the
+# download) are installed and none is enabled here: the switch on the Main
+# page and the Tailscale page start them, and an update never disables,
+# stops or restarts one that is running. SSH is not touched by the installer
+# at all (its lock is written at the join only, by the watcher). Tailscale is
+# not removed from the pages, so the removal unit of an earlier build
+# (OLD_UNITS) is taken away; the live part's daemon-reload tells systemd.
+UNITS="qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch"
+OLD_UNITS="link705-tailscale-remove"
 ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults"
 
 # The packages the system part makes sure of.
 # dnsmasq-base hands out addresses on the card's own network, avahi-daemon
-# answers for <bridge name>.local (mdns-name tells it the name), and curl
-# fetches qFT8.
-PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon"
+# answers for <bridge name>.local (mdns-name tells it the name), curl
+# fetches qFT8, and nftables (nft) holds the card's packet filter once it
+# has joined Tailscale (without nft no join is made).
+PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon nftables"
 SOUND_PACKAGES="pipewire-audio pulseaudio-utils"
 
 usage() { echo "install-card: usage: install-card.sh [--root DIR] [--files-only | --no-live]" >&2; exit 2; }
@@ -122,7 +131,7 @@ fi
 run=${LINK705_RUN:-$R/run/link705}
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
+for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/helpers/tailscale.sh deploy/helpers/tailscale-bind.sh deploy/helpers/tailscale-watch.sh deploy/tailscale.version deploy/tailscale.sha256 deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
   scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing: run this from the directory make card-install fills"
 done
@@ -264,7 +273,7 @@ files_part() {
   for f in "$src"/deploy/radios/*; do put "$f" "$share/radios/$(basename "$f")" 644; done
   # The two settings examples stay on the card as the factory copies, which
   # factory-reset puts back.
-  for name in qft8.sha256 qft8.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json; do
+  for name in qft8.sha256 qft8.version tailscale.sha256 tailscale.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json; do
     put "$src/deploy/$name" "$share/$name" 644
   done
   # The card's version (the repository's VERSION), shown at the bottom of the pages.
@@ -285,6 +294,10 @@ files_part() {
   done < <(cd "$web/link705web" && find . -name __pycache__ -prune -o -type f -print)
 
   for name in $UNITS; do put "$src/deploy/$name.service" "$R/etc/systemd/system/$name.service" 644; done
+  for name in $OLD_UNITS; do
+    f="$R/etc/systemd/system/$name.service"
+    if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; echo "removed $f"; fi
+  done
   put "$src/deploy/link705-sound-defaults.rules" "$udev_rule" 644
 
   [ -d "$R/etc/sudoers.d" ] || install -d -m 750 "$R/etc/sudoers.d"

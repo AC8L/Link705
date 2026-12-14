@@ -1,0 +1,54 @@
+[Unit]
+Description=Link-705: Tailscale (tailscaled), when switched on
+# Enabled and started by the Main page's Tailscale switch (tailscale on),
+# disabled and stopped by it (tailscale off). A card whose switch is off
+# never runs it. It is skipped, not failed, when the switch is off, Tailscale
+# is not installed, or the card is not a Wi-Fi client (its own network,
+# Link-705): tailscale may-run. Ordering only: nothing the boot waits for
+# waits for it, and it pulls nothing in.
+After=link705-net.service network-online.target
+# A restore that keeps failing is not started for ever: at most five starts
+# in two minutes, then the unit stays failed until the next start by hand,
+# by the switch, or the next boot.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+# tailscaled tells systemd when it is ready (Tailscale's own unit is
+# Type=notify too), so the name below is set once its socket answers.
+Type=notify
+# A tailscaled that never says it is ready holds multi-user.target up for
+# at most 30 seconds, not systemd's default 90.
+TimeoutStartSec=30
+# /run/tailscale holds the socket, /run/link705-tailscale tailscaled's state:
+# in memory, because the card is read-only. Both are made at every start and
+# go at every stop.
+RuntimeDirectory=tailscale link705-tailscale
+RuntimeDirectoryMode=0700
+ExecCondition=/usr/local/lib/link705/tailscale may-run
+# The card's packet filter (/etc/link705/tailscale-filter.nft: nothing
+# reaches the Tailscale address from another network) is loaded before
+# tailscaled starts. On a joined card a filter that is missing or does not
+# load fails this step, so tailscaled does not start and nothing answers on
+# the Tailscale address; a card that has not joined starts as before.
+ExecStartPre=/usr/local/lib/link705/tailscale filter
+# The sign-in saved on the card at the join (/etc/link705/tailscale.state)
+# is copied into memory before tailscaled starts, so that the card comes back
+# into its Tailscale network after a reboot with nothing written.
+ExecStartPre=/usr/local/lib/link705/tailscale restore
+# tailscaled's own log files, and the key it sends them under, stay in memory.
+# Without this, a tailscaled started while the card is writable (the update
+# starts it before the card is closed) makes /var/lib/tailscale on the SD card
+# and holds two files open there, and the card cannot be made read-only again.
+Environment=TS_LOGS_DIR=/run/link705-tailscale
+ExecStart=/opt/tailscale/current/tailscaled --state=/run/link705-tailscale/tailscaled.state --statedir=/run/link705-tailscale --socket=/run/tailscale/tailscaled.sock
+# The name in Tailscale follows the bridge's name; a failure is ignored.
+ExecStartPost=-/usr/local/lib/link705/tailscale set-name
+# What tailscaled leaves behind when it is killed (routes, firewall rules),
+# taken away, as Tailscale's own unit does.
+ExecStopPost=-/opt/tailscale/current/tailscaled --cleanup
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

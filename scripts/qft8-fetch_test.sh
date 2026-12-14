@@ -18,12 +18,12 @@ cache="$root/var/lib/qft8/.cache/qft8"
 pins="$root/usr/local/share/link705"; staging="$root/var/lib/link705/staging"
 status="$run_dir/qft8-fetch.status"; latest="$run_dir/qft8-latest"
 rel=https://github.com/lquesada/qFT8/releases
-head_call="curl -fsSI --proto =https --max-time 8 $rel/latest"
+head_call="curl -fsSI --proto =https --proto-redir =https --max-time 8 $rel/latest"
 file=qFT8-v3.39-linux-arm64.tar.gz
 url=$rel/download/v3.39/$file
-size_call() { echo "curl -fsSIL --proto =https --max-time 15 $rel/download/v$1/qFT8-v$1-linux-arm64.tar.gz"; }
-dl() { echo "curl -fsSL --proto =https --retry 3 --retry-all-errors --max-time 1800 --retry-max-time 1800 -o $staging/qFT8-v$1-linux-arm64.tar.gz $rel/download/v$1/qFT8-v$1-linux-arm64.tar.gz"; }
-sums_call() { echo "curl -fsSL --proto =https --retry 3 --retry-all-errors --retry-delay 2 --max-filesize 65536 --max-time 60 -o $staging/qFT8-v$1-SHA256SUMS.txt $rel/download/v$1/qFT8-v$1-SHA256SUMS.txt"; }
+size_call() { echo "curl -fsSIL --proto =https --proto-redir =https --max-time 15 $rel/download/v$1/qFT8-v$1-linux-arm64.tar.gz"; }
+dl() { echo "curl -fsSL --proto =https --proto-redir =https --retry 3 --retry-all-errors --max-time 1800 --retry-max-time 1800 -o $staging/qFT8-v$1-linux-arm64.tar.gz $rel/download/v$1/qFT8-v$1-linux-arm64.tar.gz"; }
+sums_call() { echo "curl -fsSL --proto =https --proto-redir =https --retry 3 --retry-all-errors --retry-delay 2 --max-filesize 65536 --max-time 60 -o $staging/qFT8-v$1-SHA256SUMS.txt $rel/download/v$1/qFT8-v$1-SHA256SUMS.txt"; }
 no_net="failed: the latest version could not be looked up: is there internet?"
 mkdir -p "$tmp/bin" "$tmp/lib"
 cp "$repo/deploy/helpers/card-lib.sh" "$tmp/lib/card-lib.sh"

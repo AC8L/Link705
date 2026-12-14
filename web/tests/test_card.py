@@ -130,6 +130,9 @@ def test_timeout_leaves_the_helper_running(lib, card, tmp_path):
 def test_timeouts():
     card = Card()
     assert (card.TIMEOUT, card.PASSWORD_TIMEOUT, card.STATE_TIMEOUT) == (60, 240, 15)
+    # The factory reset: its other steps may take up to 240 seconds, and two
+    # fstrim calls of at most 60 each come after them; 420 leaves 180 more.
+    assert card.RESET_TIMEOUT == 420
 
 
 def test_state(lib, card, tmp_path):
@@ -193,12 +196,12 @@ def test_qft8_back_has_the_time_of_the_bridge_password(card):
     assert Card.PASSWORD_TIMEOUT == 240
 
 
-def test_remove_starts_the_removal_and_the_factory_reset_has_the_time_of_the_bridge_password(card):
+def test_remove_starts_the_removal_and_the_factory_reset_has_a_time_of_its_own(card):
     seen = []
     card._run = lambda name, *args, **kw: seen.append((name, args, kw.get("timeout")))
     card.qft8_remove()
     card.factory_reset()
-    assert seen == [("qft8-fetch", ("start-remove",), None), ("factory-reset", ("RESET",), 240)]
+    assert seen == [("qft8-fetch", ("start-remove",), None), ("factory-reset", ("RESET",), 420)]
 
 
 def test_ssh_login_runs_the_helper_with_the_action_and_no_input(lib, card, tmp_path):
@@ -241,3 +244,15 @@ def test_a_sound_change_that_is_not_one_line_is_refused_without_running(lib, car
     r = card.sound_set("Device", lines)
     assert not r.ok and r.err
     assert not (tmp_path / "ran").exists()
+
+
+def test_tailscale_has_no_removal_and_start_remove_is_refused_before_sudo(lib, tmp_path):
+    from link705web.card import TAILSCALE_VERBS
+    assert TAILSCALE_VERBS == ("on", "off", "connect", "check", "start-install")
+    seen = tmp_path / "sudo-ran"
+    fake_sudo = helper(tmp_path, "fake-sudo", ': > "%s"\n' % seen)
+    helper(lib, "tailscale", "exit 0\n")
+    card = Card(helper_dir=str(lib), sudo=(str(fake_sudo), "-n"))
+    for verb in ("start-remove", "remove"):
+        assert card.tailscale(verb).ok is False
+    assert not seen.exists()

@@ -50,8 +50,12 @@ test-sh:
 	bash scripts/card-lock_linux_test.sh
 	bash scripts/readonly-fstab_test.sh
 	bash scripts/set-mode_test.sh
+	bash scripts/tailscale-bind_test.sh
 	bash scripts/bridge-password_test.sh
 	bash scripts/qft8-fetch_test.sh
+	bash scripts/tailscale_test.sh
+	bash scripts/tailscaled-unit_test.sh
+	bash scripts/tailscale-watch_test.sh
 	bash scripts/factory-reset_test.sh
 	bash scripts/under-clean_test.sh
 	bash scripts/bridge-once_test.sh

@@ -103,3 +103,24 @@ def test_security_headers(client):
         assert r.headers["X-Frame-Options"] == "DENY"
         assert r.headers["Referrer-Policy"] == "same-origin"
         assert r.headers["Content-Security-Policy"] == "default-src 'self'"
+
+
+def test_pages_answer_under_the_tailscale_names(client, card):
+    card.state_value["hosts"] += ["link705.example.ts.net", "link705"]
+    card.state_value["tailscale"].update(switch=True)
+    for host in ("link705.example.ts.net", "LINK705.example.ts.net:80", "link705"):
+        h = {"Host": host, "Origin": "http://" + host.split(":")[0]}
+        assert client.get("/", headers=h).status_code == 200, host
+        assert client.get("/tailscale", headers=h).status_code == 200, host
+        assert client.post("/tailscale/check", headers=h).status_code == 200, host
+    assert client.get("/", headers={"Host": "other.example.ts.net"}).status_code == 403
+
+
+def test_every_tailscale_post_goes_through_the_guard(client, card):
+    card.state_value["tailscale"].update(switch=True, installed=True, state="needs-login")
+    for path in ("/tailscale/switch", "/tailscale/check", "/tailscale/install", "/tailscale/connect"):
+        for h in ({"Origin": "http://evil.example"}, {"Origin": None}, {"Origin": "null"},
+                  {"Host": "evil.example", "Origin": "http://evil.example"}):
+            r = client.post(path, data={"to": "off", "confirm": "yes"}, headers=h)
+            assert r.status_code == 403, (path, h)
+    assert card.named("tailscale") == []

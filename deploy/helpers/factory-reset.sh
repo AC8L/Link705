@@ -8,12 +8,17 @@
 # Wi-Fi network (neither the card's own saved ones nor the one set in
 # Raspberry Pi Imager), no radio check, the shipped settings and no stored
 # sound levels, and the card comes up as its own network, Link-705 with the
-# password abcdefgh. On a card made from the image SSH is off again and its
-# login's password locked, as the image ships (ssh-login reset): this is the
-# one way to a new SSH password, which the Main page generates only once. The card's
-# software, its read-only setup, its users and the wired network are part of
-# the image and are not touched; nor is the SSH access of a card its owner set
-# up with the installer.
+# password abcdefgh. On a card made from the image its login is as a freshly
+# flashed card has it (ssh-login reset): SSH off, no password, no keys in its
+# home or root's (the home is /etc/skel's again), no sudo rule added by hand,
+# and the card has a new identity, new SSH host keys and a new machine id, as
+# after a flash. This is the one way to a new SSH password, which the Main
+# page generates only once. Tailscale is switched off, signed out and
+# removed, and SSH is no longer tied to its address (tailscale reset: the one
+# way that lock is ever taken off), before the SSH login is dealt with. The
+# card's software, its read-only setup, the users themselves and the wired
+# network are part of the image and are not touched; nor are the login, the
+# SSH access and the identity of a card its owner set up with the installer.
 #
 # In this order, going on after a step that fails and counting it:
 #   1. standby (set-mode): the bridge stopped and no longer enabled. If that
@@ -22,10 +27,18 @@
 #   2. the card opened
 #   3. qFT8 removed as qft8-fetch remove does it (card-lib's qft8_end_strays,
 #      then qft8_clear), and also its own directory
-#      /var/lib/qft8/.qft8-bridge (its password). A process of the user qft8
-#      that survives a KILL keeps all of qFT8's files; the step fails.
-#   4. settings: bridge-password.env, radio-check and the half-written
-#      <file>.XXXXXX leftovers of the three settings files removed; the
+#      /var/lib/qft8/.qft8-bridge (its password; every file in it, at any
+#      depth, overwritten first when it has one name and is at most 1 MiB
+#      long, see below). Then qFT8's home is the skeleton's files
+#      again: every entry of /var/lib/qft8 whose name is not an entry of
+#      /etc/skel removed (with /etc/skel missing or a link, nothing more, and
+#      that is said), and /opt/qft8 removed when it is empty. A process of
+#      the user qft8 that survives a KILL keeps all of qFT8's files; the step
+#      fails.
+#   4. settings: bridge-password.env (set aside, overwritten), radio-check and the
+#      half-written <file>.XXXXXX leftovers (overwritten) of
+#      qft8-bridge.env, config.json, bridge-password.env, sound-saved,
+#      wifi-mode, tailscale and radio-check removed; the
 #      bridge's settings and config.json replaced by the factory copies in
 #      /usr/local/share/link705, with the owner and mode the installer gives
 #      them (a missing factory copy leaves that file as it is)
@@ -35,31 +48,90 @@
 #   6. what the first boot left on the SD card under the in-memory mounts
 #      on /var/log and /var/lib/NetworkManager (under-clean): cloud-init's
 #      logs (cloud-init.log holds the network set in Imager, with its
-#      password), the journal, NetworkManager's state
-#   7. the SSH login of a card made from the image: SSH off and the login's
-#      password locked (ssh-login reset, which tells the cards apart: a card
-#      set up with the installer keeps its owner's login and SSH, and that is
-#      said). Before Wi-Fi, so that the card never comes up as Link-705 with
-#      the public password abcdefgh and a login still open.
-#   8. Wi-Fi, last, because it is what takes the card off the network the
-#      owner is on: Imager's seed file /boot/firmware/network-config (the
-#      boot partition made writable for it and read-only again) and
-#      cloud-init's copies of it (network-config.json and obj.pkl under
-#      /var/lib/cloud/instances/*/); every file in NetworkManager's
-#      directory but the card's own network, whatever its name; every
-#      netplan file that holds a Wi-Fi network (one without wifis: stays);
-#      the Wi-Fi page's switch (/etc/link705/wifi-mode) removed, so the card
-#      is an Access Point; then the card's own network as shipped (wifi
-#      ap-default). No
+#      password; overwritten first, within the same bound), the journal,
+#      NetworkManager's state
+#   7. Tailscale (tailscale reset, which does the work and says what it
+#      removed): switched off, signed out of the network, its program and
+#      its saved sign-in removed, the card's packet filters taken off (the
+#      rule for the Tailscale address and its file, the rule that keeps the
+#      pages to Tailscale, and the rule that drops SSH from outside
+#      Tailscale with SSH's two drop-ins), and SSH's lock to
+#      the Tailscale address and the sysctl file that goes with it taken off,
+#      so that SSH is no longer tied to it. Before the SSH login step: on a card made from the
+#      image SSH is then switched off and locked after its Tailscale lock is
+#      gone, and on a card set up with the installer the owner's SSH is back
+#      on every address, as before the join. A card with nothing of Tailscale
+#      on it is fine (exit 0); a failure is counted and the reset goes on.
+#   8. the SSH login of a card made from the image, as the image ships it
+#      (ssh-login reset, which tells the cards apart: a card set up with the
+#      installer keeps its owner's login and SSH, and that is said): SSH off,
+#      the login's processes ended, no password (no hash behind a lock, and
+#      /etc/shadow- overwritten), its home /etc/skel's again, root's .ssh
+#      and shell history removed, the sudo rules added by hand removed, new
+#      SSH host keys. Its words are shown. Before Wi-Fi, so that the card
+#      never comes up as Link-705 with the public password abcdefgh and a
+#      login still open. Run by hand from the login's own SSH session, that
+#      session ends when the login's processes are ended, and the reset goes
+#      on to its restart (it ignores HUP, and a broken pipe to whatever
+#      read its output) [to be confirmed on the bench].
+#   9. the machine id, only when step 8 did not find the login its owner's: a
+#      new /etc/machine-id, 32 lowercase hex characters from /dev/urandom,
+#      written whole by a rename (write_atomic, 0444 root:root), so that it is
+#      never empty or missing (an empty one would make the next boot a "first
+#      boot" for systemd on a read-only card); a plain-file
+#      /var/lib/dbus/machine-id gets the same, a link there is left.
+#  10. Wi-Fi, the last removal, because it is what takes the card off the
+#      network the owner is on: Imager's seed file
+#      /boot/firmware/network-config and what a power cut left of it set
+#      aside (network-config.XXXXXX; the boot partition made writable for
+#      it and read-only again); every file cloud-init wrote at the first boot
+#      (every plain file under /var/lib/cloud/instances/<id>/ and
+#      /var/lib/cloud/data/, at any depth, on one file system, no link
+#      followed; a link there removed as a link; the directories stay), only
+#      while /etc/cloud/cloud-init.disabled exists (otherwise left, said,
+#      counted); every file in NetworkManager's directory but the card's own
+#      network, whatever its name; every netplan file that holds a Wi-Fi
+#      network (one without wifis: stays), and every <name>.yaml.XXXXXX in
+#      /etc/netplan (a netplan file set aside); each of these overwritten
+#      before it is removed; the Wi-Fi page's switch
+#      (/etc/link705/wifi-mode) removed, so the card is an Access Point; then
+#      the card's own network as shipped (wifi ap-default). No
 #      NetworkManager reload: the card restarts. Imager's user-data and
-#      meta-data (the login user, SSH) and the rest of cloud-init's files
-#      stay.
-#   9. the card closed
-#  10. the restart asked for as power reboot asks for it, two seconds later,
+#      meta-data (the login user, SSH) stay.
+#  11. the unused space: the card synced (ext4 gives fstrim a freed block
+#      only once its removal is committed), then the SD card asked to drop
+#      every unused block of the root file system, then of the boot
+#      partition when it is a separate
+#      mount (made writable for it and read-only again), each by fstrim
+#      within 60 seconds (card-lib's run_limited). Both done:
+#      "factory-reset: the card's unused space was dropped". A missing
+#      fstrim, one that fails or one ended after its limit: the fixed line
+#      "factory-reset: unused space not dropped: old contents may still be
+#      found on the SD card with tools" on standard error, once; not counted
+#      as a failed step (the files are as a fresh flash leaves them), and the
+#      exit code is unchanged by it. Whether old data can still be read from
+#      the SD card afterwards is the SD card's doing [to be confirmed on the
+#      bench].
+#  12. the card closed
+#  13. the restart asked for as power reboot asks for it, two seconds later,
 #      so that the page's answer reaches the client first. It restarts also
 #      after a step failed: a half-reset card that stays up is worse than one
 #      that comes up and can be reset again.
 #
+# Every single file it removes that holds or held a secret is first renamed
+# aside to <name>.XXXXXX, synced, overwritten there and removed (card-lib's
+# remove_secret), so that a power cut never leaves a zeroed file under its
+# live name; the sweeps of steps 4 and 10 cover what is left set aside. One
+# that cannot be overwritten is said, still removed, and its step counts as
+# failed. In the walks through a directory (qFT8's own, cloud-init's files),
+# a file is overwritten only when it has exactly one name and is at most
+# 1 MiB long (card-lib's wipe_fits): a larger one would make the reset write
+# for as long as it is long, and a second name may be a file elsewhere that
+# must stay. Any other is removed without being overwritten (its blocks are
+# left to step 11's fstrim), said once per directory as a count, never a
+# name, and not counted as a failed step. A message about a saved network's
+# file never names it (its name can be the network's): "a saved network's
+# file".
 # Every path is a fixed one under LINK705_ROOT, or a name found in one of the
 # named directories that matches the named pattern. Nothing is followed
 # through a symbolic link: a link, or a directory, where a file is expected is
@@ -71,6 +143,10 @@
 # bridge has gone, then set-mode's RX once both units' stops have returned).
 # Exit 0 done, 1 failed (the card restarts all the same once step 1 is
 # through), 2 refused input.
+# For the tests: under a made-up root (LINK705_ROOT) nothing is remounted
+# unless LINK705_BOOT names the boot partition's mount point, and
+# RESET_TRIM_LIMIT, when set, is the seconds each fstrim may take; on the
+# card each fstrim has 60.
 set -u
 export LC_ALL=C
 : "${LINK705_ROOT:=}"
@@ -81,6 +157,10 @@ if [ $# -ne 1 ] || [ "$1" != RESET ]; then
   echo "usage: factory-reset RESET (the word in capital letters, to confirm)" >&2
   exit 2
 fi
+# A reader of its output that goes away (a reset started over ssh without a
+# terminal, read by a process of the login that step 8 ends) must not end
+# it: a write to that pipe then fails instead of killing the reset.
+trap '' PIPE
 
 etc="$LINK705_ROOT/etc/link705"
 share="$LINK705_ROOT/usr/local/share/link705"
@@ -94,7 +174,14 @@ ap_file="$conns/link705-ap.nmconnection"
 netplan="$LINK705_ROOT/etc/netplan"
 boot_dir="$LINK705_ROOT/boot/firmware"
 seed="$boot_dir/network-config"
-instances="$LINK705_ROOT/var/lib/cloud/instances"
+cloud="$LINK705_ROOT/var/lib/cloud"
+instances="$cloud/instances"
+cloud_off="$LINK705_ROOT/etc/cloud/cloud-init.disabled"
+qft8_home="$LINK705_ROOT/var/lib/qft8"
+skel="$LINK705_ROOT/etc/skel"
+# Each fstrim ends within this many seconds: 60 on the card.
+if [ -n "$LINK705_ROOT" ]; then trim_limit=${RESET_TRIM_LIMIT:-60}; else trim_limit=60; fi
+case "$trim_limit" in ''|*[!0-9]*|0) trim_limit=60 ;; esac
 # The boot partition's mount point, remounted for the removal of Imager's
 # seed file: /boot/firmware on the card. Under a made-up root (the tests)
 # nothing is remounted unless LINK705_BOOT names the mount point.
@@ -135,7 +222,7 @@ echo "factory-reset: standby: the bridge is off"
 
 # From here the reset runs to its end: a signal does not cut it short, and
 # the card is closed on every way out.
-trap '' INT TERM HUP
+trap '' INT TERM HUP PIPE
 trap card_close EXIT
 
 failed=0
@@ -152,11 +239,17 @@ linked_dir() {
   echo "factory-reset: $1 is a symbolic link; it was not followed, and nothing in it was changed" >&2
 }
 
-# remove_file <path>: a plain file removed; nothing there is fine. A symbolic
-# link or anything but a plain file, or a file in a directory that is a
-# symbolic link, is left as it is and said. 1 if left.
+# remove_file <path> [wipe|keep [<label>]]: a plain file removed; nothing
+# there is fine. A symbolic link or anything but a plain file, or a file in a
+# directory that is a symbolic link, is left as it is and said (checked here,
+# before remove_secret, which would remove a link). With wipe (a file that
+# holds or held a secret), card-lib's remove_secret: set aside, overwritten,
+# removed; one that cannot be overwritten is said and still removed. The
+# label names the file in what remove_secret says (default: its path); the
+# messages of a link or a file left are the older ones, with the path. 1 if
+# left or not overwritten.
 remove_file() {
-  local p=${1:?}
+  local p=${1:?} label=${3:-$1}
   ! linked_dir "$(dirname "$p")" || return 1
   if [ -L "$p" ]; then
     echo "factory-reset: $p is a symbolic link; it was not followed and was left as it is" >&2
@@ -167,8 +260,49 @@ remove_file() {
     echo "factory-reset: $p is not a plain file; it was left as it is" >&2
     return 1
   fi
+  if [ "${2:-}" = wipe ]; then
+    remove_secret "$p" "$label"
+    return $?
+  fi
   rm -f -- "${p:?}"
   if [ -e "$p" ]; then echo "factory-reset: could not remove $p" >&2; return 1; fi
+  return 0
+}
+
+# walk_clean <directory> <what> <label> [strict]: under it, at any depth, on
+# its own file system (find -xdev) and following no link (find -P, its
+# default): every plain file removed by remove_secret --tree (overwritten
+# only when it has one name and is at most 1 MiB), every symbolic link
+# removed as a link; the directories stay; then one sync. The files removed
+# without being overwritten are said once as a count, named <what>; not a
+# failure. With strict, anything else (a fifo, a device) is left, said, 1,
+# and whatever plain file or link is still there afterwards is said, 1;
+# without it, such entries are left to the caller's rm -rf. A file that could
+# not be overwritten: said as <label>, 1. The caller has checked that the
+# directory is not a link. Counts the files removed in n_walked.
+walk_clean() {
+  local p r=0 big=0 rc
+  while IFS= read -r -d '' p; do
+    if [ -L "$p" ]; then
+      rm -f -- "${p:?}"
+    elif [ -f "$p" ]; then
+      remove_secret --tree "$p" "$3"; rc=$?
+      case $rc in 0) ;; 2) big=$((big + 1)) ;; *) r=1 ;; esac
+      [ -e "$p" ] || n_walked=$((n_walked + 1))
+    elif [ ! -d "$p" ] && [ "${4:-}" = strict ]; then
+      echo "factory-reset: $p is not a plain file, a directory or a link; it was left as it is" >&2
+      r=1
+    fi
+  done < <(find "${1:?}" -xdev -mindepth 1 ! -type d -print0 2>/dev/null)
+  sync
+  [ "$big" -eq 0 ] || echo "factory-reset: $2: $big file$([ "$big" -eq 1 ] && echo ' was' || echo 's were') removed without being overwritten: too large, or with a second name"
+  # Whatever plain file or link is still there (find could not read a
+  # directory, or a removal failed).
+  if [ "${4:-}" = strict ] && [ -n "$(find "${1:?}" -xdev -mindepth 1 \( -type f -o -type l \) -print 2>/dev/null | head -n 1)" ]; then
+    echo "factory-reset: not every file under $1 could be removed" >&2
+    r=1
+  fi
+  return "$r"
 }
 
 # factory <name> <path> <mode> <owner>: the file replaced by its factory copy,
@@ -189,16 +323,19 @@ factory() {
 }
 
 # remove_seed: Imager's seed file /boot/firmware/network-config (it holds the
-# Wi-Fi network set in Imager, with its password), only a plain file. When
+# Wi-Fi network set in Imager, with its password), only a plain file, and any
+# network-config.XXXXXX (the seed set aside by a power cut in remove_secret).
+# When
 # the boot partition is a separate mount that is read-only, it is made
 # writable for this one removal and read-only again straight after, whether
 # or not the removal worked; one that is writable is left so. 1 if the file
 # is left.
 remove_seed() {
-  local opts opened=no r=0
+  local opts opened=no r=0 f aside=no
   ! linked_dir "$boot_dir" || return 1
-  [ -e "$seed" ] || [ -L "$seed" ] || return 0
-  if [ -L "$seed" ] || [ ! -f "$seed" ]; then
+  for f in "$seed".??????; do [ -e "$f" ] || [ -L "$f" ] && aside=yes; done
+  [ -e "$seed" ] || [ -L "$seed" ] || [ "$aside" = yes ] || return 0
+  if [ -L "$seed" ] || { [ -e "$seed" ] && [ ! -f "$seed" ]; }; then
     echo "factory-reset: $seed is a symbolic link or not a plain file; it was left as it is" >&2
     return 1
   fi
@@ -212,7 +349,12 @@ remove_seed() {
         opened=yes ;;
     esac
   fi
-  remove_file "$seed" || r=1
+  remove_file "$seed" wipe || r=1
+  # What a power cut in remove_secret left of it, set aside.
+  for f in "$seed".??????; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    remove_file "$f" wipe || r=1
+  done
   if [ "$opened" = yes ]; then
     sync
     if ! mount -o remount,ro "$boot_mount"; then
@@ -223,23 +365,111 @@ remove_seed() {
   return "$r"
 }
 
-# remove_cloud_copies: cloud-init's copies of Imager's network, in every
-# /var/lib/cloud/instances/<id>/: network-config.json and obj.pkl, plain
-# files only. Nothing else of cloud-init is touched: with
-# /etc/cloud/cloud-init.disabled in place it never runs again. A link in
-# place of the instances directory or of an instance is not followed. 1 if
-# anything is left.
-remove_cloud_copies() {
+# remove_cloud_files: cloud-init's files of the first boot, which hold
+# Imager's settings (its network with the password among them): every plain
+# file under each /var/lib/cloud/instances/<id>/ and under
+# /var/lib/cloud/data/, at any depth, removed (walk_clean: overwritten first
+# within its bound); the directories stay. Only while /etc/cloud/cloud-init.disabled exists (cloud-init
+# then never runs again); otherwise nothing is touched, said, 1. A link in
+# place of /var/lib/cloud, the instances directory, an instance or data is
+# not followed. Their count is said.
+remove_cloud_files() {
   local d r=0
-  if linked_dir "$instances" || linked_dir "$(dirname "$instances")"; then return 1; fi
-  [ -d "$instances" ] || return 0
-  for d in "$instances"/* "$instances"/.[!.]* "$instances"/..?*; do
-    [ -e "$d" ] || [ -L "$d" ] || continue
-    if linked_dir "$d"; then r=1; continue; fi
-    [ -d "$d" ] || continue
-    remove_file "$d/network-config.json" || r=1
-    remove_file "$d/obj.pkl" || r=1
+  n_walked=0
+  if [ ! -e "$cloud_off" ] && [ ! -L "$cloud_off" ]; then
+    echo "factory-reset: cloud-init is not switched off ($cloud_off is missing): its files in $cloud were left as they are" >&2
+    return 1
+  fi
+  if linked_dir "$cloud"; then return 1; fi
+  [ -d "$cloud" ] || return 0
+  if linked_dir "$instances"; then
+    r=1
+  elif [ -d "$instances" ]; then
+    for d in "$instances"/* "$instances"/.[!.]* "$instances"/..?*; do
+      [ -e "$d" ] || [ -L "$d" ] || continue
+      if linked_dir "$d"; then r=1; continue; fi
+      [ -d "$d" ] || continue
+      walk_clean "$d" "cloud-init's files" "a file of cloud-init's first boot" strict || r=1
+    done
+  fi
+  if linked_dir "$cloud/data"; then
+    r=1
+  elif [ -d "$cloud/data" ]; then
+    walk_clean "$cloud/data" "cloud-init's files" "a file of cloud-init's first boot" strict || r=1
+  fi
+  echo "factory-reset: $n_walked file$([ "$n_walked" -eq 1 ] || echo s) of cloud-init's first boot removed"
+  return "$r"
+}
+
+# home_as_skel: qFT8's home (/var/lib/qft8) the skeleton's files again, as
+# useradd --create-home made it: every entry whose name is not an entry of
+# /etc/skel is removed (a directory with all in it, a link as a link); an
+# entry whose name is one of /etc/skel's stays as it is. Called after
+# qft8_clear and the removal of .qft8-bridge; a .cache or .qft8-bridge that
+# is a symbolic link was said and counted there and is left. /etc/skel
+# missing or a link: nothing more of the home is touched (said, 0). The home
+# a link or not a directory: said, 1.
+home_as_skel() {
+  local p name r=0
+  if [ -L "$skel" ] || [ ! -d "$skel" ]; then
+    echo "factory-reset: /etc/skel is missing or a symbolic link: of qFT8's home only qFT8's own files were removed"
+    return 0
+  fi
+  if linked_dir "$qft8_home" || linked_dir "$(dirname "$qft8_home")"; then return 1; fi
+  [ -e "$qft8_home" ] || return 0
+  if [ ! -d "$qft8_home" ]; then
+    echo "factory-reset: $qft8_home is not a directory; it was left as it is" >&2
+    return 1
+  fi
+  for p in "$qft8_home"/* "$qft8_home"/.[!.]* "$qft8_home"/..?*; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    name=${p##*/}
+    [ -e "$skel/$name" ] || [ -L "$skel/$name" ] && continue
+    case "$name" in .cache|.qft8-bridge) [ -L "$p" ] && continue ;; esac
+    _qft8_rm factory-reset "$p" || r=1
   done
+  return "$r"
+}
+
+# drop_unused: the SD card asked to drop every unused block (fstrim) of the
+# root file system, then of the boot partition when it is a separate mount
+# (made writable for it when read-only, and read-only again straight after,
+# whether or not fstrim worked; one that is not a separate mount is not
+# trimmed). Each fstrim under run_limited, at most trim_limit seconds. Both
+# done: said. A missing fstrim, one that fails or one that is ended after its
+# limit: the fixed line, once, on standard error; not a failure of the reset
+# (its files are as a fresh flash leaves them). Returns 1 only when the boot
+# partition could not be made read-only again.
+drop_unused() {
+  local opts opened=no done=yes r=0
+  if ! command -v fstrim >/dev/null 2>&1; then
+    done=no
+  else
+    # ext4 gives fstrim a freed block only once its removal is committed.
+    sync
+    run_limited "$trim_limit" /dev/null fstrim "$LINK705_ROOT/" || done=no
+    if [ -n "$boot_mount" ] && opts=$(findmnt -no OPTIONS "$boot_mount" 2>/dev/null) && [ -n "$opts" ]; then
+      case ",$opts," in
+        *,ro,*) if mount -o remount,rw "$boot_mount" 2>/dev/null; then opened=yes; else done=no; fi ;;
+        *) opened=rw ;;
+      esac
+      if [ "$opened" != no ]; then
+        run_limited "$trim_limit" /dev/null fstrim "$boot_mount" || done=no
+      fi
+      if [ "$opened" = yes ]; then
+        sync
+        if ! mount -o remount,ro "$boot_mount"; then
+          echo "factory-reset: $boot_mount could not be made read-only again (the restart puts that right)" >&2
+          r=1
+        fi
+      fi
+    fi
+  fi
+  if [ "$done" = yes ]; then
+    echo "factory-reset: the card's unused space was dropped"
+  else
+    echo "factory-reset: unused space not dropped: old contents may still be found on the SD card with tools" >&2
+  fi
   return "$r"
 }
 
@@ -259,8 +489,19 @@ else
     echo "factory-reset: $bridge_dir is under or is a symbolic link; it was not followed and was left as it is" >&2
     r=1
   elif [ -e "$bridge_dir" ]; then
-    if [ -d "$bridge_dir" ]; then rm -rf -- "${bridge_dir:?}"; fi
+    # Its files (the password qFT8 makes and keeps) overwritten first.
+    if [ -d "$bridge_dir" ]; then
+      n_walked=0
+      walk_clean "$bridge_dir" "qFT8's directory" "a file in qFT8's directory" || r=1
+      rm -rf -- "${bridge_dir:?}"
+    fi
     if [ -e "$bridge_dir" ] || [ -L "$bridge_dir" ]; then echo "factory-reset: could not remove $bridge_dir" >&2; r=1; fi
+  fi
+  home_as_skel || r=1
+  # /opt/qft8 itself, when nothing is left in it (rmdir removes nothing else).
+  q="$LINK705_ROOT/opt/qft8"
+  if [ -d "$q" ] && [ ! -L "$q" ] && [ -z "$(ls -A "$q" 2>/dev/null)" ]; then
+    rmdir -- "${q:?}" 2>/dev/null || { echo "factory-reset: could not remove the empty $q" >&2; r=1; }
   fi
 fi
 step "$r" "qFT8 removed" "qFT8 or its password was not removed completely"
@@ -268,14 +509,18 @@ step "$r" "qFT8 removed" "qFT8 or its password was not removed completely"
 # 4. settings: the installer makes the bridge's settings root:root 0644 and
 # config.json root:link705 0640.
 r=0
-remove_file "$etc/bridge-password.env" || r=1
+remove_file "$etc/bridge-password.env" wipe || r=1
 remove_file "$etc/radio-check" || r=1
-# What write_atomic leaves after a power cut in mid-write (<file>.XXXXXX),
-# which can hold a password.
+# What write_atomic and write_secret leave after a power cut in mid-write
+# (<file>.XXXXXX), which can hold a password: each overwritten and removed.
+# (Every file of these names is removed or replaced here or later, so an
+# overwritten leftover that is another name of the file itself does no harm.)
 if ! linked_dir "$etc"; then
-  for f in "$etc"/qft8-bridge.env.?????? "$etc"/config.json.?????? "$etc"/bridge-password.env.??????; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    remove_file "$f" || r=1
+  for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check; do
+    for f in "$etc/$n".??????; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      remove_file "$f" wipe || r=1
+    done
   done
 fi
 factory qft8-bridge.env.example "$settings" 644 root:root || r=1
@@ -303,22 +548,73 @@ step "$r" "stored sound levels removed" "the stored sound levels were not remove
 step $? "the first boot's logs and NetworkManager's state under the in-memory mounts removed" \
   "the first boot's logs and NetworkManager's state under the in-memory mounts were not all removed"
 
-# 7. the SSH login of a card made from the image: off, as the image ships.
+# 7. Tailscale, before the SSH login: tailscale reset removes SSH's lock to
+# the Tailscale address itself (nothing else ever does). Its own words go to
+# the output; a failure is counted and the reset goes on.
+ts_said=$("$LINK705_LIB/tailscale" reset 7>&- 8>&- </dev/null 2>&1)
+ts_rc=$?
+[ -z "$ts_said" ] || { if [ "$ts_rc" -eq 0 ]; then printf '%s\n' "$ts_said"; else printf '%s\n' "$ts_said" >&2; fi; }
+step "$ts_rc" "Tailscale switched off, signed out and removed; SSH is no longer tied to it" "Tailscale was not removed completely"
+
+# 8. the SSH login of a card made from the image, as the image ships it.
 # ssh-login tells the cards apart itself: exit 2 is a card whose login is its
 # owner's.
 ssh_said=$("$LINK705_LIB/ssh-login" reset 7>&- 8>&- </dev/null 2>&1)
-case $? in
-  0) step 0 "SSH is off and its login's password is locked, as the image ships: a new password can be generated" "" ;;
+ssh_rc=$?
+case $ssh_rc in
+  0) [ -z "$ssh_said" ] || printf '%s\n' "$ssh_said"
+     step 0 "the SSH login is as the image ships it: SSH off, no password, no keys, none of its own files; a new password can be generated" "" ;;
   2) echo "factory-reset: the SSH login is the owner's (the card was not made from the image): left as it is" ;;
   *) [ -z "$ssh_said" ] || printf '%s\n' "$ssh_said" >&2
-     step 1 "" "SSH was not switched off, or its login's password not locked" ;;
+     step 1 "" "the SSH login was not all put back as the image ships it" ;;
 esac
 
-# 8. Wi-Fi, last
+# new_machine_id: a new /etc/machine-id (and D-Bus's own copy, when it is a
+# plain file), written whole: 32 lowercase hex characters from /dev/urandom,
+# checked before anything is written. A link or a directory in its place is
+# left as it is and said. 1 if the id is not new.
+new_machine_id() {
+  local mid="$LINK705_ROOT/etc/machine-id" dbus="$LINK705_ROOT/var/lib/dbus/machine-id" id
+  if [ -L "$mid" ]; then
+    echo "factory-reset: $mid is a symbolic link; it was not followed and was left as it is" >&2
+    return 1
+  fi
+  if [ -e "$mid" ] && [ ! -f "$mid" ]; then
+    echo "factory-reset: $mid is not a plain file; it was left as it is" >&2
+    return 1
+  fi
+  id=$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n')
+  case "$id" in *[!0-9a-f]*) id='' ;; esac
+  if [ "${#id}" -ne 32 ]; then
+    echo "factory-reset: no new machine id could be made from /dev/urandom" >&2
+    return 1
+  fi
+  printf '%s\n' "$id" | write_atomic "$mid" 444 root:root || return 1
+  if [ -L "$dbus" ] || [ ! -e "$dbus" ]; then return 0; fi
+  if [ ! -f "$dbus" ]; then
+    echo "factory-reset: $dbus is not a plain file; it was left as it is" >&2
+    return 1
+  fi
+  printf '%s\n' "$id" | write_atomic "$dbus" 444 root:root
+}
+
+# 9. the machine id, not on a card whose login is its owner's.
+if [ "$ssh_rc" -ne 2 ]; then
+  new_machine_id
+  mid_rc=$?
+  # The host keys are new only when ssh-login reset did all it had to.
+  if [ "$ssh_rc" -eq 0 ]; then
+    step "$mid_rc" "the card has a new identity (SSH host keys, machine id)" "the card's machine id was not renewed"
+  else
+    step "$mid_rc" "the card has a new machine id" "the card's machine id was not renewed"
+  fi
+fi
+
+# 10. Wi-Fi, last
 r=0
 # Imager's network, in its seed file and in cloud-init's copies.
 remove_seed || r=1
-remove_cloud_copies || r=1
+remove_cloud_files || r=1
 # NetworkManager's directory holds nothing but networks: every file in it
 # goes, whatever its name (a card imaged the older way keeps its network in
 # preconfigured.nmconnection), but the card's own. Only their number is
@@ -330,7 +626,11 @@ else
   for f in "$conns"/* "$conns"/.[!.]* "$conns"/..?*; do
     [ "$f" != "$ap_file" ] || continue
     [ -e "$f" ] || [ -L "$f" ] || continue
-    if remove_file "$f"; then n=$((n + 1)); else r=1; fi
+    # Each overwritten first, but a leftover that is another name of the
+    # card's own network's file (a power cut in write_secret) is only removed:
+    # that file is written anew below.
+    if [ "$f" -ef "$ap_file" ]; then w=keep; else w=wipe; fi
+    if remove_file "$f" "$w" "a saved network's file"; then n=$((n + 1)); else r=1; fi
   done
   echo "factory-reset: $n file$([ "$n" -eq 1 ] || echo s) of saved networks removed"
 fi
@@ -346,8 +646,14 @@ else
       echo "factory-reset: $f is a symbolic link or not a plain file; it was not read and was left as it is" >&2
       r=1
     elif grep -q -E '^[[:space:]]*wifis:' "$f"; then
-      if remove_file "$f"; then echo "factory-reset: netplan file removed: ${f##*/}"; else r=1; fi
+      if remove_file "$f" wipe; then echo "factory-reset: netplan file removed: ${f##*/}"; else r=1; fi
     fi
+  done
+  # A netplan file set aside by a power cut in remove_secret (netplan reads
+  # only *.yaml): overwritten and removed.
+  for f in "$netplan"/*.yaml.??????; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    remove_file "$f" wipe || r=1
   done
 fi
 # The switch on the Wi-Fi page: without its file the card is an Access Point.
@@ -364,7 +670,13 @@ fi
 step "$r" "Wi-Fi networks removed; the card's own network is Link-705 with the password abcdefgh" \
   "the Wi-Fi networks were not all removed, or the card's own network not written"
 
-# 9. the card closed
+# 11. the unused space: not counted when fstrim cannot do it (said in its
+# fixed line); counted only when the boot partition stays writable.
+if ! drop_unused; then
+  step 1 "" "the boot partition could not be made read-only again (a reboot puts that right)"
+fi
+
+# 12. the card closed
 trap - EXIT
 # Read-only again is said only when it is so: a card someone made writable
 # (sudo remount) before the reset stays writable until the restart.
@@ -378,7 +690,7 @@ else
   echo "factory-reset: the card stays writable while another action uses it; the restart makes it read-only"
 fi
 
-# 10. the restart
+# 13. the restart
 if ! "$LINK705_LIB/power" reboot 7>&- 8>&- </dev/null; then
   step 1 "" "the restart could not be asked for"
   echo "factory-reset: finished with $failed step$([ "$failed" -eq 1 ] || echo s) failed; the card did not restart: restart it by hand" >&2

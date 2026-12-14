@@ -18,6 +18,7 @@ cat > "$tmp/bin/systemctl" <<EOT
 #!/bin/sh
 echo "systemctl \$*" >> "$tmp/calls"
 if [ "\$1" = is-active ]; then cat "$tmp/active" 2>/dev/null || echo inactive; fi
+[ "\$1" = stop ] && [ -e "$tmp/stop-fails" ] && exit 1
 exit 0
 EOT
 # sync of one file (write_atomic) takes a second when $tmp/sync-slow exists,
@@ -55,10 +56,20 @@ echo NEWPASS1 > "$pw"
 EOT
 chmod 0755 "$tmp/bin/"* "$tmp/lib/bridge-once"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
-reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/active" "$tmp/once-fails" "$tmp/once-sleeps" "$tmp/once-slow" "$tmp/once-env" "$tmp/once-envfile" "$tmp/once-pid" "$tmp/once-fd8" "$tmp/radio-busy" "$tmp/sync-slow" "$tmp/sync-kills" "$root/var" "$root/etc"; mkdir -p "$root/etc/link705"; : > "$tmp/calls"; echo ro > "$tmp/opts"; [ "${1:-}" != active ] || echo active > "$tmp/active"; }
+reset() { rm -rf "$root/old-env" "$tmp/stop-fails" "$tmp/run" "$tmp/calls" "$tmp/active" "$tmp/once-fails" "$tmp/once-sleeps" "$tmp/once-slow" "$tmp/once-env" "$tmp/once-envfile" "$tmp/once-pid" "$tmp/once-fd8" "$tmp/radio-busy" "$tmp/sync-slow" "$tmp/sync-kills" "$root/var" "$root/etc"; mkdir -p "$root/etc/link705"; : > "$tmp/calls"; echo ro > "$tmp/opts"; [ "${1:-}" != active ] || echo active > "$tmp/active"; }
 # Calls that matter: the card's mount calls and the systemctl and bridge-once calls.
 calls() { grep -E '^(systemctl|bridge-once|mount)' "$tmp/calls" | tr '\n' '|'; }
 run() { bash "$script" "$@" >"$tmp/out" 2>"$tmp/err"; }
+# rm_copies: rm keeps a copy of each plain file it is given in $tmp/removed
+# (what was on the card at its removal); no_copy <what> <password>: none of
+# them holds the password.
+rm_copies() {
+  printf '#!/bin/sh\nmkdir -p "%s/removed"\nfor a; do [ -f "$a" ] && [ ! -L "$a" ] && cp "$a" "%s/removed/"; done\nexec /bin/rm "$@"\n' "$tmp" "$tmp" > "$tmp/bin/rm"
+  chmod 0755 "$tmp/bin/rm"; /bin/rm -rf "$tmp/removed"
+}
+no_copy() {
+  [ ! -d "$tmp/removed" ] || ! grep -r -l -F "$2" "$tmp/removed" >/dev/null || fail "$1: a file was removed still holding the password"
+}
 
 reset
 mkdir -p "$(dirname "$pw")"; echo "correct horse" > "$pw"
@@ -152,6 +163,38 @@ grep -q -x -F "$dropped" "$tmp/err" && fail "new, removal fails: says the passwo
 [ -s "$tmp/err" ] || fail "new, removal fails: no message"
 ok "new when bridge-password.env cannot be removed (a directory): exit 1, no bridge-once, bridge started again, card closed"
 
+# The password set by hand, forgotten by new: overwritten before it is
+# removed. A hard link made after set shows what became of its blocks.
+reset active
+printf 'own-pass-to-go\n' | run set || fail "set then new: set: exit $?"
+ln "$envf" "$root/old-env"; rm_copies
+run new || fail "set then new: new: exit $?: $(cat "$tmp/err")"
+[ ! -e "$envf" ] || fail "set then new: bridge-password.env is still there"
+[ -s "$root/old-env" ] || fail "set then new: the file's other name is empty (not overwritten in place)"
+grep -r -l -F 'own-pass-to-go' "$root" && fail "set then new: the password set by hand is still in a file under the root"
+no_copy "set then new" 'own-pass-to-go'
+/bin/rm -f "$tmp/bin/rm"
+reset active; printf 'QFT8_BRIDGE_PASSWORD=outside-pass-1\n' > "$tmp/outside-env"; ln -s "$tmp/outside-env" "$envf"
+printf 'x\n' > "$tmp/outside-left"; ln -s "$tmp/outside-left" "$envf.Lk01Lk"
+run new; rc=$?
+[ "$rc" -eq 0 ] || fail "new, a link: exit $rc: $(cat "$tmp/err")"
+[ ! -L "$envf" ] && [ ! -L "$envf.Lk01Lk" ] || fail "new, a link: the link or the leftover link is still there"
+grep -q outside-pass-1 "$tmp/outside-env" && [ "$(cat "$tmp/outside-left")" = x ] || fail "new, a link: a link's target was changed"
+grep -q '^bridge-once' "$tmp/calls" || fail "new, a link: bridge-once did not run"
+/bin/rm -f "$tmp/outside-env" "$tmp/outside-left"
+ok "new after set: the password set by hand is set aside, overwritten and removed (a hard link made after set holds none of it); a bridge-password.env or a leftover of it that is a symbolic link is removed as a link, its target untouched, and new goes on"
+
+# The guard: a leftover that is another name of the password in force (a power
+# cut in write_secret before its rename) is only removed, never overwritten,
+# also when the action stops before the password is changed.
+reset active
+printf 'QFT8_BRIDGE_PASSWORD=in-force-pass\n' > "$envf"; ln "$envf" "$envf.Zz11Yy"; : > "$tmp/stop-fails"
+printf 'other-pass\n' | run set; rc=$?
+[ "$rc" -eq 1 ] || fail "guard: exit $rc"
+[ ! -e "$envf.Zz11Yy" ] || fail "guard: the leftover is still there"
+grep -q -x 'QFT8_BRIDGE_PASSWORD=in-force-pass' "$envf" || fail "guard: the password in force was overwritten: $(od -c "$envf" | head -2)"
+ok "a leftover bridge-password.env.XXXXXX that is another name of the password in force is removed without being overwritten: the password in force stays whole"
+
 reset
 run new || fail "new, off: exit $?"
 grep -q 'systemctl start' "$tmp/calls" && fail "new, off: started the bridge"
@@ -186,6 +229,18 @@ for n in 8 64; do
 done
 ok "set: every allowed character, 8 and 64 characters are taken; an earlier password is replaced"
 
+reset active
+printf 'first-pass-1\n' | run set || fail "set again: first: exit $?"
+ln "$envf" "$root/old-env"; rm_copies
+printf 'second-pass-2\n' | run set || fail "set again: second: exit $?: $(cat "$tmp/err")"
+grep -q -x 'QFT8_BRIDGE_PASSWORD=second-pass-2' "$envf" || fail "set again: the new password is not saved"
+[ -s "$root/old-env" ] || fail "set again: the old file's other name is empty (not overwritten in place)"
+grep -r -l -F 'first-pass-1' "$root" && fail "set again: the first password is still in a file under the root"
+no_copy "set again" 'first-pass-1'
+ls "$root/etc/link705" | grep -q -v -x 'bridge-password.env' && fail "set again: something else was left in /etc/link705: $(ls "$root/etc/link705")"
+/bin/rm -f "$tmp/bin/rm"
+ok "set a second time: the first password in no file under the root (a hard link made to the old file beforehand holds none of it), nothing left beside the file"
+
 reset active; rm -rf "$root/etc/link705"
 printf 'my-own-pass-1\n' | run set; rc=$?
 [ "$rc" -eq 1 ] || fail "set, write fails: exit $rc"
@@ -196,13 +251,16 @@ grep -q 'may have changed' "$tmp/err" && fail "set, write fails: says the passwo
 [ -s "$tmp/err" ] || fail "set, write fails: no message"
 ok "set: a write that fails is exit 1, nothing printed, card closed, bridge started again"
 
-reset active; : > "$tmp/sync-kills"
+reset active; : > "$tmp/sync-kills"; rm_copies
 printf 'my-own-pass-1\n' | run set; rc=$?
 [ "$rc" -eq 1 ] || fail "set, write killed: exit $rc"
 ls "$root/etc/link705" | grep -q 'bridge-password.env' && fail "set, write killed: left $(ls "$root/etc/link705")"
+ls "$tmp/removed" 2>/dev/null | grep -q 'bridge-password.env.' || fail "set, write killed: the temporary file was not removed by rm"
+no_copy "set, write killed" 'my-own-pass-1'
+/bin/rm -f "$tmp/bin/rm"
 [ "$(cat "$tmp/opts")" = ro ] || fail "set, write killed: card left writable"
 grep -q -x 'systemctl start qft8-bridge' "$tmp/calls" || fail "set, write killed: bridge not started again"
-ok "set: a write killed half way leaves no temporary file with the password; card closed, bridge started again"
+ok "set: a write killed half way leaves no temporary file with the password (it is overwritten before it is removed); card closed, bridge started again"
 
 reset active; : > "$tmp/sync-slow"
 printf 'my-own-pass-1\n' | bash "$script" set >"$tmp/out" 2>"$tmp/err" &

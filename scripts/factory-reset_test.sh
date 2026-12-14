@@ -49,13 +49,23 @@ cat > "$tmp/bin/findmnt" <<EOT
 case "\$*" in *" /boot/firmware") [ -e "$tmp/boot-opts" ] || exit 1; cat "$tmp/boot-opts"; exit 0 ;; esac
 cat "$tmp/opts"
 EOT
-printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sync"
+fake sync
 fake systemd-run
 fake chown
 # rm and mv note every call and do it; rm fails for a path that holds the text
-# in $tmp/rm-fails, when that file exists.
-fake rm '[ -e '"$tmp"'/rm-fails ] && case "$*" in *"$(cat '"$tmp"'/rm-fails)"*) exit 1 ;; esac; exec /bin/rm "$@"'
+# in $tmp/rm-fails, when that file exists. rm keeps the first 4 KiB of every
+# plain file it is given in $tmp/removed (the path with / and spaces as _):
+# what the file held at its removal.
+fake rm '[ -e '"$tmp"'/rm-fails ] && case "$*" in *"$(cat '"$tmp"'/rm-fails)"*) exit 1 ;; esac
+mkdir -p '"$tmp"'/removed
+for a; do [ -f "$a" ] && [ ! -L "$a" ] && head -c 4096 "$a" > '"$tmp"'/removed/"$(printf %s "$a" | tr "/ " "__")"; done
+exec /bin/rm "$@"'
 fake mv 'exec /bin/mv "$@"'
+# dd notes its call (wipe_file's zeros where there is no shred) and does it.
+fake dd 'exec /bin/dd "$@"'
+# fstrim notes its call; it fails when $tmp/fstrim-fails exists, and hangs
+# (until it is killed) when $tmp/fstrim-hangs does.
+fake fstrim '[ -e '"$tmp"'/fstrim-fails ] && exit 1; [ -e '"$tmp"'/fstrim-hangs ] && exec sleep 30; exit 0'
 chmod 0755 "$tmp/bin/"*
 # The helpers the reset runs: set-mode is a fake that stops the bridge (unless
 # $tmp/setmode-keeps-bridge exists) and fails when $tmp/setmode-fails exists;
@@ -99,7 +109,17 @@ cat > "$tmp/lib/ssh-login" <<EOT
 #!/bin/sh
 echo "ssh-login \$* card=\$(cat $tmp/opts)" >> "$tmp/calls"
 [ -e "$tmp/ssh-owner" ] && { echo "ssh-login: this card's login is its owner's (it was not made from the image): its SSH is not managed here" >&2; exit 2; }
-[ -e "$tmp/ssh-fails" ] && { echo "ssh-login: the password of pi could not be locked" >&2; exit 1; }
+[ -e "$tmp/ssh-fails" ] && { echo "ssh-login: the password of pi could not be removed" >&2; exit 1; }
+echo "ssh-login: the card has new SSH host keys"
+exit 0
+EOT
+# tailscale notes its call with whether the card was writable then, and fails
+# (exit 1, the helper's words) when $tmp/ts-fails exists. The real one removes
+# SSH's lock itself; the reset only calls it and reports.
+cat > "$tmp/lib/tailscale" <<EOT
+#!/bin/sh
+echo "tailscale \$* card=\$(cat $tmp/opts)" >> "$tmp/calls"
+[ -e "$tmp/ts-fails" ] && { echo "tailscale: reset: SSH's lock could not be removed" >&2; exit 1; }
 exit 0
 EOT
 chmod 0755 "$tmp/bin/"* "$tmp/lib/"*
@@ -125,8 +145,9 @@ done); }
 
 # image: a stock system as the card's image has it, with what the reset must
 # leave alone: the wired network set in Imager, the login user's keys, the
-# home of qft8 (made by the installer's useradd), and a file beside every place
-# the reset empties.
+# home of qft8 (made by the installer's useradd from /etc/skel), and a file
+# beside every place the reset empties. cloud-init's files of the first boot
+# are there too; the reset removes them (see first_boot_files).
 image() {
   /bin/rm -rf "$root"
   mkdir -p "$root/etc" "$netplan" "$root/home/pi/.ssh" "$root/etc/ssh" "$root/var/lib/qft8" "$root/var/lib/alsa" \
@@ -137,23 +158,34 @@ image() {
   printf 'network:\n  version: 2\n  ethernets:\n    NM-aaaaaaaa:\n      dhcp4: true\n' > "$netplan/$wired"
   printf 'network:\n  version: 2\n  ethernets:\n    eth1: {}\n' > "$netplan/60-wired.yaml"
   echo "ssh-ed25519 AAAA pi" > "$root/home/pi/.ssh/authorized_keys"; echo "Port 22" > "$root/etc/ssh/sshd_config"
-  echo profile > "$root/var/lib/qft8/.profile"; echo k > "$root/var/lib/qft8/.cache-x"
+  # qFT8's home as useradd --create-home makes it: the skeleton's files.
+  mkdir -p "$root/etc/skel"; echo profile > "$root/etc/skel/.profile"; echo bashrc > "$root/etc/skel/.bashrc"
+  cp "$root/etc/skel/.profile" "$root/etc/skel/.bashrc" "$root/var/lib/qft8/"
   echo k > "$root/opt/keep/f"; echo k > "$root/opt/qFT8-v3.39-linux-arm64"
   echo k > "$root/var/lib/link705/staging-manual/qFT8-v3.39-linux-arm64.tar.gz"; echo k > "$root/var/lib/link705/keep"
   echo k > "$root/etc/link705/keep.conf"; echo k > "$root/var/lib/alsa/other.state"
   # Imager's seed files that a reset keeps (the login user and SSH), and
   # cloud-init's own files beside the two that hold the network.
-  mkdir -p "$root/boot/firmware" "$root/etc/cloud" "$root/var/lib/cloud/instances/i-0123/sem" "$root/var/lib/cloud/data"
+  mkdir -p "$root/boot/firmware" "$root/etc/cloud" "$root/var/lib/cloud/instances/i-0123/sem" "$root/var/lib/cloud/data" \
+    "$root/var/lib/cloud/instances/i-0123/handlers/sub"
   echo "#cloud-config users: pi" > "$root/boot/firmware/user-data"; echo "instance-id: i-0123" > "$root/boot/firmware/meta-data"
   echo "arm_64bit=1" > "$root/boot/firmware/config.txt"; echo "users: pi" > "$root/var/lib/cloud/instances/i-0123/user-data.txt"
   echo done > "$root/var/lib/cloud/instances/i-0123/sem/config_users"; echo i-0123 > "$root/var/lib/cloud/data/instance-id"
   printf '[connection]\nid=y\n' > "$root/etc/NetworkManager/conf.d/link705-0123456789ab.nmconnection"
+  # The card's identity: its machine id, and D-Bus's a link to it, as on
+  # Raspberry Pi OS.
+  mkdir -p "$root/var/lib/dbus"
+  echo 0123456789abcdef0123456789abcdef > "$root/etc/machine-id"; chmod 444 "$root/etc/machine-id"
+  ln -s /etc/machine-id "$root/var/lib/dbus/machine-id"
 }
 image
 bash "$src/scripts/install-card.sh" --files-only --root "$root" > "$tmp/out" 2> "$tmp/err" || fail "setup: the installer failed: $(cat "$tmp/err")"
 [ -f "$ap" ] && [ -f "$root/etc/link705/qft8-bridge.env" ] && [ -f "$root/etc/link705/config.json" ] || fail "setup: the installer made no settings"
 listing "$root" > "$tmp/fresh"
 cp -Rp "$root" "$tmp/fresh-root"
+# but_id: a listing without the machine id, which a reset makes new, as a
+# flash does (tested on its own below).
+but_id() { grep -v -E '^\./etc/machine-id '; }
 fresh_card() { /bin/rm -rf "$root"; cp -Rp "$tmp/fresh-root" "$root"; }
 
 # outside: a tree beside the made-up card that no run may touch.
@@ -204,14 +236,67 @@ dirty() {
   printf '[connection]\nid=other\n' > "$conns/other.nmconnection"; printf 'x\n' > "$conns/xlink705-0123456789ab.nmconnection"
   printf 'x\n' > "$conns/notes.txt"
   printf 'network:\n  version: 2\n  wifis:\n    wlan0: {}\n' > "$netplan/50-cloud-init.yaml"
-  # Half-written settings, left by a power cut in write_atomic.
+  # Half-written settings, left by a power cut in write_atomic or write_secret.
   echo "QFT8_BRIDGE_PASSWORD=my-own-pass-1" > "$root/etc/link705/bridge-password.env.Ab12Cd"
   echo "QFT8_TX_VOLUME=10" > "$root/etc/link705/qft8-bridge.env.Xy34Zz"; echo '{"x": 1}' > "$root/etc/link705/config.json.Qq11Ww"
+  for n in sound-saved wifi-mode tailscale radio-check; do echo "left $n" > "$root/etc/link705/$n.Lf01Ov"; done
+  # Passwords in the saved networks, and a ~ copy and a leftover of one.
+  printf 'psk=correct horse\n' >> "$conns/link705-0123456789ab.nmconnection"
+  cp "$conns/link705-0123456789ab.nmconnection" "$conns/link705-0123456789ab.nmconnection~"
+  cp "$conns/link705-0123456789ab.nmconnection" "$conns/link705-0123456789ab.nmconnection.Tm01Pq"
+  # More of qFT8's own directory (any depth) and of its home.
+  mkdir -p "$root/var/lib/qft8/.qft8-bridge/keys/old"; echo NEWPASS0 > "$root/var/lib/qft8/.qft8-bridge/keys/old/password"
+  echo k > "$root/var/lib/qft8/.cache-x"; mkdir -p "$root/var/lib/qft8/.java/prefs"; echo p > "$root/var/lib/qft8/.java/prefs/x"
+  # cloud-init's other files of the first boot, two directories down too.
+  echo "#cloud-config password: correct horse" > "$root/var/lib/cloud/instances/i-0123/cloud-config.txt"
+  echo 'deep correct horse' > "$root/var/lib/cloud/instances/i-0123/handlers/sub/deep.txt"
+  echo '{"correct horse": 1}' > "$root/var/lib/cloud/data/result.json"
+  # A second name, outside the card, for every single file that holds a
+  # secret: what becomes of the file's blocks shows there. Not for the files
+  # of a walk through a directory (qFT8's own, cloud-init's): a second name
+  # is what keeps such a file from being overwritten; what they held at
+  # their removal shows in $tmp/removed.
+  /bin/rm -rf "$tmp/links"; mkdir -p "$tmp/links"
+  secret_files | while IFS= read -r f; do ln "$root/$f" "$tmp/links/$(printf '%s' "$f" | tr '/ ' '__')"; done
 }
+# secret_files: the single files of dirty() that hold or held a secret.
+secret_files() {
+  printf '%s\n' etc/link705/bridge-password.env etc/link705/bridge-password.env.Ab12Cd \
+    etc/NetworkManager/system-connections/link705-0123456789ab.nmconnection \
+    "etc/NetworkManager/system-connections/link705-0123456789ab.nmconnection~" \
+    etc/NetworkManager/system-connections/link705-0123456789ab.nmconnection.Tm01Pq \
+    etc/NetworkManager/system-connections/preconfigured.nmconnection "etc/NetworkManager/system-connections/Home WiFi.nmconnection" \
+    etc/netplan/50-cloud-init.yaml "etc/netplan/$wifi_np" boot/firmware/network-config
+}
+# walked_files: the files of dirty() in the directories walked through.
+walked_files() {
+  printf '%s\n' var/lib/qft8/.qft8-bridge/password var/lib/qft8/.qft8-bridge/access var/lib/qft8/.qft8-bridge/keys/old/password \
+    var/lib/cloud/instances/i-0123/network-config.json var/lib/cloud/instances/i-0123/obj.pkl \
+    var/lib/cloud/instances/i-0123/cloud-config.txt var/lib/cloud/instances/i-0123/user-data.txt \
+    var/lib/cloud/instances/i-0123/handlers/sub/deep.txt var/lib/cloud/data/result.json
+}
+# removed_as <path under the root>: what rm was given for it.
+removed_as() { printf '%s' "$tmp/removed/$(printf '%s' "$root/$1" | tr '/ ' '__')"; }
+# links_wiped <what>: every second name made by dirty() is zeros over its
+# whole length: the file was overwritten in place before it was removed; and
+# every file of a walk was zeros when rm was given it.
+links_wiped() {
+  local f
+  for f in "$tmp/links"/*; do
+    [ -s "$f" ] && [ "$(tr -d '\000' < "$f" | wc -c | tr -d ' ')" = 0 ] || fail "$1: ${f##*/} was not overwritten before it was removed: $(head -c 60 "$f")"
+  done
+  walked_files | while IFS= read -r f; do
+    [ -s "$(removed_as "$f")" ] && [ "$(tr -d '\000' < "$(removed_as "$f")" | wc -c | tr -d ' ')" = 0 ] || fail "$1: $f was not overwritten before it was removed"
+  done || exit 1
+}
+# first_boot_files: a listing without cloud-init's plain files of the first
+# boot (every file under /var/lib/cloud/instances/<id>/ and /var/lib/cloud/data/),
+# which the reset removes; their directories stay.
+first_boot_files() { grep -v -E '^\./var/lib/cloud/(instances/[^/]+|data)/.* [0-7]+ [0-9a-f]{64}$'; }
 reset_run() {
   /bin/rm -rf "$tmp/run" "$tmp/fetch-busy" "$tmp/radio-busy" "$tmp/ro-fails" "$tmp/setmode-fails" "$tmp/setmode-keeps-bridge" \
     "$tmp/boot-opts" "$tmp/boot-rw-fails" "$tmp/rm-fails" "$tmp/radio-busy-later" "$tmp/radio-n" "$tmp/stray" "$tmp/stray-survives-term" "$tmp/stray-survives-kill" \
-    "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails"
+    "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; echo active > "$tmp/active"
 }
 run() { LINK705_ROOT="$root" LINK705_LIB="$tmp/lib" LINK705_RUN="$tmp/run" bash "$script" "$@" >"$tmp/out" 2>"$tmp/err"; rc=$?; }
@@ -237,14 +322,22 @@ run RESET
 [ "$(tail -n 1 "$tmp/out")" = "factory-reset: done; the card restarts as Link-705" ] || fail "reset: last line: $(tail -n 1 "$tmp/out")"
 grep -q -x 'factory-reset: qFT8 removed' "$tmp/out" || fail "reset: no line for qFT8: $(cat "$tmp/out")"
 [ "$(grep -c '^factory-reset: ' "$tmp/out")" -ge 7 ] || fail "reset: not one line per step: $(cat "$tmp/out")"
-listing "$root" > "$tmp/after"
+listing "$root" | but_id > "$tmp/after"
 # What the reset leaves that a fresh install does not have: the two
 # directories qFT8 made, emptied (their owner is qFT8's, kept as it was).
-extra=$(LC_ALL=C comm -13 "$tmp/fresh" "$tmp/after" | sed 's/ [0-7]*$//' | tr '\n' '|')
-missing=$(LC_ALL=C comm -23 "$tmp/fresh" "$tmp/after" | tr '\n' '|')
-[ -z "$missing" ] || fail "reset: different from a fresh install, or missing: $missing (has: $(LC_ALL=C comm -13 "$tmp/fresh" "$tmp/after" | tr '\n' '|'))"
-[ "$extra" = "./opt/qft8|./var/lib/qft8/.cache|" ] || fail "reset: more than a fresh install has: $extra"
-ok "a used card after the reset is, file by file (contents, modes, links), the card a fresh install makes on the same system, but for the two empty directories qFT8 made; the wired netplan file, the keys, and everything beside the places emptied are kept"
+but_id < "$tmp/fresh" > "$tmp/fresh-but-id"
+first_boot_files < "$tmp/fresh-but-id" > "$tmp/fresh-reset"
+extra=$(LC_ALL=C comm -13 "$tmp/fresh-reset" "$tmp/after" | sed 's/ [0-7]*$//' | tr '\n' '|')
+missing=$(LC_ALL=C comm -23 "$tmp/fresh-reset" "$tmp/after" | tr '\n' '|')
+[ -z "$missing" ] || fail "reset: different from a fresh install, or missing: $missing (has: $(LC_ALL=C comm -13 "$tmp/fresh-reset" "$tmp/after" | tr '\n' '|'))"
+[ -z "$extra" ] || fail "reset: more than a fresh install has: $extra"
+ok "a used card after the reset is, file by file (contents, modes, links), the card a fresh install makes on the same system, but for the new machine id and cloud-init's files of the first boot (their directories kept); qFT8's home is the skeleton's files again and /opt/qft8 is gone; the wired netplan file, the keys, and everything beside the places emptied are kept"
+
+links_wiped reset
+for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check; do
+  ls "$root/etc/link705" | grep -q -E "^$(printf '%s' "$n" | sed 's/\./\\./g')\.[A-Za-z0-9]{6}\$" && fail "reset: a leftover of $n is left: $(ls "$root/etc/link705")"
+done
+ok "every file that held a secret (the bridge passwords and their leftover, every file of qFT8's own directory at any depth, the saved networks with their ~ copy and leftover, the netplan files with wifis:, Imager's seed, every file of cloud-init's first boot) was overwritten in place before it was removed: a second name made beforehand holds only zeros"
 
 cmp -s "$root/etc/link705/qft8-bridge.env" "$repo/deploy/qft8-bridge.env.example" || fail "reset: the settings are not the shipped example"
 cmp -s "$root/etc/link705/config.json" "$repo/deploy/config.example.json" || fail "reset: config.json is not the shipped example"
@@ -252,7 +345,8 @@ cmp -s "$root/etc/link705/config.json" "$repo/deploy/config.example.json" || fai
 grep -q -E "^chown root:root $root/etc/link705/qft8-bridge\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: the settings were not given to root:root: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:link705 $root/etc/link705/config\.json\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: config.json was not given to root:link705: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:root $root/etc/link705/sound-saved\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: sound-saved was not given to root:root: $(grep '^chown' "$tmp/calls")"
-[ "$(grep -c '^chown ' "$tmp/calls")" = 3 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
+grep -q -E "^chown root:root $root/etc/machine-id\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: the machine id was not given to root:root: $(grep '^chown' "$tmp/calls")"
+[ "$(grep -c '^chown ' "$tmp/calls")" = 4 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
 grep -q -x 'ssid=76;105;110;107;45;55;48;53;' "$ap" && grep -q -x 'psk=abcdefgh' "$ap" || fail "reset: the card's own network is not Link-705 with abcdefgh: $(cat "$ap")"
 [ "$(cat "$netplan/$wired")" = "$(cat "$tmp/fresh-root/etc/netplan/$wired")" ] || fail "reset: the wired network changed"
 outside_kept reset
@@ -261,17 +355,23 @@ for f in boot/firmware/network-config var/lib/cloud/instances/i-0123/network-con
   etc/netplan/50-cloud-init.yaml etc/link705/bridge-password.env.Ab12Cd etc/link705/qft8-bridge.env.Xy34Zz etc/link705/config.json.Qq11Ww; do
   [ ! -e "$root/$f" ] || fail "reset: $f is left"
 done
-for f in boot/firmware/user-data boot/firmware/meta-data etc/cloud/cloud-init.disabled var/lib/cloud/instances/i-0123/user-data.txt \
-  var/lib/cloud/data/instance-id etc/netplan/60-wired.yaml; do
+for f in boot/firmware/user-data boot/firmware/meta-data etc/cloud/cloud-init.disabled etc/netplan/60-wired.yaml; do
   cmp -s "$root/$f" "$tmp/fresh-root/$f" || fail "reset: $f changed or is gone"
+done
+for f in var/lib/cloud/instances/i-0123/user-data.txt var/lib/cloud/instances/i-0123/cloud-config.txt var/lib/cloud/instances/i-0123/sem/config_users \
+  var/lib/cloud/instances/i-0123/handlers/sub/deep.txt var/lib/cloud/data/instance-id var/lib/cloud/data/result.json; do
+  [ ! -e "$root/$f" ] || fail "reset: cloud-init's $f is left"
+done
+for d in var/lib/cloud/instances/i-0123 var/lib/cloud/instances/i-0123/sem var/lib/cloud/instances/i-0123/handlers/sub var/lib/cloud/data; do
+  [ -d "$root/$d" ] && [ ! -L "$root/$d" ] || fail "reset: cloud-init's directory $d is gone"
 done
 grep -r -l -F 'correct horse' "$root" && fail "reset: the Wi-Fi password is still on the card"
 grep -q -x 'factory-reset: netplan file removed: 50-cloud-init.yaml' "$tmp/out" || fail "reset: the netplan file is not named: $(cat "$tmp/out")"
 grep -q -x "factory-reset: netplan file removed: $wifi_np" "$tmp/out" || fail "reset: the Imager netplan file is not named"
-grep -q -x 'factory-reset: 8 files of saved networks removed' "$tmp/out" || fail "reset: the count of network files: $(cat "$tmp/out")"
+grep -q -x 'factory-reset: 9 files of saved networks removed' "$tmp/out" || fail "reset: the count of network files: $(cat "$tmp/out")"
 grep -q -i 'home' "$tmp/out" "$tmp/err" && fail "reset: a network's name was printed"
 grep -q -E '^(mount|findmnt) .*/boot' "$tmp/calls" && fail "reset: the boot partition was remounted under a made-up root: $(calls)"
-ok "Imager's seed file and cloud-init's two copies, every file in NetworkManager's directory but the own one (whatever its name), every netplan file with wifis: and half-written settings are gone; user-data, meta-data, cloud-init.disabled and the rest of /var/lib/cloud are kept; no copy of the password is left anywhere; netplan names and the count of network files are said, never a network's name"
+ok "Imager's seed file, every file of cloud-init's first boot (two directories down too; the directories kept), every file in NetworkManager's directory but the own one (whatever its name), every netplan file with wifis: and half-written settings are gone; user-data, meta-data and cloud-init.disabled are kept; no copy of the password is left anywhere; netplan names and the count of network files are said, never a network's name"
 
 [ ! -e "$root/etc/link705/wifi-mode" ] || fail "reset: the Wi-Fi page's switch is still on '$(cat "$root/etc/link705/wifi-mode")'"
 ok "the Wi-Fi page's switch (wifi-mode) is removed: the card is an Access Point again"
@@ -301,7 +401,8 @@ last_other=$(grep -n -E '^rm ' "$tmp/calls" | grep -v -E 'system-connections|net
 [ -n "$first_wifi" ] && [ "$last_other" -lt "$first_wifi" ] || fail "order: Wi-Fi was not removed last: $(calls)"
 grep -q -E "^rm .*(qft8|staging|alsa|link705/(bridge-password|radio-check))" "$tmp/calls" || fail "order: no other removal was noted: $(calls)"
 ap_written=$(line_of "^mv .*link705-ap\\.nmconnection\\.[A-Za-z0-9]+ $ap\$")
-[ -n "$ap_written" ] && [ "$ap_written" -gt "$(last_of '^rm ')" ] || fail "order: the card's own network was not written after the removals: $(calls)"
+last_rm=$(grep -n -E '^rm ' "$tmp/calls" | grep -v -F "$ap." | tail -1 | cut -d: -f1)
+[ -n "$ap_written" ] && [ "$ap_written" -gt "$last_rm" ] || fail "order: the card's own network was not written after the removals: $(calls)"
 [ "$(line_of '^mount -o remount,ro')" -gt "$ap_written" ] || fail "order: the card closed before the Wi-Fi step: $(calls)"
 [ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "order: the restart is not the last call: $(calls)"
 [ "$(line_of '^systemd-run')" -gt "$(line_of '^mount -o remount,ro')" ] || fail "order: restarted before the card was closed"
@@ -321,14 +422,56 @@ grep -q -x 'factory-reset: the first boot.s logs and NetworkManager.s state unde
 grep -q -x "under-clean: /var/log: 1 of cloud-init's logs removed" "$tmp/out" || fail "under-clean: its count is not shown: $(cat "$tmp/out")"
 ok "the first boot's logs and NetworkManager's state under the in-memory mounts (under-clean): a step of its own, once, with the card open, after the sound levels and before Wi-Fi; its counts and the step's line said"
 
+# Tailscale: signed out, removed, and SSH freed from it, a step of its own
+# with the card open, before the SSH login step (so that a card from the image
+# is switched off and locked after its Tailscale lock is gone).
+[ "$(grep -c '^tailscale' "$tmp/calls")" -eq 1 ] || fail "tailscale: not called once: $(calls)"
+grep -q -x 'tailscale reset card=rw' "$tmp/calls" || fail "tailscale: not 'reset' with the card open: $(grep '^tailscale' "$tmp/calls")"
+[ "$(line_of '^tailscale')" -gt "$(line_of '^under-clean')" ] || fail "tailscale: before under-clean: $(calls)"
+[ "$(line_of '^tailscale')" -lt "$(line_of '^ssh-login')" ] || fail "tailscale: not before ssh-login: $(calls)"
+grep -q -x "factory-reset: Tailscale switched off, signed out and removed; SSH is no longer tied to it" "$tmp/out" || fail "tailscale: no line for the step: $(cat "$tmp/out")"
+ok "Tailscale: tailscale reset once, with the card open, before ssh-login reset; the step's line said"
+
 # The SSH login of a card made from the image: off again, a step of its own
 # with the card open, before the Wi-Fi step.
 [ "$(grep -c '^ssh-login' "$tmp/calls")" -eq 1 ] || fail "ssh-login: not called once: $(calls)"
 grep -q -x 'ssh-login reset card=rw' "$tmp/calls" || fail "ssh-login: not 'reset' with the card open: $(grep '^ssh-login' "$tmp/calls")"
 [ "$(line_of '^ssh-login')" -gt "$(line_of '^under-clean')" ] || fail "ssh-login: before under-clean: $(calls)"
 [ "$(line_of '^ssh-login')" -lt "$first_wifi" ] || fail "ssh-login: not before the Wi-Fi step: $(calls)"
-grep -q -x "factory-reset: SSH is off and its login's password is locked, as the image ships: a new password can be generated" "$tmp/out" || fail "ssh-login: no line for the step: $(cat "$tmp/out")"
-ok "a card made from the image: SSH switched off and its password locked (ssh-login reset), once, with the card open, before Wi-Fi; the step's line said"
+grep -q -x "factory-reset: the SSH login is as the image ships it: SSH off, no password, no keys, none of its own files; a new password can be generated" "$tmp/out" || fail "ssh-login: no line for the step: $(cat "$tmp/out")"
+grep -q -x "ssh-login: the card has new SSH host keys" "$tmp/out" || fail "ssh-login: its words are not shown: $(cat "$tmp/out")"
+ok "a card made from the image: its SSH login as the image ships it (ssh-login reset), once, with the card open, before Wi-Fi; its words and the step's line said"
+
+# The card's identity: a new machine id after the SSH login step, before Wi-Fi.
+grep -q -x '0123456789abcdef0123456789abcdef' "$tmp/fresh-root/etc/machine-id" || fail "setup: the fresh card has no machine id"
+id_now=$(cat "$root/etc/machine-id")
+printf '%s\n' "$id_now" | grep -q -x -E '[0-9a-f]{32}' || fail "machine id: not 32 lowercase hex characters: $id_now"
+[ "$id_now" != 0123456789abcdef0123456789abcdef ] || fail "machine id: not new"
+[ "$(wc -l < "$root/etc/machine-id" | tr -d ' ')" = 1 ] && [ "$(wc -c < "$root/etc/machine-id" | tr -d ' ')" = 33 ] || fail "machine id: not one line of 32 characters"
+[ "$(mode "$root/etc/machine-id")" = 444 ] || fail "machine id: mode $(mode "$root/etc/machine-id")"
+[ -L "$root/var/lib/dbus/machine-id" ] && [ "$(readlink "$root/var/lib/dbus/machine-id")" = /etc/machine-id ] || fail "machine id: D-Bus's link was not left as it is"
+mid_line=$(line_of "^mv .*/etc/machine-id\\.[A-Za-z0-9]+ $root/etc/machine-id\$")
+[ -n "$mid_line" ] && [ "$mid_line" -gt "$(line_of '^ssh-login')" ] && [ "$mid_line" -lt "$first_wifi" ] || fail "machine id: not written (whole, by a rename) after ssh-login and before Wi-Fi: $(calls)"
+grep -q -x "factory-reset: the card has a new identity (SSH host keys, machine id)" "$tmp/out" || fail "machine id: no line: $(cat "$tmp/out")"
+ok "a card made from the image gets a new machine id (32 lowercase hex characters, 0444, root:root, written whole by a rename) after its SSH login step and before Wi-Fi; D-Bus's link to it is left; said in one line"
+
+# D-Bus's own copy, when it is a plain file, gets the same id.
+fresh_card; dirty; reset_run; rm -f "$root/var/lib/dbus/machine-id"; cp "$root/etc/machine-id" "$root/var/lib/dbus/machine-id"
+run RESET
+[ "$rc" -eq 0 ] || fail "dbus copy: exit $rc: $(cat "$tmp/err")"
+[ ! -L "$root/var/lib/dbus/machine-id" ] && cmp -s "$root/var/lib/dbus/machine-id" "$root/etc/machine-id" || fail "dbus copy: not the same id"
+[ "$(cat "$root/etc/machine-id")" != 0123456789abcdef0123456789abcdef ] || fail "dbus copy: the id is not new"
+[ "$(mode "$root/var/lib/dbus/machine-id")" = 444 ] || fail "dbus copy: mode $(mode "$root/var/lib/dbus/machine-id")"
+# A machine id that is a symbolic link: left, said, counted.
+fresh_card; dirty; reset_run; rm -f "$root/etc/machine-id"; echo 'outside id' > "$tmp/outside-id"; ln -s "$tmp/outside-id" "$root/etc/machine-id"
+run RESET
+[ "$rc" -eq 1 ] || fail "machine id a link: exit $rc"
+[ -L "$root/etc/machine-id" ] && [ "$(cat "$tmp/outside-id")" = 'outside id' ] || fail "machine id a link: replaced or its target written"
+grep -q -F "factory-reset: $root/etc/machine-id is a symbolic link; it was not followed and was left as it is" "$tmp/err" || fail "machine id a link: not said: $(cat "$tmp/err")"
+grep -q -x "factory-reset: failed: the card's machine id was not renewed" "$tmp/err" || fail "machine id a link: not counted: $(cat "$tmp/err")"
+[ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "machine id a link: last line: $(tail -n 1 "$tmp/err")"
+rm -f "$tmp/outside-id"
+ok "a plain-file D-Bus machine id gets the same new id (0444); a /etc/machine-id that is a symbolic link is left (its target untouched), said and counted"
 
 fresh_card; dirty; reset_run; : > "$tmp/ssh-owner"
 run RESET
@@ -336,18 +479,50 @@ run RESET
 grep -q -x "factory-reset: the SSH login is the owner's (the card was not made from the image): left as it is" "$tmp/out" || fail "owner's login: not said: $(cat "$tmp/out")"
 [ ! -s "$tmp/err" ] || fail "owner's login: something on standard error: $(cat "$tmp/err")"
 [ "$(tail -n 1 "$tmp/out")" = "factory-reset: done; the card restarts as Link-705" ] || fail "owner's login: last line: $(tail -n 1 "$tmp/out")"
-ok "a card set up with the installer (ssh-login refuses, exit 2): the owner's SSH is left as it is, said, no failure, nothing on standard error"
+cmp -s "$root/etc/machine-id" "$tmp/fresh-root/etc/machine-id" || fail "owner's login: the machine id changed"
+grep -q 'new identity' "$tmp/out" && fail "owner's login: a new identity was said"
+grep -q -E '^(mv|chown) .*machine-id' "$tmp/calls" && fail "owner's login: the machine id was written: $(calls)"
+ok "a card set up with the installer (ssh-login refuses, exit 2): the owner's SSH is left as it is, said, no failure, nothing on standard error; its machine id is byte for byte as before"
+
+fresh_card; dirty; reset_run; : > "$tmp/ts-fails"
+run RESET
+[ "$rc" -eq 1 ] || fail "tailscale fails: exit $rc"
+grep -q -x "tailscale: reset: SSH's lock could not be removed" "$tmp/err" || fail "tailscale fails: the helper's words are not shown: $(cat "$tmp/err")"
+grep -q -x "factory-reset: failed: Tailscale was not removed completely" "$tmp/err" || fail "tailscale fails: not said: $(cat "$tmp/err")"
+[ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "tailscale fails: last line: $(tail -n 1 "$tmp/err")"
+[ "$(line_of '^ssh-login')" -gt "$(line_of '^tailscale')" ] || fail "tailscale fails: ssh-login did not follow: $(calls)"
+[ ! -e "$conns/preconfigured.nmconnection" ] && grep -q -x 'psk=abcdefgh' "$ap" || fail "tailscale fails: the Wi-Fi step was not done"
+[ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "tailscale fails: no restart: $(calls)"
+[ "$(cat "$tmp/opts")" = ro ] || fail "tailscale fails: card left writable"
+ok "tailscale reset that fails: counted, its words and the step's said, the SSH and Wi-Fi steps still done, the card closed and restarted"
 
 fresh_card; dirty; reset_run; : > "$tmp/ssh-fails"
 run RESET
 [ "$rc" -eq 1 ] || fail "ssh-login fails: exit $rc"
-grep -q -x 'ssh-login: the password of pi could not be locked' "$tmp/err" || fail "ssh-login fails: the helper's words are not shown: $(cat "$tmp/err")"
-grep -q -x "factory-reset: failed: SSH was not switched off, or its login's password not locked" "$tmp/err" || fail "ssh-login fails: not said: $(cat "$tmp/err")"
+grep -q -x 'ssh-login: the password of pi could not be removed' "$tmp/err" || fail "ssh-login fails: the helper's words are not shown: $(cat "$tmp/err")"
+grep -q -x "factory-reset: failed: the SSH login was not all put back as the image ships it" "$tmp/err" || fail "ssh-login fails: not said: $(cat "$tmp/err")"
+[ "$(cat "$root/etc/machine-id")" != 0123456789abcdef0123456789abcdef ] || fail "ssh-login fails: the machine id was not renewed all the same"
+grep -q -x "factory-reset: the card has a new machine id" "$tmp/out" || fail "ssh-login fails: the machine id's line: $(cat "$tmp/out")"
+grep -q 'new identity' "$tmp/out" && fail "ssh-login fails: a new identity (host keys) was said though ssh-login failed"
 [ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "ssh-login fails: last line: $(tail -n 1 "$tmp/err")"
 [ ! -e "$conns/preconfigured.nmconnection" ] && grep -q -x 'psk=abcdefgh' "$ap" || fail "ssh-login fails: the Wi-Fi step was not done"
 [ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "ssh-login fails: no restart: $(calls)"
 [ "$(cat "$tmp/opts")" = ro ] || fail "ssh-login fails: card left writable"
 ok "ssh-login that fails: counted, its words and the step's said, the Wi-Fi step still done, the card closed and restarted"
+
+# Standard output and standard error a pipe whose reader is gone (a reset
+# started over ssh without a terminal, the reader a process of the login
+# that step 8 ends): the reset still runs to its restart.
+fresh_card; dirty; reset_run
+/bin/rm -f "$tmp/fifo"; mkfifo "$tmp/fifo"
+( exec 0<"$tmp/fifo" ) &
+LINK705_ROOT="$root" LINK705_LIB="$tmp/lib" LINK705_RUN="$tmp/run" bash "$script" RESET >"$tmp/fifo" 2>&1; rc=$?
+wait
+/bin/rm -f "$tmp/fifo"
+[ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "closed pipe: no restart: exit $rc, $(calls)"
+grep -q -x 'psk=abcdefgh' "$ap" || fail "closed pipe: the Wi-Fi step was not done"
+[ "$(cat "$tmp/opts")" = ro ] || fail "closed pipe: card left writable"
+ok "a reset whose standard output and standard error are a pipe nobody reads any more still does every step and asks for the restart"
 
 fresh_card; dirty; reset_run; : > "$tmp/under-fails"
 run RESET
@@ -374,8 +549,83 @@ ok "the image's record of its default login (/etc/link705/default-login) is byte
 fresh_card; reset_run
 run RESET
 [ "$rc" -eq 0 ] || fail "fresh: exit $rc: $(cat "$tmp/err")"
-listing "$root" | cmp -s - "$tmp/fresh" || fail "fresh: the card changed: $(listing "$root" | diff "$tmp/fresh" - | head)"
-ok "a reset of a fresh card leaves it as it is (nothing made, nothing missing)"
+listing "$root" | but_id | cmp -s - "$tmp/fresh-reset" || fail "fresh: the card changed: $(listing "$root" | but_id | diff "$tmp/fresh-reset" - | head)"
+ok "a reset of a fresh card leaves it as it is (nothing made, nothing missing) but for its new machine id and cloud-init's files of the first boot"
+
+# The walks through a directory overwrite only a file of one name and at most
+# 1 MiB. A sparse file of 8 MiB in qFT8's directory is removed without being
+# overwritten (no dd on it; rm got its first bytes), a file there that is a
+# second name of a file outside the card is removed, the outside file byte for
+# byte as before; said once as a count, not counted as a failed step.
+fresh_card; dirty; reset_run
+printf 'FIRST-BYTES' > "$root/var/lib/qft8/.qft8-bridge/big.log"
+/bin/dd if=/dev/null of="$root/var/lib/qft8/.qft8-bridge/big.log" bs=1 seek=8388608 2>/dev/null
+mkdir -p "$tmp/outside5"; printf 'OUTSIDE-SECRET-KEEP\n' > "$tmp/outside5/kept"
+ln "$tmp/outside5/kept" "$root/var/lib/qft8/.qft8-bridge/second"
+run RESET
+[ "$rc" -eq 0 ] || fail "walk bound: exit $rc: $(cat "$tmp/err")"
+grep -q -x 'factory-reset: qFT8 removed' "$tmp/out" || fail "walk bound: the qFT8 step failed: $(cat "$tmp/err")"
+grep -E '^dd ' "$tmp/calls" | grep -q -F -e big.log -e '.qft8-bridge/second' && fail "walk bound: a file that does not fit was overwritten: $(grep '^dd ' "$tmp/calls")"
+[ "$(head -c 11 "$(removed_as var/lib/qft8/.qft8-bridge/big.log)")" = FIRST-BYTES ] || fail "walk bound: the large file was not removed as it was"
+[ "$(cat "$tmp/outside5/kept")" = OUTSIDE-SECRET-KEEP ] || fail "walk bound: the file outside, a second name of one in qFT8's directory, changed"
+[ ! -e "$root/var/lib/qft8/.qft8-bridge" ] || fail "walk bound: qFT8's directory is left"
+[ "$(grep -c -x "factory-reset: qFT8's directory: 2 files were removed without being overwritten: too large, or with a second name" "$tmp/out")" = 1 ] ||
+  fail "walk bound: the count is not said once: $(cat "$tmp/out")"
+grep -q -E 'big\.log|\.qft8-bridge/second' "$tmp/out" "$tmp/err" && fail "walk bound: a file's name was said"
+links_wiped "walk bound"
+/bin/rm -rf "$tmp/outside5"
+ok "the walk through qFT8's directory overwrites only a file of one name and at most 1 MiB: a sparse file of 8 MiB and a second name of a file outside the card are removed without being overwritten (the file outside byte for byte as before), said once as a count, the step not failed"
+
+# The guard: a leftover in NetworkManager's directory that is another name of
+# the card's own network's file is removed without being overwritten (rm got
+# the network whole), and the card's own network is whole afterwards.
+fresh_card; dirty; reset_run
+ln "$ap" "$conns/link705-ap.nmconnection.Zz99Yy"
+run RESET
+[ "$rc" -eq 0 ] || fail "ap leftover: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$conns/link705-ap.nmconnection.Zz99Yy" ] || fail "ap leftover: not removed"
+grep -q -x 'psk=correct horse' "$(removed_as etc/NetworkManager/system-connections/link705-ap.nmconnection.Zz99Yy)" || fail "ap leftover: overwritten before it was removed (that is the card's own network's file)"
+grep -q -x 'psk=abcdefgh' "$ap" && grep -q -x 'ssid=76;105;110;107;45;55;48;53;' "$ap" || fail "ap leftover: the card's own network is not whole: $(cat "$ap")"
+ok "a leftover in NetworkManager's directory that is another name of the card's own network's file is removed without being overwritten; the card's own network is whole afterwards"
+
+# What remove_secret can leave after a power cut: a netplan file and Imager's
+# seed set aside under <name>.XXXXXX. The reset sweeps them, each overwritten.
+fresh_card; dirty; reset_run
+printf 'network:\n  wifis:\n    wlan0:\n      password: "correct horse"\n' > "$netplan/50-cloud-init.yaml.Ab12Cd"
+printf 'password: "correct horse"\n' > "$root/boot/firmware/network-config.Cd34Ef"
+ln "$netplan/50-cloud-init.yaml.Ab12Cd" "$tmp/links/np-aside"; ln "$root/boot/firmware/network-config.Cd34Ef" "$tmp/links/seed-aside"
+run RESET
+[ "$rc" -eq 0 ] || fail "set aside: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$netplan/50-cloud-init.yaml.Ab12Cd" ] && [ ! -e "$root/boot/firmware/network-config.Cd34Ef" ] || fail "set aside: a file set aside is left"
+links_wiped "set aside"
+grep -r -l -F 'correct horse' "$root" && fail "set aside: the Wi-Fi password is still on the card"
+ok "a netplan file or Imager's seed file set aside (<name>.XXXXXX, a power cut in remove_secret) is overwritten and removed by the next reset"
+
+# A saved network's file that cannot be overwritten: said without its name.
+if [ "$(/usr/bin/id -u)" -ne 0 ]; then
+  fresh_card; dirty; reset_run; chmod 400 "$conns/Home WiFi.nmconnection"
+  run RESET
+  [ "$rc" -eq 1 ] || fail "not overwritten: exit $rc"
+  grep -q "a saved network's file could not be overwritten before it was removed" "$tmp/err" || fail "not overwritten: not said: $(cat "$tmp/err")"
+  grep -q -i 'home' "$tmp/out" "$tmp/err" && fail "not overwritten: a network's name was said: $(cat "$tmp/err")"
+  [ ! -e "$conns/Home WiFi.nmconnection" ] || fail "not overwritten: not removed"
+  ok "a saved network's file that cannot be overwritten is said as \"a saved network's file\", never by its name; it is still removed and the step fails"
+fi
+
+# A sync before the first fstrim, also when the card's own network was not
+# written (its file a link): ext4 gives fstrim only committed freed blocks.
+fresh_card; dirty; reset_run; /bin/rm -f "$ap"; ln -s "$tmp/outside/net.nmconnection" "$ap"
+run RESET
+t=$(line_of '^fstrim '); last_rm=$(grep -n '^rm ' "$tmp/calls" | cut -d: -f1 | while read -r n; do [ "$n" -lt "${t:-0}" ] && echo "$n"; done | tail -1)
+s_=$(grep -n '^sync' "$tmp/calls" | cut -d: -f1 | while read -r n; do [ "$n" -gt "$last_rm" ] && [ "$n" -lt "$t" ] && echo "$n"; done | head -1)
+[ -n "$t" ] && [ -n "$s_" ] || fail "sync before fstrim: none after the last removal ($last_rm) and before fstrim ($t): $(calls)"
+outside_kept "sync before fstrim"
+ok "the card is synced after the last removal and before the first fstrim, also when the card's own network was not written"
+
+grep -q -F 'if [ -n "$LINK705_ROOT" ]; then trim_limit=${RESET_TRIM_LIMIT:-60}; else trim_limit=60; fi' "$script" ||
+  fail "RESET_TRIM_LIMIT is not honoured only under a made-up root"
+grep -q 'RESET_TRIM_LIMIT' <(sed -n '1,/^set -u/p' "$script") || fail "RESET_TRIM_LIMIT is not named in the header"
+ok "RESET_TRIM_LIMIT is honoured only under a made-up root (the tests); on the card each fstrim has 60 seconds; the header names it"
 
 # --- a stray qFT8 ---
 
@@ -403,10 +653,11 @@ fresh_card; dirty; reset_run; echo ro,relatime > "$tmp/boot-opts"
 run_boot RESET
 [ "$rc" -eq 0 ] || fail "boot ro: exit $rc: $(cat "$tmp/err")"
 [ ! -e "$root/boot/firmware/network-config" ] || fail "boot ro: network-config is left"
-[ "$(boot_calls)" = "mount -o remount,rw /boot/firmware|mount -o remount,ro /boot/firmware|" ] || fail "boot ro: boot mounts: $(boot_calls)"
+# Twice: for the seed file, and for fstrim at the end.
+[ "$(boot_calls)" = "mount -o remount,rw /boot/firmware|mount -o remount,ro /boot/firmware|mount -o remount,rw /boot/firmware|mount -o remount,ro /boot/firmware|" ] || fail "boot ro: boot mounts: $(boot_calls)"
 [ "$(cat "$tmp/boot-opts")" = ro ] || fail "boot ro: the partition was left writable"
 rw_at=$(line_of '^mount -o remount,rw /boot/firmware$'); ro_at=$(line_of '^mount -o remount,ro /boot/firmware$')
-gone_at=$(line_of '^rm .*/boot/firmware/network-config$')
+gone_at=$(line_of '^rm .*/boot/firmware/network-config(\.[A-Za-z0-9]{6})?$')
 [ "$rw_at" -lt "$gone_at" ] && [ "$gone_at" -lt "$ro_at" ] || fail "boot ro: not opened just for the removal: $(calls)"
 [ "$ro_at" -lt "$(line_of "^mv .*link705-ap")" ] || fail "boot ro: the seed file was not removed before the card's own network was written"
 fresh_card; dirty; reset_run; echo rw,relatime > "$tmp/boot-opts"
@@ -429,7 +680,7 @@ grep -q '/boot/firmware' "$tmp/err" || fail "boot cannot be opened: not said: $(
 fresh_card; dirty; reset_run; echo ro,relatime > "$tmp/boot-opts"; echo boot/firmware/network-config > "$tmp/rm-fails"
 run_boot RESET
 [ "$rc" -eq 1 ] || fail "boot removal fails: exit $rc"
-[ "$(boot_calls)" = "mount -o remount,rw /boot/firmware|mount -o remount,ro /boot/firmware|" ] || fail "boot removal fails: boot mounts: $(boot_calls)"
+[ "$(boot_calls)" = "mount -o remount,rw /boot/firmware|mount -o remount,ro /boot/firmware|mount -o remount,rw /boot/firmware|mount -o remount,ro /boot/firmware|" ] || fail "boot removal fails: boot mounts: $(boot_calls)"
 [ "$(cat "$tmp/boot-opts")" = ro ] || fail "boot removal fails: the partition was left writable"
 ok "a boot partition that cannot be made writable, or a removal that fails there: the step counted, the partition put back read-only, the rest done, restarted"
 
@@ -441,7 +692,8 @@ run_boot RESET
 [ "$rc" -eq 1 ] || fail "seed links: exit $rc"
 outside_kept "seed links"; [ "$(cat "$tmp/outside4/network-config.json")" = keep ] || fail "seed links: removed through the instance link"
 [ -L "$root/boot/firmware/network-config" ] && [ -L "$root/var/lib/cloud/instances/i-0123" ] || fail "seed links: a link was removed"
-[ -z "$(boot_calls)" ] || fail "seed links: the boot partition was remounted for a link: $(boot_calls)"
+# Only fstrim's remount, at the end: none for the link.
+[ "$(boot_calls)" = "mount -o remount,rw /boot/firmware|mount -o remount,ro /boot/firmware|" ] && [ "$(line_of '^mount -o remount,rw /boot/firmware$')" -gt "$(line_of "^mv .*link705-ap")" ] || fail "seed links: the boot partition was remounted for a link: $(boot_calls)"
 /bin/rm -rf "$tmp/outside4"
 fresh_card; dirty; reset_run
 /bin/rm -rf "$root/var/lib/cloud/instances"; mkdir -p "$tmp/outside5/i-9"; echo keep > "$tmp/outside5/i-9/obj.pkl"
@@ -450,6 +702,106 @@ run RESET
 [ "$rc" -eq 1 ] && [ "$(cat "$tmp/outside5/i-9/obj.pkl")" = keep ] || fail "instances a link: rc $rc or removed through it"
 /bin/rm -rf "$tmp/outside5"
 ok "links in place of network-config, an instance directory or the instances directory: not followed, not remounted for, counted"
+
+# --- cloud-init's files of the first boot ---
+
+fresh_card; dirty; reset_run; /bin/rm "$root/etc/cloud/cloud-init.disabled"
+run RESET
+[ "$rc" -eq 1 ] || fail "cloud-init on: exit $rc"
+for f in var/lib/cloud/instances/i-0123/user-data.txt var/lib/cloud/instances/i-0123/network-config.json var/lib/cloud/instances/i-0123/obj.pkl \
+  var/lib/cloud/instances/i-0123/handlers/sub/deep.txt var/lib/cloud/data/instance-id var/lib/cloud/data/result.json; do
+  [ -f "$root/$f" ] || fail "cloud-init on: $f was removed"
+done
+grep -q -F 'cloud-init is not switched off' "$tmp/err" || fail "cloud-init on: not said: $(cat "$tmp/err")"
+[ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "cloud-init on: last line: $(tail -n 1 "$tmp/err")"
+[ ! -e "$conns/preconfigured.nmconnection" ] && grep -q -x 'psk=abcdefgh' "$ap" || fail "cloud-init on: the rest of the Wi-Fi step was not done"
+[ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "cloud-init on: no restart"
+ok "cloud-init not switched off (no /etc/cloud/cloud-init.disabled): none of its files is touched, said, counted; the rest done, restarted"
+
+fresh_card; dirty; reset_run
+mkdir -p "$tmp/outside6/d"; echo keep > "$tmp/outside6/f"; echo keep > "$tmp/outside6/d/g"
+ln -s "$tmp/outside6/f" "$root/var/lib/cloud/instances/i-0123/handlers/link-f"
+ln -s "$tmp/outside6/d" "$root/var/lib/cloud/data/link-d"
+mkfifo "$root/var/lib/cloud/instances/i-0123/a-fifo"
+run RESET
+[ "$rc" -eq 1 ] || fail "cloud links: exit $rc"
+[ ! -e "$root/var/lib/cloud/instances/i-0123/handlers/link-f" ] && [ ! -L "$root/var/lib/cloud/instances/i-0123/handlers/link-f" ] || fail "cloud links: a link to a file was not removed"
+[ ! -L "$root/var/lib/cloud/data/link-d" ] || fail "cloud links: a link to a directory was not removed"
+[ "$(cat "$tmp/outside6/f")" = keep ] && [ "$(cat "$tmp/outside6/d/g")" = keep ] || fail "cloud links: a link's target was changed"
+[ -p "$root/var/lib/cloud/instances/i-0123/a-fifo" ] || fail "cloud links: the fifo was removed"
+grep -q -F "$root/var/lib/cloud/instances/i-0123/a-fifo" "$tmp/err" || fail "cloud links: the fifo is not named: $(cat "$tmp/err")"
+[ ! -e "$root/var/lib/cloud/instances/i-0123/user-data.txt" ] || fail "cloud links: the plain files were not removed"
+/bin/rm -rf "$tmp/outside6"
+ok "cloud-init's files: a symbolic link there is removed as a link (its target untouched); a fifo is left, named, counted; the plain files still go"
+
+# --- qFT8's home: the skeleton's files again ---
+
+fresh_card; dirty; reset_run
+echo keep > "$tmp/outside/home-target"; ln -s "$tmp/outside/home-target" "$root/var/lib/qft8/.link-out"
+run RESET
+[ "$rc" -eq 0 ] || fail "qft8 home: exit $rc: $(cat "$tmp/err")"
+[ "$(cd "$root/var/lib/qft8" && ls -A | tr '\n' ' ')" = ".bashrc .profile " ] || fail "qft8 home: holds $(cd "$root/var/lib/qft8" && ls -A | tr '\n' ' ')"
+[ "$(cat "$tmp/outside/home-target")" = keep ] || fail "qft8 home: a link's target was changed"
+[ ! -e "$root/opt/qft8" ] && [ ! -L "$root/opt/qft8" ] || fail "qft8 home: the empty /opt/qft8 is left"
+/bin/rm -f "$tmp/outside/home-target"
+fresh_card; dirty; reset_run; echo 'the owner put this here' > "$root/opt/qft8/notes"
+run RESET
+[ "$rc" -eq 0 ] && [ -f "$root/opt/qft8/notes" ] || fail "qft8 home: a /opt/qft8 that is not empty was removed (rc $rc)"
+ok "qFT8's home: every entry that is not an entry of /etc/skel goes (a link as a link, its target untouched), the skeleton's entries stay as they are; /opt/qft8 goes when it is empty and stays when it is not"
+
+fresh_card; dirty; reset_run; /bin/rm -rf "$root/etc/skel"
+run RESET
+[ "$rc" -eq 0 ] || fail "no skel: exit $rc: $(cat "$tmp/err")"
+[ -f "$root/var/lib/qft8/.cache-x" ] && [ -d "$root/var/lib/qft8/.java" ] || fail "no skel: the home was changed beyond qFT8's own files"
+[ ! -e "$root/var/lib/qft8/.qft8-bridge" ] && [ -z "$(ls -A "$root/var/lib/qft8/.cache")" ] || fail "no skel: qFT8's own files were not removed"
+grep -q -F '/etc/skel' "$tmp/out" || fail "no skel: not said: $(cat "$tmp/out")"
+fresh_card; dirty; reset_run; /bin/rm -rf "$root/etc/skel"; mkdir -p "$tmp/outside7"; echo x > "$tmp/outside7/.cache-x"; ln -s "$tmp/outside7" "$root/etc/skel"
+run RESET
+[ "$rc" -eq 0 ] && [ -f "$root/var/lib/qft8/.cache-x" ] || fail "skel a link: the home was changed beyond qFT8's own files (rc $rc)"
+/bin/rm -rf "$tmp/outside7"
+ok "/etc/skel missing or a symbolic link: nothing of qFT8's home is touched but qFT8's own files, said, not a failure"
+
+# --- the card's unused space ---
+
+trims() { grep -E '^fstrim ' "$tmp/calls" | tr '\n' '|'; }
+unused_said='factory-reset: unused space not dropped: old contents may still be found on the SD card with tools'
+fresh_card; dirty; reset_run
+run RESET
+[ "$(trims)" = "fstrim $root/|" ] || fail "fstrim: calls $(trims)"
+grep -q -x "factory-reset: the card's unused space was dropped" "$tmp/out" || fail "fstrim: not said: $(cat "$tmp/out")"
+[ "$(line_of '^fstrim ')" -gt "$(line_of "^mv .*link705-ap\\.nmconnection\\.[A-Za-z0-9]+ $ap\$")" ] || fail "fstrim: before the Wi-Fi step: $(calls)"
+[ "$(line_of '^fstrim ')" -lt "$(line_of '^mount -o remount,ro /$')" ] || fail "fstrim: not before the card was closed: $(calls)"
+fresh_card; dirty; reset_run; echo ro,relatime > "$tmp/boot-opts"
+run_boot RESET
+[ "$rc" -eq 0 ] || fail "fstrim, boot: exit $rc: $(cat "$tmp/err")"
+[ "$(trims)" = "fstrim $root/|fstrim /boot/firmware|" ] || fail "fstrim, boot: calls $(trims)"
+rw2=$(last_of '^mount -o remount,rw /boot/firmware$'); ro2=$(last_of '^mount -o remount,ro /boot/firmware$'); tb=$(line_of '^fstrim /boot/firmware$')
+[ -n "$rw2" ] && [ "$rw2" -lt "$tb" ] && [ "$tb" -lt "$ro2" ] || fail "fstrim, boot: not made writable for it and read-only again: $(calls)"
+[ "$(cat "$tmp/boot-opts")" = ro ] || fail "fstrim, boot: the boot partition was left writable"
+[ "$(line_of '^fstrim /boot/firmware$')" -gt "$(line_of "^fstrim $root/\$")" ] || fail "fstrim, boot: not after the root"
+grep -q -x "factory-reset: the card's unused space was dropped" "$tmp/out" || fail "fstrim, boot: not said"
+ok "the unused space: fstrim of the root, then of the boot partition (made writable for it and read-only again), after the Wi-Fi step and before the card is closed; a boot partition that is not a separate mount is not trimmed; said"
+
+for what in fails hangs; do
+  fresh_card; dirty; reset_run; echo ro,relatime > "$tmp/boot-opts"; : > "$tmp/fstrim-$what"
+  RESET_TRIM_LIMIT=1 run_boot RESET
+  [ "$rc" -eq 0 ] || fail "fstrim $what: exit $rc: $(cat "$tmp/err")"
+  [ "$(grep -c -x -F "$unused_said" "$tmp/err")" = 1 ] || fail "fstrim $what: the fixed line not said once: $(cat "$tmp/err")"
+  grep -q 'failed' "$tmp/err" && fail "fstrim $what: counted as a failed step: $(cat "$tmp/err")"
+  grep -q "unused space was dropped" "$tmp/out" && fail "fstrim $what: said to be dropped"
+  [ "$(cat "$tmp/boot-opts")" = ro ] || fail "fstrim $what: the boot partition was left writable"
+  [ "$(tail -n 1 "$tmp/out")" = "factory-reset: done; the card restarts as Link-705" ] || fail "fstrim $what: last line: $(tail -n 1 "$tmp/out")"
+  [ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "fstrim $what: no restart: $(calls)"
+done
+fresh_card; dirty; reset_run; /bin/mv "$tmp/bin/fstrim" "$tmp/fstrim.away"
+LINK705_ROOT="$root" LINK705_LIB="$tmp/lib" LINK705_RUN="$tmp/run" PATH="$tmp/bin:/usr/bin:/bin" bash "$script" RESET >"$tmp/out" 2>"$tmp/err"; rc=$?
+/bin/mv "$tmp/fstrim.away" "$tmp/bin/fstrim"
+[ "$rc" -eq 0 ] && [ "$(grep -c -x -F "$unused_said" "$tmp/err")" = 1 ] || fail "no fstrim: rc $rc, said $(cat "$tmp/err")"
+[ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "no fstrim: no restart"
+fresh_card; dirty; reset_run; : > "$tmp/fstrim-fails"; : > "$tmp/under-fails"
+run RESET
+[ "$rc" -eq 1 ] && [ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "fstrim fails with another step: rc $rc, $(tail -n 1 "$tmp/err")"
+ok "fstrim that fails, hangs (ended after its limit) or is missing: the fixed line once on standard error, not counted (exit 0 when nothing else failed, the count unchanged when something did), the boot partition read-only again, the restart still asked for"
 
 # --- refused, nothing touched ---
 

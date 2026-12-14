@@ -88,6 +88,8 @@ class Card:
         write(self.root / "etc/link705/config.json", json.dumps({
             "radio_model": "tx500mp", "cat_device": "", "cat_baud": 9600, "gps_device": "",
             "username": "SECRET-USER", "password": "SECRET-PASS"}))
+        self.lib = tmp / "lib"
+        self.lib.mkdir()
         self.set_ap("Link-705", "abcdefgh")
 
     def fake(self, name, body):
@@ -133,6 +135,7 @@ class Card:
             "PATH": path if path is not None else "%s:/usr/bin:/bin" % self.fakes,
             "LINK705_ROOT": str(self.root),
             "LINK705_RUN": str(self.run_dir),
+            "LINK705_LIB": str(self.lib),
             "LINK705_SERIAL_DIRS": "%s %s" % (self.by_id, self.by_path),
         }
         if monotonic is not None:
@@ -147,7 +150,7 @@ def card(tmp_path):
 
 
 TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network",
-       "default_login", "default_login_user", "ssh"}
+       "default_login", "default_login_user", "ssh", "tailscale"}
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
     "modes": {"bridge", "emulator", "bridge_error", "emulator_error"},
@@ -156,6 +159,10 @@ SHAPE = {
              "latest_age", "unpacked", "fetch_bytes", "fetch_total", "present"},
     "network": {"on", "name", "mode", "ap_name", "ap_password", "ap_default_password", "saved", "nearby", "mdns"},
     "ssh": {"offered", "user", "on", "generated"},
+    "tailscale": {"switch", "installed", "version", "tested", "latest", "latest_age", "fetch",
+                  "fetch_reason", "fetch_bytes", "fetch_total", "joined", "state", "auth_url",
+                  "network", "name", "address", "in_force", "bridge_bind", "ssh_only", "qft8_binds",
+                  "join_reason", "key_expiry", "dns_name", "web_only"},
 }
 
 
@@ -1202,7 +1209,8 @@ def test_a_32_character_bridge_name_is_the_intended_name(card):
 
 def test_the_marker_the_first_boot_writes_is_what_card_state_reads(card, tmp_path):
     """image/link705-firstboot.sh's own printf line writes the marker of a
-    card made from the image, /etc/link705/ssh-login: card-state accepts what
+    card made from the image, /etc/link705/ssh-login (under $R, the
+    made-up root of the tests, empty on the card): card-state accepts what
     it prints, and with the login's password locked, as the first boot leaves
     it, the box is offered with SSH off and nothing generated. The first boot
     writes no default-login any more: that was the public password's record
@@ -1211,7 +1219,7 @@ def test_the_marker_the_first_boot_writes_is_what_card_state_reads(card, tmp_pat
     lines = [l.strip() for l in fb.splitlines() if l.strip().startswith("printf 'user=")]
     assert len(lines) == 1, lines
     cmd, sep, target = lines[0].rpartition(" > ")
-    assert sep and target == "/etc/link705/ssh-login"
+    assert sep and target == '"$R/etc/link705/ssh-login"'
     assert "default-login" not in fb and "chpasswd" not in fb
     out = subprocess.run(["sh", "-c", cmd], capture_output=True, check=True).stdout
     ssh_marker(card, "ssh-login", out.decode())
@@ -1327,3 +1335,793 @@ def test_generated_looks_at_the_named_login_only(card):
     # No shadow file at all: not generated; the helper says what is wrong when asked.
     (card.root / "etc/shadow").unlink()
     assert card.run()["ssh"]["generated"] is False
+
+
+# --- Tailscale ---------------------------------------------------------------
+
+# What `tailscale status --json` printed on a joined card (Tailscale 1.106.5 on
+# the bench, 2026-12-13): every key as it came, and every value that named the
+# owner's network, devices, addresses or keys replaced by an example.
+STATUS = json.loads((Path(__file__).parent / "tailscale-status.json").read_text())
+SIGN_IN = "https://login.tailscale.com/a/1a2b3c4d5e"
+
+
+def tailscale_on(card, status=STATUS, bind="100.101.102.103", client=True, text=None):
+    """A card with Tailscale switched on and installed, tailscale printing
+    status (or text as it is), tailscale-bind answering bind."""
+    write(card.root / "etc/link705/tailscale", "on\n")
+    d = card.root / "opt/tailscale/tailscale_1.106.5_arm64"
+    body = text if text is not None else json.dumps(status)
+    write(d / "tailscale", "#!/bin/sh\necho x >> %s/ts-calls\ncat <<'EOF'\n%s\nEOF\n" % (card.fakes, body)).chmod(0o755)
+    write(d / "tailscaled", "x").chmod(0o755)
+    link = card.root / "opt/tailscale/current"
+    if link.is_symlink():
+        link.unlink()
+    os.symlink("tailscale_1.106.5_arm64", link)
+    if bind is not None:
+        write(card.lib / "tailscale-bind", "#!/bin/sh\necho %s\n" % bind).chmod(0o755)
+    write(card.run_dir / "net", "client\n" if client else "ap\n")
+
+
+def test_tailscale_off_is_the_empty_form(card):
+    t = card.run()["tailscale"]
+    assert t == {"switch": False, "installed": False, "version": "", "tested": "", "latest": "",
+                 "latest_age": None, "fetch": "", "fetch_reason": "", "fetch_bytes": None,
+                 "fetch_total": None, "joined": False, "state": "off", "auth_url": "", "network": "",
+                 "name": "", "address": "", "in_force": False, "bridge_bind": "", "ssh_only": "",
+                 "qft8_binds": False, "join_reason": "", "key_expiry": "", "dns_name": "",
+                 "web_only": False}
+
+
+def test_tailscale_switch_on_without_the_program_is_not_installed(card):
+    write(card.root / "etc/link705/tailscale", "on\n")
+    t = card.run()["tailscale"]
+    assert (t["switch"], t["installed"], t["state"]) == (True, False, "not-installed")
+    d = card.root / "opt/tailscale/tailscale_1.106.5_arm64"
+    write(d / "tailscale", "x").chmod(0o755)
+    write(d / "tailscaled", "x").chmod(0o644)                     # not executable
+    os.symlink("tailscale_1.106.5_arm64", card.root / "opt/tailscale/current")
+    assert card.run()["tailscale"]["installed"] is False
+
+
+def test_tailscale_connected(card):
+    tailscale_on(card)
+    write(card.root / "etc/link705/tailscale.state", "x")
+    write(card.root / "usr/local/share/link705/tailscale.version", "1.106.5\n")
+    t = card.run()["tailscale"]
+    assert (t["switch"], t["installed"], t["version"], t["tested"]) == (True, True, "1.106.5", "1.106.5")
+    assert (t["state"], t["network"], t["name"], t["address"], t["in_force"]) == (
+        "connected", "example.ts.net", "link705", "100.101.102.103", True)
+    assert t["joined"] is True and t["auth_url"] == ""
+
+
+def test_tailscale_status_is_asked_once_with_json(card):
+    tailscale_on(card)
+    card.run()
+    assert (card.fakes / "ts-calls").read_text().count("x") == 1
+
+
+def test_tailscale_not_in_force_still_names_the_address_from_status(card):
+    tailscale_on(card, bind="")
+    t = card.run()["tailscale"]
+    assert (t["in_force"], t["address"]) == (False, "100.101.102.103")
+    write(card.lib / "tailscale-bind", "#!/bin/sh\necho 100.64.0.9\nexit 1\n").chmod(0o755)
+    assert card.run()["tailscale"]["in_force"] is False
+    for answer in ("echo 192.168.1.5", "echo 100.128.0.1", "echo fd7a::1", "echo 100.64.0.9; echo 100.64.0.9",
+                   "echo '100.64.0.9 '", "echo 100.064.0.9"):
+        write(card.lib / "tailscale-bind", "#!/bin/sh\n%s\n" % answer).chmod(0o755)
+        t = card.run()["tailscale"]
+        assert t["in_force"] is False, answer
+        assert t["address"] == "100.101.102.103", answer
+    write(card.lib / "tailscale-bind", "#!/bin/sh\necho 100.64.0.9\n").chmod(0o755)
+    assert card.run()["tailscale"]["address"] == "100.64.0.9"
+
+
+JOIN_REASONS = [
+    "SSH's lock could not be written",
+    "SSH's configuration could not be checked",
+    "the card's packet filter could not be set up, so the Wi-Fi cannot be kept away from the Tailscale address",
+    "the card's packet filter could not be set up, so SSH from outside Tailscale cannot be kept out",
+]
+# Task 15: what sshd's configuration cannot settle no longer stops a join, so
+# these lines are no longer reasons.
+REMOVED_REASONS = [
+    "SSH on this card is started by ssh.socket, which cannot be limited to the Tailscale address",
+    "SSH's configuration has another ListenAddress, so SSH cannot be limited to the Tailscale address",
+    "SSH's configuration directory /etc/ssh/sshd_config.d is missing, so SSH cannot be limited to the Tailscale address",
+    "SSH's configuration does not refuse logins from outside Tailscale",
+]
+
+
+@pytest.mark.parametrize("line", JOIN_REASONS)
+def test_tailscale_join_reason_is_one_of_the_four_lines(card, line):
+    tailscale_on(card)
+    write(card.run_dir / "tailscale-join.reason", line + "\nsecond line is ignored\n")
+    assert card.run()["tailscale"]["join_reason"] == line
+
+
+@pytest.mark.parametrize("line", REMOVED_REASONS)
+def test_tailscale_join_reason_of_a_removed_line_is_empty(card, line):
+    tailscale_on(card)
+    write(card.run_dir / "tailscale-join.reason", line + "\n")
+    assert card.run()["tailscale"]["join_reason"] == ""
+
+
+@pytest.mark.parametrize("text", [
+    "something else\n", JOIN_REASONS[0] + " at all\n", JOIN_REASONS[0][:-1] + "\n", " " + JOIN_REASONS[0] + "\n",
+    JOIN_REASONS[0] + "\r\n", "\n" + JOIN_REASONS[0] + "\n", "x" * 300 + "\n", ""])
+def test_tailscale_join_reason_of_an_unknown_line_is_empty(card, text):
+    tailscale_on(card)
+    write(card.run_dir / "tailscale-join.reason", text)
+    assert card.run()["tailscale"]["join_reason"] == ""
+
+
+def test_tailscale_join_reason_is_empty_for_a_joined_card_and_with_the_switch_off(card):
+    tailscale_on(card)
+    write(card.run_dir / "tailscale-join.reason", JOIN_REASONS[0] + "\n")
+    write(card.root / "etc/link705/tailscale.state", "x")
+    assert card.run()["tailscale"]["join_reason"] == ""
+    (card.root / "etc/link705/tailscale.state").unlink()
+    assert card.run()["tailscale"]["join_reason"] == JOIN_REASONS[0]
+    (card.root / "etc/link705/tailscale").unlink()
+    assert card.run()["tailscale"]["join_reason"] == ""
+
+
+def test_tailscale_join_reason_in_the_place_of_a_fifo_is_empty_and_does_not_wait(card):
+    tailscale_on(card)
+    os.mkfifo(card.run_dir / "tailscale-join.reason")
+    assert card.run()["tailscale"]["join_reason"] == ""
+
+
+def test_tailscale_needs_login_gives_the_link(card):
+    tailscale_on(card, dict(STATUS, BackendState="NeedsLogin", AuthURL=SIGN_IN))
+    t = card.run()["tailscale"]
+    assert (t["state"], t["auth_url"], t["joined"]) == ("needs-login", SIGN_IN, False)
+
+
+@pytest.mark.parametrize("url", ["https://evil.example/a", "javascript:x", "http://login.tailscale.com/a/1",
+                                 "https://login.tailscale.com.evil.example/a", "https://login.tailscale.com/",
+                                 "https://login.tailscale.com/a/" + "x" * 300, SIGN_IN + " ", SIGN_IN + "\n",
+                                 "https://login.tailscale.com/a/<script>", 42, None, ["a"]])
+def test_tailscale_link_from_elsewhere_is_dropped(card, url):
+    tailscale_on(card, dict(STATUS, BackendState="NeedsLogin", AuthURL=url))
+    t = card.run()["tailscale"]
+    assert t["auth_url"] == "" and t["state"] == "needs-login"
+
+
+def test_tailscale_joined_and_needs_login_is_invalid(card):
+    tailscale_on(card, dict(STATUS, BackendState="NeedsLogin", AuthURL=SIGN_IN))
+    write(card.root / "etc/link705/tailscale.state", "x")
+    t = card.run()["tailscale"]
+    assert (t["state"], t["auth_url"]) == ("invalid", "")
+
+
+@pytest.mark.parametrize("backend, online, want", [
+    ("NeedsMachineAuth", True, "needs-approval"), ("Running", False, "offline"),
+    ("Running", "yes", "offline"), ("Running", True, "connected"), ("Starting", True, "starting"),
+    ("Stopped", True, "starting"), ("NoState", True, "starting"), (None, True, "starting"), (7, True, "starting")])
+def test_tailscale_state_words(card, backend, online, want):
+    tailscale_on(card, {"BackendState": backend, "Self": {"Online": online}})
+    assert card.run()["tailscale"]["state"] == want
+
+
+# --- Key expiry: "", "off" or the date the key runs out ---
+
+def key_expiry(card, joined=True, backend="Running", online=True, **expiry):
+    """key_expiry for a card in that state; expiry is KeyExpiry=<value> in
+    Self, or nothing for a Self without the key."""
+    tailscale_on(card, dict(STATUS, BackendState=backend, Self=dict(STATUS["Self"], Online=online, **expiry)))
+    if joined:
+        write(card.root / "etc/link705/tailscale.state", "x")
+    return card.run()["tailscale"]["key_expiry"]
+
+
+@pytest.mark.parametrize("value", ["2027-06-11T14:42:08Z", "2027-06-11T09:42:08-05:00"])
+def test_key_expiry_is_the_date_the_key_runs_out(card, value):
+    assert key_expiry(card, KeyExpiry=value) == "2027-06-11"
+
+
+def test_key_expiry_missing_while_connected_is_off(card):
+    assert key_expiry(card) == "off"
+
+
+@pytest.mark.parametrize("value", [None, "0001-01-01T00:00:00Z", "1999-12-31T23:59:59Z"])
+def test_key_expiry_null_or_before_2000_while_connected_is_off(card, value):
+    assert key_expiry(card, KeyExpiry=value) == "off"
+
+
+def test_key_expiry_missing_while_not_connected_is_empty(card):
+    assert key_expiry(card, online=False) == ""
+    assert key_expiry(card, online=False, KeyExpiry="0001-01-01T00:00:00Z") == ""
+
+
+def test_key_expiry_date_while_not_connected_is_the_date(card):
+    assert key_expiry(card, online=False, KeyExpiry="2027-06-11T14:42:08Z") == "2027-06-11"
+
+
+def test_key_expiry_of_a_card_that_has_not_joined_is_empty(card):
+    assert key_expiry(card, joined=False, KeyExpiry="2027-06-11T14:42:08Z") == ""
+    assert key_expiry(card, joined=False) == ""
+
+
+def test_key_expiry_of_a_sign_in_no_longer_valid_is_empty(card):
+    assert key_expiry(card, backend="NeedsLogin", KeyExpiry="2027-06-11T14:42:08Z") == ""
+
+
+@pytest.mark.parametrize("value", [12345, "soon", "2027-06-11", "2027-06-11T14:42:08Z" + "x" * 21,
+                                   "\uff12\uff10\uff12\uff17-06-11T14:42:08Z", " 2027-06-11T14:42:08Z",
+                                   "2027-06-11 14:42:08Z", ["2027-06-11T14:42:08Z"], {"a": 1}, True, ""])
+def test_key_expiry_that_is_not_a_time_is_empty_and_never_an_exception(card, value):
+    assert key_expiry(card, online=False, KeyExpiry=value) == ""
+    assert key_expiry(card, KeyExpiry=value) == ""
+
+
+def test_key_expiry_of_40_characters_is_still_read(card):
+    value = "2027-06-11T14:42:08.123456789+00:00"
+    value += "0" * (40 - len(value))
+    assert key_expiry(card, KeyExpiry=value) == "2027-06-11"
+
+
+def test_key_expiry_without_an_answer_is_empty(card):
+    tailscale_on(card, text="Tailscale is stopped.")
+    write(card.root / "etc/link705/tailscale.state", "x")
+    assert card.run()["tailscale"]["key_expiry"] == ""
+    tailscale_on(card, {"BackendState": "Running", "Self": "x"})
+    assert card.run()["tailscale"]["key_expiry"] == ""
+
+
+# --- dns_name: the card's full name in Tailscale, or "" ---
+
+def dns_name(card, *dns):
+    """dns_name for a joined, connected card; dns is DNSName=<value> in Self,
+    or nothing for a Self without it."""
+    self_ = dict(STATUS["Self"])
+    self_.pop("DNSName")
+    if dns:
+        self_["DNSName"] = dns[0]
+    tailscale_on(card, dict(STATUS, Self=self_))
+    write(card.root / "etc/link705/tailscale.state", "x")
+    return card.run()["tailscale"]["dns_name"]
+
+
+@pytest.mark.parametrize("dns, want", [
+    ("link705.example.ts.net.", "link705.example.ts.net"),
+    ("link705.example.ts.net", "link705.example.ts.net"),
+    ("Link705.Example.TS.net.", "link705.example.ts.net"),
+    ("link705-1.example.ts.net.", "link705-1.example.ts.net")])
+def test_dns_name_is_the_full_name_without_its_last_dot_in_lower_case(card, dns, want):
+    assert dns_name(card, dns) == want
+
+
+@pytest.mark.parametrize("dns", ["link705", "link705.", "", ".", None, 123, ["link705.example.ts.net."],
+                                 "link 705.example.ts.net.", "<b>.example.ts.net.", "link705.<b>x</b>.net.",
+                                 "l\u00efnk705.example.ts.net.", "a" * 64 + ".example.ts.net.",
+                                 "x..example.ts.net.", "-x.example.ts.net.", "link705.example.ts.net.\n"])
+def test_dns_name_that_is_not_a_full_host_name_is_empty(card, dns):
+    assert dns_name(card, dns) == ""
+
+
+def test_dns_name_with_labels_of_63_characters_is_still_read(card):
+    name = "a" * 63 + ".example.ts.net"
+    assert dns_name(card, name + ".") == name
+
+
+def test_dns_name_without_an_answer_is_empty(card):
+    assert dns_name(card) == ""
+    tailscale_on(card, text="Tailscale is stopped.")
+    assert card.run()["tailscale"]["dns_name"] == ""
+    tailscale_on(card, {"BackendState": "Running", "Self": "x"})
+    assert card.run()["tailscale"]["dns_name"] == ""
+    write(card.root / "etc/link705/tailscale", "off\n")
+    assert card.run()["tailscale"]["dns_name"] == ""
+
+
+def test_dns_name_leaves_network_and_name_as_they_are(card):
+    tailscale_on(card)
+    t = card.run()["tailscale"]
+    assert (t["dns_name"], t["network"], t["name"]) == ("link705.example.ts.net", "example.ts.net", "link705")
+
+
+@pytest.mark.parametrize("text", ["{", "[]", "null", "\"x\"", "", "Tailscale is stopped."])
+def test_tailscale_status_is_garbage(card, text):
+    tailscale_on(card, text=text)
+    s = card.run()
+    check_shape(s)
+    t = s["tailscale"]
+    assert t["state"] == "starting" and t["installed"] is True
+    assert (t["name"], t["network"], t["auth_url"]) == ("", "", "")
+    assert s["hosts"] == ["link705.local"]
+    assert s["modes"]["bridge"] == "inactive"
+
+
+def test_tailscale_status_that_hangs_is_asked_once_and_the_rest_is_intact(card):
+    tailscale_on(card)
+    ts = card.root / "opt/tailscale/tailscale_1.106.5_arm64/tailscale"
+    ts.write_text("#!/bin/sh\necho x >> %s/ts-calls\nsleep 30\n" % card.fakes)
+    card.state("hostname-I", "10.42.0.1\n")
+    t0 = time.time()
+    s = card.run(timeout=40)
+    assert time.time() - t0 < 15
+    check_shape(s)
+    assert s["tailscale"]["state"] == "starting"
+    assert s["hosts"] == ["link705.local", "10.42.0.1"]
+    assert (card.fakes / "ts-calls").read_text().count("x") == 1
+
+
+def test_tailscale_a_bad_field_does_not_empty_the_others(card):
+    tailscale_on(card, {"BackendState": "Running", "AuthURL": 5,
+                        "Self": {"HostName": 5, "DNSName": None, "TailscaleIPs": "100.101.102.103", "Online": True},
+                        "CurrentTailnet": []}, bind="")
+    t = card.run()["tailscale"]
+    assert (t["state"], t["name"], t["network"], t["address"]) == ("connected", "", "", "")
+    tailscale_on(card, {"BackendState": "Running", "Self": [], "CurrentTailnet": {"MagicDNSSuffix": "example.ts.net"}})
+    t = card.run()["tailscale"]
+    assert (t["state"], t["network"]) == ("offline", "example.ts.net")
+    tailscale_on(card, {"BackendState": "Running", "Self": {"HostName": "link705", "Online": True,
+                                                            "TailscaleIPs": [3, None, "10.0.0.1", "100.100.1.1"]}}, bind="")
+    t = card.run()["tailscale"]
+    assert (t["name"], t["address"], t["state"]) == ("link705", "100.100.1.1", "connected")
+
+
+def test_tailscale_names_are_cut(card):
+    tailscale_on(card, dict(STATUS, Self=dict(STATUS["Self"], HostName="h" * 200),
+                            CurrentTailnet={"MagicDNSSuffix": "n" * 200 + "\x1b[31m\nx"},
+                            MagicDNSSuffix="n" * 200 + "\x1b[31m\nx"))
+    t = card.run()["tailscale"]
+    assert t["name"] == "h" * 64 and t["network"] == ""
+    tailscale_on(card, dict(STATUS, Self=dict(STATUS["Self"], HostName="a\x00b\x1b[0mc\nd")))
+    assert card.run()["tailscale"]["name"] == "ab[0mcd"
+
+
+def test_tailscale_network_comes_from_the_file_while_the_program_is_silent(card):
+    write(card.root / "etc/link705/tailscale.network", "example.ts.net\nmore\n")
+    assert card.run()["tailscale"]["network"] == "example.ts.net"        # switch off
+    write(card.root / "etc/link705/tailscale.network", "x" * 100 + "\n")
+    assert card.run()["tailscale"]["network"] == ""                      # not a DNS name of at most 64
+    write(card.root / "etc/link705/tailscale.network", "someone@example.com\n")
+    assert card.run()["tailscale"]["network"] == ""                      # a name an older version saved
+    write(card.root / "etc/link705/tailscale.network", "from-file\n")
+    tailscale_on(card, text="{")
+    assert card.run()["tailscale"]["network"] == "from-file"
+    tailscale_on(card)
+    assert card.run()["tailscale"]["network"] == "example.ts.net"        # the answer wins
+
+
+def test_tailscale_network_is_the_magicdns_suffix_never_the_name(card):
+    """CurrentTailnet.Name is, for a personal account, the owner's e-mail address: never shown."""
+    tailscale_on(card, dict(STATUS, CurrentTailnet={"Name": "someone@example.com", "MagicDNSSuffix": "example.ts.net"}))
+    s = card.run()
+    assert s["tailscale"]["network"] == "example.ts.net"
+    assert "someone@example.com" not in json.dumps(s)
+    tailscale_on(card, dict(STATUS, CurrentTailnet={"Name": "someone@example.com"}, MagicDNSSuffix="example.ts.net"))
+    assert card.run()["tailscale"]["network"] == "example.ts.net"        # the top-level suffix
+    for tailnet in ({"Name": "someone@example.com"}, {"Name": "example.ts.net"}, None,
+                    {"MagicDNSSuffix": "a b.ts.net"}, {"MagicDNSSuffix": "x" * 61 + ".net"},
+                    {"MagicDNSSuffix": "-x.ts.net"}, {"MagicDNSSuffix": "x.ts.net\n"}, {"MagicDNSSuffix": 5}):
+        status = dict(STATUS)
+        status.pop("CurrentTailnet")
+        status.pop("MagicDNSSuffix")                 # the card's own answer carries it in both places
+        if tailnet is not None:
+            status["CurrentTailnet"] = tailnet
+        tailscale_on(card, status)
+        s = card.run()
+        assert s["tailscale"]["network"] == "", tailnet
+        assert "someone@example.com" not in json.dumps(s)
+
+
+@pytest.mark.parametrize("ips, want", [
+    (["192.168.1.5"], ""), (["100.63.255.255"], ""), (["100.128.0.0"], ""), (["100.64.0.0"], "100.64.0.0"),
+    (["100.127.255.255"], "100.127.255.255"), (["fd7a:115c:a1e0::1"], ""), (["100.64.0.256"], ""),
+    (["100.064.0.1"], ""), (["192.168.1.5", "100.100.1.1", "100.100.1.2"], "100.100.1.1")])
+def test_tailscale_address_outside_the_range_is_dropped(card, ips, want):
+    tailscale_on(card, dict(STATUS, Self=dict(STATUS["Self"], TailscaleIPs=ips)), bind="")
+    assert card.run()["tailscale"]["address"] == want
+
+
+def test_tailscale_ap(card):
+    tailscale_on(card, client=False)
+    assert card.run()["tailscale"]["state"] == "ap"
+    (card.run_dir / "net").unlink()
+    assert card.run()["tailscale"]["state"] == "ap"                       # no file: not a client
+    for text in ("", "AP\n", "client2\n", "none\n"):
+        write(card.run_dir / "net", text)
+        assert card.run()["tailscale"]["state"] == "ap", text
+    write(card.run_dir / "net", "client\nap\n")
+    assert card.run()["tailscale"]["state"] == "connected"                # the first line counts
+    # the Wi-Fi state of nmcli does not decide it
+    card.state("nm.devices", "wlan0:connected:%s\n" % AP_UUID)
+    assert card.run()["tailscale"]["state"] == "connected"
+
+
+def test_hosts_gain_the_tailscale_names(card):
+    tailscale_on(card)
+    card.state("hostname-I", "10.42.0.1\n")
+    assert card.run()["hosts"] == ["link705.local", "10.42.0.1", "link705.example.ts.net", "link705"]
+    tailscale_on(card, dict(STATUS, Self=dict(STATUS["Self"], DNSName="Link705.Example.TS.net.")))
+    assert card.run()["hosts"][-2:] == ["link705.example.ts.net", "link705"]
+
+
+@pytest.mark.parametrize("dns", ["", ".", "evil name.ts.net.", "a/b.ts.net.", "x..y.", "-a.ts.net", "<b>.x.",
+                                 "a" * 64 + ".ts.net.", 5, None, "link705.local."])
+def test_hosts_leave_out_a_name_that_is_not_a_host_name(card, dns):
+    tailscale_on(card, dict(STATUS, Self=dict(STATUS["Self"], DNSName=dns)))
+    h = card.run()["hosts"]
+    assert h == ["link705.local"] or dns == "link705.local."
+    assert all("evil" not in x and "/" not in x and "<" not in x for x in h)
+
+
+def test_hosts_do_not_repeat_a_name_and_a_name_without_dots_is_one(card):
+    tailscale_on(card, dict(STATUS, Self=dict(STATUS["Self"], DNSName="link705.local.")))
+    assert card.run()["hosts"] == ["link705.local", "link705"]
+    tailscale_on(card, dict(STATUS, Self=dict(STATUS["Self"], DNSName="link705")))
+    assert card.run()["hosts"] == ["link705.local", "link705"]
+
+
+def test_tailscale_is_not_asked_while_the_switch_is_off(card):
+    tailscale_on(card)
+    write(card.root / "etc/link705/tailscale", "off\n")
+    s = card.run()
+    assert s["tailscale"]["state"] == "off" and s["tailscale"]["in_force"] is False
+    assert s["hosts"] == ["link705.local"]
+    assert not (card.fakes / "ts-calls").exists()
+
+
+def test_tailscale_fetch_progress(card):
+    status = card.run_dir / "tailscale-fetch.status"
+    staging = card.root / "var/lib/link705/staging-tailscale"
+    assert card.run()["tailscale"]["fetch_bytes"] is None
+    card.state("active.link705-tailscale-fetch.service", "active\n")
+    for word in ("downloading", "checking", "installing", "done"):
+        status.write_text(word + "\n")
+        t = card.run()["tailscale"]
+        assert (t["fetch"], t["fetch_reason"]) == (word, "")
+    status.write_text("failed: checksum does not match\n")
+    t = card.run()["tailscale"]
+    assert (t["fetch"], t["fetch_reason"]) == ("failed", "checksum does not match")
+    (card.run_dir / "tailscale-fetch.size").write_text("25000000\n")
+    write(staging / "tailscale_1.106.5_arm64.tgz", "x" * 1234)
+    write(staging / "SHA256SUMS", "y" * 9)
+    t = card.run()["tailscale"]
+    assert (t["fetch_bytes"], t["fetch_total"]) == (1234, 25000000)
+    write(staging / "tailscale_1.106.6_arm64.tgz", "x")
+    assert card.run()["tailscale"]["fetch_bytes"] is None                 # two archives
+    # qFT8's own files are not Tailscale's
+    assert card.run()["qft8"]["fetch"] == "" and card.run()["qft8"]["fetch_total"] is None
+
+
+def test_tailscale_latest_and_its_age(card):
+    t = card.run()["tailscale"]
+    assert (t["latest"], t["latest_age"]) == ("", None)
+    f = card.run_dir / "tailscale-latest"
+    f.write_text("1.108.0\n")
+    when = time.time() - 120
+    os.utime(f, (when, when))
+    t = card.run()["tailscale"]
+    assert t["latest"] == "1.108.0" and 118 <= t["latest_age"] <= 125
+    f.write_text("1.108; rm -rf /\n")
+    assert card.run()["tailscale"]["latest"] == ""
+    assert card.run()["qft8"]["latest"] == ""
+
+
+def test_tailscale_version_comes_from_the_link(card):
+    tailscale_on(card)
+    link = card.root / "opt/tailscale/current"
+    for target, want in (("tailscale_1.106.5_arm64", "1.106.5"), ("/opt/tailscale/tailscale_1.2_arm64", "1.2"),
+                         ("tailscale_x_arm64", ""), ("tailscale_1.106.5;x_arm64", ""),
+                         ("tailscale_1.2.3.4.5_arm64", ""), ("elsewhere", "")):
+        link.unlink()
+        os.symlink(target, link)
+        assert card.run()["tailscale"]["version"] == want, target
+
+
+def test_ssh_only_is_the_locked_address(card):
+    conf = card.root / "etc/ssh/sshd_config.d/10-link705-listen.conf"
+    assert card.run()["tailscale"]["ssh_only"] == ""
+    write(conf, "# Link-705: SSH listens on the Tailscale address only.\nListenAddress 100.101.102.103\n")
+    assert card.run()["tailscale"]["ssh_only"] == "100.101.102.103"
+    write(conf, "\n# c\n\nListenAddress 100.101.102.103")
+    assert card.run()["tailscale"]["ssh_only"] == "100.101.102.103"
+    # As tailscale lock-ssh writes it since the filter: with sshd's own second layer.
+    write(conf, '# Link-705: SSH on the Tailscale address only\nListenAddress 100.101.102.103\n'
+                'Match Address "*,!100.64.0.0/10,!127.0.0.0/8,!::1"\n    DenyUsers *\n')
+    assert card.run()["tailscale"]["ssh_only"] == "100.101.102.103"
+    for text in ('ListenAddress 100.101.102.103\nMatch Address "*,!100.64.0.0/10,!127.0.0.0/8,!::1"\n',
+                 'ListenAddress 100.101.102.103\nMatch Address "*,!100.64.0.0/10,!127.0.0.0/8,!::1"\n    DenyUsers pi\n',
+                 'ListenAddress 100.101.102.103\nMatch Address "*"\n    DenyUsers *\n',
+                 'ListenAddress 100.101.102.103\nMatch Address "*,!100.64.0.0/10,!127.0.0.0/8,!::1"\n    DenyUsers *\n'
+                 'ListenAddress 0.0.0.0\n'):
+        write(conf, text)
+        assert card.run()["tailscale"]["ssh_only"] == "", text
+    for text in ("", "# only a comment\n", "ListenAddress 100.101.102.103\nListenAddress 100.101.102.104\n",
+                 "ListenAddress 192.168.1.5\n", "ListenAddress 0.0.0.0\n", "ListenAddress fd7a::1\n",
+                 "Port 22\n", "ListenAddress 100.101.102.103 extra\n", "ListenAddress\n",
+                 "ListenAddress 100.101.102.103\nPort 22\n"):
+        write(conf, text)
+        assert card.run()["tailscale"]["ssh_only"] == "", text
+
+
+def test_bridge_bind_is_all_or_a_tailscale_address(card):
+    path = card.root / "run/qft8-bridge/bind"
+    assert card.run()["tailscale"]["bridge_bind"] == ""
+    for text, want in (("all\n", "all"), ("100.101.102.103\n", "100.101.102.103"), ("100.101.102.103", "100.101.102.103"),
+                       ("192.168.1.5\n", ""), ("ALL\n", ""), ("\n", ""), ("all bad\n", "")):
+        write(path, text)
+        assert card.run()["tailscale"]["bridge_bind"] == want, text
+
+
+@pytest.mark.parametrize("in_use, want", [("3.44", False), ("3.45", True), ("3.45.1", True), ("3.9", False),
+                                          ("4.0", True), ("3.100", True), ("", False)])
+def test_qft8_binds_from_3_45_on(card, in_use, want):
+    if in_use:
+        point_current(card, "qFT8-v%s-linux-arm64/qFT8" % in_use)
+    assert card.run()["tailscale"]["qft8_binds"] is want
+
+
+def test_tailscale_fallback_when_its_part_fails(card):
+    code = ("import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('cs', %r)\n"
+            "cs = importlib.util.module_from_spec(spec); spec.loader.exec_module(cs)\n"
+            "def boom(*a): raise RuntimeError('x')\n"
+            "cs.tailscale = boom\n"
+            "cs.main()\n" % str(SCRIPT))
+    env = {"PATH": "%s:/usr/bin:/bin" % card.fakes, "LINK705_ROOT": str(card.root),
+           "LINK705_RUN": str(card.run_dir), "LINK705_LIB": str(card.lib)}
+    # -B: no __pycache__ beside the helper, which the installer would refuse.
+    r = subprocess.run([sys.executable, "-B", "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    t = json.loads(r.stdout)["tailscale"]
+    assert t["state"] == "off" and set(t) == SHAPE["tailscale"]
+    assert t["key_expiry"] == "" and t["dns_name"] == ""
+    assert not (SCRIPT.parent / "__pycache__").exists()
+
+
+def test_nothing_else_of_the_answer_is_printed(card):
+    tailscale_on(card, dict(STATUS, Extra="LEAK-ME", Self=dict(STATUS["Self"], Secret="LEAK-ME", UserID=1234),
+                            Peer={"x": {"HostName": "LEAK-ME"}}, AuthKey="LEAK-ME"))
+    r = card.run_raw()
+    assert "LEAK-ME" not in r.stdout
+
+
+def test_tailscale_fetch_that_died_is_failed_interrupted(card):
+    status = card.run_dir / "tailscale-fetch.status"
+    for word in ("downloading", "checking", "installing"):
+        status.write_text(word + "\n")
+        t = card.run()["tailscale"]                                       # unit inactive
+        assert (t["fetch"], t["fetch_reason"]) == ("failed", "interrupted"), word
+        card.state("active.link705-tailscale-fetch.service", "activating\n")
+        assert card.run()["tailscale"]["fetch"] == word
+        (card.fakes / "active.link705-tailscale-fetch.service").unlink()
+    # done is believed as it stands
+    status.write_text("done\n")
+    assert card.run()["tailscale"]["fetch"] == "done"
+    assert "systemctl is-active link705-tailscale-fetch.service" in card.calls()
+
+
+def test_a_tailscale_removing_left_by_an_earlier_build_is_no_status(card):
+    # Tailscale is no longer removed from the pages: a status file that still
+    # says removing is read as none, so the page is not stuck on it.
+    status = card.run_dir / "tailscale-fetch.status"
+    for unit in ("inactive\n", "active\n"):
+        card.state("active.link705-tailscale-fetch.service", unit)
+        status.write_text("removing\n")
+        t = card.run()["tailscale"]
+        assert (t["fetch"], t["fetch_reason"]) == ("", "")
+    # qFT8's removing is its own, and still read as it stands
+    (card.run_dir / "qft8-fetch.status").write_text("removing\n")
+    assert card.run()["qft8"]["fetch"] == "removing"
+
+
+def bind_file(card):
+    return card.root / "run/qft8-bridge/bind"
+
+
+def timed(card, **kw):
+    t0 = time.time()
+    s = card.run(timeout=30, **kw)
+    assert time.time() - t0 < 8
+    return s
+
+
+@pytest.mark.parametrize("kind", ["fifo", "link-to-fifo", "link-to-file", "zero", "big", "directory"])
+def test_bridge_bind_that_is_not_a_small_plain_file_is_empty_and_quick(card, kind):
+    path = bind_file(card)
+    path.parent.mkdir(parents=True)
+    other = card.tmp / "other"
+    if kind == "fifo":
+        os.mkfifo(path)
+    elif kind == "link-to-fifo":
+        os.mkfifo(other)
+        os.symlink(other, path)
+    elif kind == "link-to-file":
+        other.write_text("all\n")
+        os.symlink(other, path)
+    elif kind == "zero":
+        os.symlink("/dev/zero", path)
+    elif kind == "big":
+        path.write_text("all\n" + "x" * 100000)
+    else:
+        path.mkdir()
+    assert timed(card)["tailscale"]["bridge_bind"] == ""
+
+
+@pytest.mark.parametrize("name, files", [
+    ("switch", "etc/link705/tailscale"), ("network", "etc/link705/tailscale.network"),
+    ("lock", "etc/ssh/sshd_config.d/10-link705-listen.conf"), ("tested", "usr/local/share/link705/tailscale.version"),
+    ("net", "run/link705/net")])
+def test_the_other_tailscale_files_are_read_with_care_too(card, name, files):
+    tailscale_on(card)
+    path = card.root / files if name != "net" else card.run_dir / "net"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.unlink()
+    os.mkfifo(path)
+    s = timed(card)
+    check_shape(s)
+    path.unlink()
+    os.symlink("/dev/zero", path)
+    check_shape(timed(card))
+
+
+@pytest.mark.parametrize("name", ["tailscale-latest", "tailscale-fetch.status", "tailscale-fetch.size"])
+def test_tailscale_files_in_run_that_are_fifos_are_empty_and_quick(card, name):
+    os.mkfifo(card.run_dir / name)
+    t = timed(card)["tailscale"]
+    assert (t["latest"], t["fetch"], t["fetch_total"]) == ("", "", None)
+
+
+def test_status_that_is_deeply_nested_is_no_answer_and_asked_once(card):
+    tailscale_on(card, text="[" * 200000)
+    t = card.run()["tailscale"]
+    assert t["state"] == "starting" and t["switch"] is True
+    assert (card.fakes / "ts-calls").read_text().count("x") == 1
+
+
+def test_a_status_that_hangs_skips_tailscale_bind(card):
+    tailscale_on(card)
+    ts = card.root / "opt/tailscale/tailscale_1.106.5_arm64/tailscale"
+    ts.write_text("#!/bin/sh\nsleep 30\n")
+    write(card.lib / "tailscale-bind", "#!/bin/sh\necho bind >> %s/bind-calls\nsleep 30\n" % card.fakes).chmod(0o755)
+    t0 = time.time()
+    s = card.run(timeout=40)
+    assert time.time() - t0 < 8                                           # about one TIMEOUT
+    assert s["tailscale"]["in_force"] is False
+    assert not (card.fakes / "bind-calls").exists()
+
+
+def test_a_stale_auth_url_is_dropped_unless_the_state_is_needs_login(card):
+    for backend in ("Running", "Starting", "NeedsMachineAuth", "Stopped"):
+        tailscale_on(card, dict(STATUS, BackendState=backend, AuthURL=SIGN_IN))
+        assert card.run()["tailscale"]["auth_url"] == "", backend
+    tailscale_on(card, dict(STATUS, BackendState="NeedsLogin", AuthURL=SIGN_IN), client=False)
+    assert card.run()["tailscale"]["auth_url"] == ""                      # ap: not needs-login
+
+
+NAME_253 = "a" * 63 + "." + "b" * 63 + "." + "c" * 63 + "." + "d" * 61
+NAME_254 = NAME_253[:-1] + "dd"
+
+
+def test_dns_name_of_253_characters_is_read_and_of_254_is_empty(card):
+    assert len(NAME_253) == 253 and len(NAME_254) == 254
+    assert dns_name(card, NAME_253 + ".") == NAME_253
+    assert dns_name(card, NAME_254 + ".") == ""
+
+
+# --- web_only: the pages answer through Tailscale only (Task 18) -------------
+
+WEB_TABLE = ("table inet link705_web {\n"
+             "\tset closed {\n"
+             "\t\ttype inet_service\n"
+             "\t\tflags timeout\n"
+             "\t\telements = { 80 timeout 30s expires 27s }\n"
+             "\t}\n\n"
+             "\tchain input {\n"
+             "\t\ttype filter hook input priority filter; policy accept;\n"
+             "\t\tiifname != { \"tailscale0\", \"lo\" } tcp dport @closed drop\n"
+             "\t}\n"
+             "}\n")
+
+
+def web_nft(card, text=WEB_TABLE, code=0, hang=False):
+    """nft notes its arguments in nft-calls and, for -n list table inet
+    link705_web, prints text and exits with code (or sleeps)."""
+    card.fake("nft", "echo \"$*\" >> $D/nft-calls\n"
+                     "[ \"$*\" = \"-n list table inet link705_web\" ] || exit 1\n"
+                     + ("sleep 30\n" if hang else "")
+                     + "cat <<'EOF'\n%sEOF\nexit %d\n" % (text, code))
+
+
+def web_card(card, **kw):
+    tailscale_on(card)
+    write(card.root / "etc/link705/tailscale.state", "x")
+    web_nft(card, **kw)
+
+
+def nft_calls(card):
+    p = card.fakes / "nft-calls"
+    return p.read_text().splitlines() if p.exists() else []
+
+
+def test_web_only_with_the_rule_and_port_80(card):
+    web_card(card)
+    assert card.run()["tailscale"]["web_only"] is True
+    assert nft_calls(card) == ["-n list table inet link705_web"]
+
+
+@pytest.mark.parametrize("elements", ["elements = { 80 timeout 30s }", "elements = { 80 expires 3s }",
+                                      "elements = { 80 }", "elements = { 80, 443 }"])
+def test_web_only_with_the_other_forms_of_port_80(card, elements):
+    web_card(card, text=WEB_TABLE.replace("elements = { 80 timeout 30s expires 27s }", elements))
+    assert card.run()["tailscale"]["web_only"] is True
+
+
+def test_web_only_false_without_the_table(card):
+    web_card(card, text="Error: No such file or directory\n", code=1)
+    assert card.run()["tailscale"]["web_only"] is False
+
+
+def test_web_only_false_for_a_set_with_no_elements(card):
+    web_card(card, text=WEB_TABLE.replace("\t\telements = { 80 timeout 30s expires 27s }\n", ""))
+    assert card.run()["tailscale"]["web_only"] is False
+
+
+@pytest.mark.parametrize("elements", ["elements = { 8080 timeout 30s }", "elements = { 443 timeout 30s }",
+                                      "elements = { 180 }", "elements = { 800, 22 }"])
+def test_web_only_false_for_another_port_only(card, elements):
+    web_card(card, text=WEB_TABLE.replace("elements = { 80 timeout 30s expires 27s }", elements))
+    assert card.run()["tailscale"]["web_only"] is False
+
+
+def test_web_only_false_without_the_drop_rule(card):
+    web_card(card, text=WEB_TABLE.replace(' tcp dport @closed drop', ' tcp dport @closed accept'))
+    assert card.run()["tailscale"]["web_only"] is False
+    web_card(card, text=WEB_TABLE.replace('\t\tiifname != { "tailscale0", "lo" } tcp dport @closed drop\n', ""))
+    assert card.run()["tailscale"]["web_only"] is False
+
+
+def test_web_only_false_when_nft_is_cut_by_time(card):
+    web_card(card, hang=True)
+    t0 = time.time()
+    s = card.run(timeout=40)
+    assert time.time() - t0 < 15
+    assert s["tailscale"]["web_only"] is False
+    check_shape(s)
+
+
+def test_web_only_false_and_nft_not_asked_with_the_switch_off(card):
+    web_card(card)
+    write(card.root / "etc/link705/tailscale", "off\n")
+    assert card.run()["tailscale"]["web_only"] is False
+    assert nft_calls(card) == []
+
+
+def test_web_only_false_and_nft_not_asked_before_the_join(card):
+    tailscale_on(card)
+    web_nft(card)
+    assert card.run()["tailscale"]["web_only"] is False
+    assert nft_calls(card) == []
+
+
+# --- No packet filter while Tailscale is switched off (Task 22) --------------
+
+@pytest.mark.parametrize("switch", ["off\n", None])
+def test_a_joined_card_switched_off_starts_no_nft_at_all(card, switch):
+    """The pages are drawn often, and each nft start loads the kernel's
+    packet filter: with the switch off card-state starts none, also on a
+    joined card from the image whose SSH is locked and running."""
+    web_card(card)
+    if switch is None:
+        (card.root / "etc/link705/tailscale").unlink()
+    else:
+        write(card.root / "etc/link705/tailscale", switch)
+    ssh_marker(card, "ssh-login", "user=pi\n")
+    card.state("active.ssh.service", "active\n")
+    write(card.root / "etc/ssh/sshd_config.d/10-link705-listen.conf",
+          '# Link-705: SSH on the Tailscale address only\nListenAddress 100.101.102.103\n'
+          'Match Address "*,!100.64.0.0/10,!127.0.0.0/8,!::1"\n    DenyUsers *\n')
+    s = card.run()
+    check_shape(s)
+    assert s["tailscale"]["joined"] is True and s["tailscale"]["switch"] is False
+    assert s["tailscale"]["web_only"] is False
+    assert s["tailscale"]["ssh_only"] == "100.101.102.103"
+    assert s["ssh"]["offered"] is True
+    assert nft_calls(card) == []

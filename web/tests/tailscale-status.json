@@ -1,0 +1,108 @@
+{
+ "Version": "1.106.5-t051131ddb-g8132bfeb0",
+ "TUN": true,
+ "BackendState": "Running",
+ "HaveNodeKey": true,
+ "AuthURL": "",
+ "TailscaleIPs": [
+  "100.101.102.103",
+  "fd7a:115c:a1e0::1"
+ ],
+ "Self": {
+  "ID": "nEXAMPLE1CNTRL",
+  "NodeID": 1000000000000001,
+  "PublicKey": "nodekey:0000000000000000000000000000000000000000000000000000000000000000",
+  "HostName": "link705",
+  "DNSName": "link705.example.ts.net.",
+  "OS": "linux",
+  "UserID": 1000000000000002,
+  "TailscaleIPs": [
+   "100.101.102.103",
+   "fd7a:115c:a1e0::1"
+  ],
+  "AllowedIPs": [
+   "100.101.102.103/32",
+   "fd7a:115c:a1e0::1/128"
+  ],
+  "Addrs": [
+   "203.0.113.7:41641",
+   "192.0.2.10:41641"
+  ],
+  "CurAddr": "",
+  "Relay": "nyc",
+  "PeerRelay": "",
+  "RxBytes": 0,
+  "TxBytes": 0,
+  "Created": "2026-12-13T19:29:00Z",
+  "LastWrite": "0001-01-01T00:00:00Z",
+  "LastSeen": "0001-01-01T00:00:00Z",
+  "LastHandshake": "0001-01-01T00:00:00Z",
+  "Online": true,
+  "ExitNode": false,
+  "ExitNodeOption": false,
+  "Active": false,
+  "PeerAPIURL": [
+   "http://100.101.102.103:40000",
+   "http://[fd7a:115c:a1e0::1]:40000"
+  ],
+  "TaildropTarget": 0,
+  "NoFileSharingReason": "",
+  "Capabilities": [
+   "default-auto-update",
+   "https",
+   "https://tailscale.com/cap/file-sharing",
+   "https://tailscale.com/cap/is-admin",
+   "https://tailscale.com/cap/is-owner",
+   "https://tailscale.com/cap/ssh"
+  ],
+  "CapMap": {
+   "default-auto-update": null,
+   "https": null,
+   "https://tailscale.com/cap/file-sharing": null,
+   "https://tailscale.com/cap/is-admin": null,
+   "https://tailscale.com/cap/is-owner": null,
+   "https://tailscale.com/cap/ssh": null
+  },
+  "InNetworkMap": true,
+  "InMagicSock": false,
+  "InEngine": false
+ },
+ "Health": [],
+ "MagicDNSSuffix": "example.ts.net",
+ "CurrentTailnet": {
+  "Name": "example.org",
+  "StableID": "TEXAMPLE1CNTRL",
+  "MagicDNSSuffix": "example.ts.net",
+  "MagicDNSEnabled": true
+ },
+ "CertDomains": [
+  "link705.example.ts.net"
+ ],
+ "ExtraRecords": null,
+ "Peer": {
+  "nodekey:1111111111111111111111111111111111111111111111111111111111111111": {
+   "ID": "nEXAMPLE2CNTRL",
+   "PublicKey": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+   "HostName": "phone",
+   "DNSName": "phone.example.ts.net.",
+   "OS": "iOS",
+   "UserID": 1000000000000002,
+   "TailscaleIPs": [
+    "100.101.102.104",
+    "fd7a:115c:a1e0::2"
+   ],
+   "Online": true,
+   "Active": false
+  }
+ },
+ "User": {
+  "1000000000000002": {
+   "ID": 1000000000000002,
+   "LoginName": "owner@example.org",
+   "DisplayName": "Owner"
+  }
+ },
+ "ClientVersion": {
+  "RunningLatest": true
+ }
+}

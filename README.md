@@ -23,22 +23,32 @@
     <th>Main</th>
     <th>Wi-Fi</th>
     <th>Sound</th>
-    <th>qFT8</th>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page: the bridge switched on, the address, password and bridge name to enter in qFT8, the SSH login box, and the reboot, shut down and factory reset buttons"></a></td>
+    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page: the bridge switched on, Tailscale switched on with the bridge listening on Tailscale only, the address (covered), password and bridge name to enter in qFT8, and the reboot, shut down and factory reset buttons"></a></td>
     <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="190" alt="The Wi-Fi page of a card that is a Wi-Fi Client: the switch between Access Point and Wi-Fi Client, the networks found nearby with the fields for a network's name and password, and the saved networks"></a></td>
     <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page: playback and capture levels of a USB sound device, and qFT8's own transmit level"></a></td>
+  </tr>
+  <tr>
+    <th>Tailscale</th>
+    <th>qFT8</th>
+    <th>SSH</th>
+  </tr>
+  <tr valign="top">
+    <td align="center"><a href="docs/screenshots/Tailscale.png"><img src="docs/screenshots/Tailscale.png" width="190" alt="The Tailscale page: the installed, the latest and the tested version of Tailscale, and the card's state in its Tailscale network: connected, its name and address (covered), key expiry off, the bridge listening on Tailscale only, the pages answering through Tailscale only"></a></td>
     <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, and the Remove button"></a></td>
+    <td align="center"><a href="docs/screenshots/SSH.png"><img src="docs/screenshots/SSH.png" width="190" alt="The SSH page of a card that has joined Tailscale: SSH answers only at the card's Tailscale address (covered) and only while Tailscale is connected; SSH is on for the login pi, with the button Switch SSH off"></a></td>
   </tr>
 </table>
 
 | Page | What it does |
 |---|---|
-| **Main** | The bridge's switch and status, the name and password to enter in qFT8, a password or name of your own, the **SSH login** of a card flashed from the image (SSH is off until you generate a password there), reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager. |
+| **Main** | The bridge's switch and status, the **Tailscale** switch, the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager, and it signs the card out of Tailscale and removes Tailscale. Every file it removes that held a secret is overwritten first, and it asks the SD card to drop its unused space; whether old data can then still be read is up to the SD card, so flash the card again before giving it to someone else (the page says so when the card could not ask). |
 | **Wi-Fi** | Switch the card between Access Point (its own network) and Wi-Fi Client (a network nearby); rename the card's own network or change its password; join and forget saved networks. |
 | **Sound** | Transmit and receive levels of every USB sound device, with defaults for a device you have not saved, kept across reboots. |
 | **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
+| **Tailscale** | Shown only while the Tailscale switch on the Main page is on. Install or update Tailscale, with a progress bar; join your Tailscale network once, with a sign-in link; see the card's state, its name and the address to type into qFT8. |
+| **SSH** | The **SSH login** of a card flashed from the image (SSH is off until you generate a password there). Shown on a card flashed from the image, and on any card that has joined Tailscale, where it says that SSH answers only at the card's Tailscale address. |
 
 Every page answers at `http://10.42.0.1` on the card's own network. On
 another network, use the address the Main page shows for the card (its
@@ -71,18 +81,20 @@ power bank:
   on **any platform it runs on**: Android phones and tablets, Windows,
   macOS and Linux: any device with qFT8 can operate the radio over Wi-Fi,
   with no cable to it.
-- **A path to remote operation.** The bridge works over an ordinary network connection, so
-  it does not have to be on the same Wi-Fi. With a VPN such as
-  [Tailscale](https://tailscale.com) integrated into the image, a radio at
-  home or at a remote site can be operated from qFT8 anywhere you have
-  internet, within your licence's rules for remote operation. This is not
-  in the image yet.
+- **A path to remote operation.** The bridge works over an ordinary network
+  connection, so it does not have to be on the same Wi-Fi. The card can join
+  your [Tailscale](https://tailscale.com) network, so that a radio at home or
+  at a remote site can be operated from qFT8 anywhere you have internet,
+  within your licence's rules for remote operation. Tailscale is optional
+  and off until you switch it on; it is not in the image, and the card
+  downloads it only when you press **Install** on its Tailscale page. See
+  [Remote operation with Tailscale](#remote-operation-with-tailscale).
 - **Nothing to configure on the card.** Your radio's type, port and sound
   device are chosen in qFT8 on your device, as usual. The card passes every
   radio plugged into it straight through.
 - **Managed from a browser.** A small web interface handles Wi-Fi, sound
-  levels, the bridge's password, installing and updating qFT8, reboot,
-  shutdown and factory reset.
+  levels, the bridge's password, installing and updating qFT8, Tailscale,
+  reboot, shutdown and factory reset.
 
 ## Standing on the shoulders of giants
 
@@ -238,13 +250,133 @@ the top of [`image/build-image.sh`](image/build-image.sh).
    connection → qFT8 bridge*, pick the bridge by its name, enter its password,
    then choose your radio's type, its port and its sound device. 73 and enjoy!
 
+### Remote operation with Tailscale
+
+Tailscale is a VPN: it puts your devices into one private network of their
+own, wherever they are. It is optional, and a card that never switches it
+on works exactly as described above.
+
+**What the mark means.** Tailscale on the card, in version 1.1, ran on a real card at the bench on 2026-12-13: installed, joined, switched off and on, rebooted, updated from its page, and used with qFT8 through Tailscale for an FT8 contact. What no card has shown yet is marked [to be confirmed on the bench]; a mark covers the sentence it ends.
+
+**You need:** a Tailscale account, Tailscale on the device that runs qFT8
+(in the same Tailscale network as the card), qFT8 3.45 or later on the
+card (install or update it on the card's qFT8 page; with an older qFT8
+Tailscale still works, but the bridge keeps listening on the Wi-Fi), and for
+the setup a card on a Wi-Fi network with internet. The card's own network, `Link-705`,
+has no internet, and Tailscale does not run on it.
+
+**What it does:**
+
+- On the Main page, switch **Tailscale** on. A **Tailscale** page appears.
+  There, press **Install**, then **Connect**: the page shows a link; open it
+  on your phone or computer and sign in to Tailscale. The card joins your
+  network, and the page shows its full name in Tailscale (for example
+  `link705.example.ts.net`) and its Tailscale address.
+- While Tailscale is connected, the bridge listens on the card's Tailscale
+  address only. A device on the same Wi-Fi that is not in your Tailscale
+  network can no longer use the radio. The Main page then shows the card's
+  Tailscale name and address: in qFT8, type either by hand, because qFT8
+  does not find the bridge by itself through Tailscale.
+- With Tailscale switched off, or while it is not connected, the bridge
+  listens on the Wi-Fi as before. That includes the internet going away
+  while the Wi-Fi stays: about 2½ minutes later the bridge restarts once
+  onto the Wi-Fi, and about a minute after the internet is back it restarts
+  once more onto Tailscale, which cuts off a qFT8 that was using it on the
+  Wi-Fi.
+- **With Tailscale switched off the card runs no packet filter and performs
+  as 1.0.** Version 1.0's performance is confirmed in the field. So while
+  the switch on the Main page is off (Tailscale never installed, or switched
+  off), the card holds none of its rules and none of what Tailscale leaves
+  behind; at the bench a card with Tailscale never switched on worked the
+  radio exactly as 1.0 does. On a card that has joined, switching Tailscale
+  off ends every SSH session and stops SSH; it starts again when Tailscale
+  is switched on.
+- **With Tailscale switched on the card works harder.** At the bench, with
+  qFT8 connected through Tailscale, the card used about 40 to 48 % of one
+  of its four processor cores, against about 20 % without Tailscale, and
+  the radio worked. Through Tailscale a Wi-Fi link that stalls for more
+  than 1½ seconds ends qFT8's session, where the same stall on the plain
+  Wi-Fi only loses a little sound.
+
+**What you give up, and why. Read this before you press Connect:**
+
+- **The card joins a Tailscale network once.** The pages have no login, so
+  anyone on the card's Wi-Fi could use a button that signs the card out or
+  moves it to another network. There is none. Only a **factory reset** takes
+  the card out of its Tailscale network.
+- **Tailscale stays on the card once it is installed.** Its page updates
+  it, and the switch on the Main page switches it off: the card is then
+  reached on the Wi-Fi as before, at `http://<bridge name>.local` (the
+  bridge's name with `.local`), and SSH is stopped until Tailscale is
+  switched on again.
+  No page removes Tailscale: only a factory reset takes it off the card.
+- **From the join on, SSH answers on the card's Tailscale address only**,
+  and only while Tailscale is connected: not on the Wi-Fi, and not with
+  Tailscale switched off; on the card's own network it does not answer
+  either [to be confirmed on the bench]. The card
+  keeps Tailscale's sign-in, and SSH on the Wi-Fi could be used to take it.
+  Only a factory reset undoes this, and it removes everything of Tailscale
+  from the card. It holds for a card set up with `install.sh` too.
+- **The card adds one firewall rule of its own** at the join: whatever is
+  sent to its Tailscale address and does not come through Tailscale is
+  dropped, so a device on the same Wi-Fi cannot reach the bridge or SSH
+  there by a detour [to be confirmed on the bench]. It is in force while
+  Tailscale is switched on, and
+  switching Tailscale off takes it out. Only a factory reset removes it for
+  good [to be confirmed on the bench].
+- **And a second one for SSH:** whatever is sent to SSH's ports and does
+  not come through Tailscale is dropped. The rule is loaded before SSH
+  starts and, while Tailscale is switched on, looked at by the card every
+  few seconds. An SSH session open from the Wi-Fi stops answering at the
+  join, and SSH does not start until this rule is in place. Switching
+  Tailscale off stops SSH first and takes the rule out only once SSH is
+  stopped. Only a factory reset removes it for good [to be confirmed on the bench].
+- **While the card is connected to Tailscale, its pages answer through
+  Tailscale only.** A device on the same Wi-Fi that is not in your Tailscale
+  network gets no answer from them. Open them from a device in your
+  Tailscale network, by the card's name there (for example
+  `http://link705/`) or its Tailscale address; your Tailscale app shows
+  both. The page you watch the sign-in on stops answering from the Wi-Fi
+  when the card joins. Every device in your Tailscale network can open the
+  pages, with no login.
+- **Without Tailscale the pages come back on the Wi-Fi by themselves:** at
+  once when Tailscale is switched off, and within a few minutes in the
+  other cases below. The card is made for use
+  in the field, so whenever it cannot be reached through Tailscale the
+  pages answer on the Wi-Fi as before, at `http://<bridge name>.local`:
+  when the card is its own network `Link-705`, when Tailscale is switched
+  off or stopped, when its sign-in is no longer valid, and when the internet
+  is gone while the Wi-Fi is still there (about 2½ minutes after the
+  internet goes; through Tailscale only again about a minute after it is
+  back). When the card is in doubt, the pages answer on the Wi-Fi too: the
+  rule lasts 30 seconds and the card renews it only while it is sure. Two
+  limits: whoever can take the card's internet away (the Wi-Fi's owner, or
+  anyone who switches its router off so that the card becomes `Link-705`)
+  gets the pages on the Wi-Fi again after a few minutes, and the pages have
+  no login either way; and root on the card can remove the rule by hand,
+  which the card puts back within seconds. SSH is never part of this: it
+  stays reached through Tailscale or not at all. For the card as `Link-705`
+  and for a sign-in that is no longer valid this is [to be confirmed on the bench].
+- In Tailscale's console, switch key expiry off for the card, or it drops out
+  of your network after 180 days, and only a factory reset brings it back.
+  This is the last step of the join: the Tailscale page asks for it, and
+  its row **Key expiry** says "off" once it is done. While it is not, the
+  row says "on" with the date [to be confirmed on the bench].
+
+A card whose SSH also listens elsewhere (this can happen on a card set up
+with `install.sh` whose SSH is configured differently; a card from the image
+does not meet it) joins all the same: the second rule drops SSH that does
+not come through Tailscale. If the card cannot set up its rules or write
+SSH's lock, it does not join, and the Tailscale page says why [to be confirmed on the bench].
+[`docs/pi-setup.md`](docs/pi-setup.md) has the steps and the reasons.
+
 ### Logging in (SSH)
 
 You never need to log in to use the card: everything is on its web pages.
 
 A card flashed from the image (way A or C) starts with **SSH off**, and its
 login, `pi`, has no password: nobody can log in. For tinkering, use the
-**SSH login** box on the card's Main page:
+**SSH login** box on the card's **SSH** page (the last tab):
 
 - **Generate** makes a password for `pi`, switches SSH on and shows the
   password **once**. Write it down: the card keeps only its hash and cannot
@@ -261,16 +393,25 @@ ssh pi@<card's name>.local  # on another network: the address shown on the Main 
 > **The password is generated only once.** The card's pages are open to
 > anyone on its network, so a button that made a new password would hand
 > them a login. If you forget the password, do a **factory reset** on the
-> Main page: it switches SSH off again and brings "Generate" back.
+> Main page: it switches SSH off again and brings "Generate" back on the SSH
+> page, and it also removes what `pi` kept: its files, its SSH keys and sudo
+> rules added by hand, and the card gets new SSH host keys, as after a flash
+> [to be confirmed on the bench].
 
 `pi` can use `sudo`, with the same password. The card is read-only:
 `sudo remount` makes it writable until the next reboot.
 
+Once the card has joined Tailscale (see above), SSH answers on its Tailscale
+address only: while SSH is on, use `ssh pi@<the card's Tailscale address>`
+from a device in your Tailscale network. Only a factory reset changes that.
+
 A card set up with `install.sh` (way B) keeps the login and the SSH access
-you gave it, and has no SSH login box. A card flashed from an image up to
-1.0-Beta2 had SSH on with a public password (`pi` / `raspberry`): once it is
-brought up to date, the SSH login box on its Main page says so; press
-"Generate" there for a password of the card's own, or "Switch SSH off".
+you gave it, and has no SSH page until it joins Tailscale [to be confirmed
+on the bench]. A card flashed from an image up to 1.0-Beta2 had SSH on with
+a public password (`pi` / `raspberry`): once it is brought up to date, its
+Main page says so in one line, with a link to the SSH page [to be confirmed
+on the bench]; press "Generate" there for a password of the card's own, or
+"Switch SSH off".
 
 > [!WARNING]
 > **Lab599 TX-500MP owners:** select **DIG** on the radio by hand, choose radio
@@ -284,6 +425,8 @@ brought up to date, the SSH login box on its Main page says so; press
 - Lab599 TX-500MP with the LiNK500MP MK3 interface (CAT, GPS and audio on one USB cable)
 - QRP Labs QMX+ (receive and transmit)
 - qFT8 3.42 as the bridge on the card, with the qFT8 3.41 app on an iPhone
+- qFT8 3.46 as the bridge on the card, with qFT8 on a Mac, on the Wi-Fi and
+  through Tailscale 1.106.5 (version 1.1, 2026-12-13)
 
 Other radios that qFT8 supports over USB should work the same way, since the
 card passes them through untouched. Reports of what works with your radio are
@@ -292,7 +435,7 @@ not been tried.
 
 ## Status
 
-**1.0.** The qFT8 bridge appliance is the part that is ready. The
+**1.1.** The qFT8 bridge appliance is the part that is ready. The
 repository also holds `link705d`, the start of an **Icom IC-705 network
 emulator** that will let apps written for the IC-705 (such as RadioMail for
 Winlink) use other radios. It is under construction and hidden on the card

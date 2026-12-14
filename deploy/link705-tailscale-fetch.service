@@ -1,0 +1,14 @@
+[Unit]
+Description=Link-705: download Tailscale, check it and install it
+# Tailscale is not part of the image. This unit is started by the Install or
+# Update button on the Tailscale tab (tailscale start-install), never at boot:
+# it is not enabled. It looks up Tailscale's latest stable version and
+# installs it, or updates to it; without internet it says so and ends.
+# Running it as a unit lets the download outlive the page's request.
+After=link705-net.service
+
+[Service]
+Type=oneshot
+# A 38 MB download on a slow line may take long; past half an hour it is ended.
+TimeoutStartSec=1800
+ExecStart=/usr/local/lib/link705/tailscale install

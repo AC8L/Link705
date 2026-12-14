@@ -21,6 +21,7 @@ LINK705_MONOTONIC: the present time in seconds on the clock of systemd's
 monotonic timestamps.
 """
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -34,6 +35,7 @@ ROOT = os.environ.get("LINK705_ROOT", "")
 RUN = os.environ.get("LINK705_RUN", "/run/link705")
 SERIAL_DIRS = os.environ.get("LINK705_SERIAL_DIRS",
                              "/dev/serial/by-id /dev/serial/by-path").split()
+LIB = os.environ.get("LINK705_LIB", "/usr/local/lib/link705")
 AP_UUID = "1f70507a-0705-4a05-8705-a00000000705"
 AP_FILE = "/etc/NetworkManager/system-connections/link705-ap.nmconnection"
 DEFAULT_AP_PASSWORD = "abcdefgh"
@@ -51,9 +53,10 @@ LIMIT = 2000
 _dead = set()
 
 
-def run(*argv, timeout=TIMEOUT):
+def run(*argv, timeout=TIMEOUT, code=False):
     """The standard output of a command, or None if it cannot be had. The
-    exit status does not matter (systemctl is-active exits 3 for inactive)."""
+    exit status does not matter (systemctl is-active exits 3 for inactive),
+    unless code is true: the answer is then (output, exit status), or None."""
     if argv[0] in _dead:
         return None
     try:
@@ -78,7 +81,8 @@ def run(*argv, timeout=TIMEOUT):
         return None
     except Exception:
         return None
-    return out.decode("utf-8", "replace")
+    out = out.decode("utf-8", "replace")
+    return (out, p.returncode) if code else out
 
 
 def read_text(path):
@@ -87,6 +91,26 @@ def read_text(path):
             return f.read()
     except OSError:
         return None
+
+
+def read_small(path, limit):
+    """The text of a plain file of at most limit bytes, read without ever
+    waiting: a link is not followed, and a FIFO, a device, a directory or a
+    larger file gives None, as does a file that cannot be read. For files a
+    program that is not root's may be able to replace."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = os.read(fd, limit + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return data.decode("utf-8", "replace") if len(data) <= limit else None
 
 
 def under_root(path):
@@ -237,6 +261,7 @@ def hosts():
         if name and name.lower() + ".local" not in out:
             out.append(name + ".local")
     out.extend((run("hostname", "-I") or "").split())
+    out.extend(n for n in safely(tailscale_hosts, []) if n not in out)
     return out
 
 
@@ -533,15 +558,17 @@ def first_line(text):
     return (text or "").split("\n")[0]
 
 
-def qft8_latest():
-    """The latest version qft8-fetch check looked up, and how many seconds ago
-    (None when it has never been looked up since the card started)."""
-    path = os.path.join(RUN, "qft8-latest")
+def fetch_latest(name="qft8-latest", limit=None):
+    """The latest version qft8-fetch check looked up (tailscale-latest for
+    Tailscale), and how many seconds ago (None when it has never been looked
+    up since the card started). With a limit, read with read_small."""
+    path = os.path.join(RUN, name)
     try:
         age = max(0, int(time.time() - os.stat(path).st_mtime))
     except OSError:
         return "", None
-    return version(first_line(read_text(path))), age
+    text = read_text(path) if limit is None else read_small(path, limit)
+    return version(first_line(text)), age
 
 
 def qft8_unpacked(installed, in_use):
@@ -573,13 +600,14 @@ ARCHIVE_RE = re.compile(r"qFT8-v.*-linux-arm64\.tar\.gz")
 SIZE_RE = re.compile(r"[0-9]{1,10}")
 
 
-def fetch_bytes():
+def fetch_bytes(staging="/var/lib/link705/staging", pattern=ARCHIVE_RE):
     """How much of the archive qft8-fetch has downloaded: the size of the one
     qFT8-v*-linux-arm64.tar.gz in the staging directory, a plain file. None
-    when there is none, more than one, or it is not a plain file."""
-    staging = under_root("/var/lib/link705/staging")
+    when there is none, more than one, or it is not a plain file. For
+    Tailscale: its staging directory and archive pattern."""
+    staging = under_root(staging)
     try:
-        names = [n for n in os.listdir(staging) if ARCHIVE_RE.fullmatch(n)]
+        names = [n for n in os.listdir(staging) if pattern.fullmatch(n)]
     except OSError:
         return None
     if len(names) != 1:
@@ -591,24 +619,14 @@ def fetch_bytes():
     return st.st_size if stat.S_ISREG(st.st_mode) else None
 
 
-def fetch_total():
+def fetch_total(name="qft8-fetch.size"):
     """The archive's whole size, from the size file qft8-fetch writes before
     the download: 1 to 10 digits on one line. None when it is missing, not a
     plain file (a link is not followed), not such a number, or zero. Opened
     for reading only."""
-    try:
-        fd = os.open(os.path.join(RUN, "qft8-fetch.size"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
+    text = read_small(os.path.join(RUN, name), 64)
+    if text is None:
         return None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        data = os.read(fd, 64)
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
-    text = data.decode("ascii", "replace")
     if text.endswith("\n"):
         text = text[:-1]
     if not SIZE_RE.fullmatch(text):
@@ -642,6 +660,26 @@ def qft8_present():
     return False
 
 
+def fetch_status(name, unit=None, limit=None):
+    """(word, reason) from a fetch helper's status file in RUN: the first word
+    of its first line, and for failed the text after "failed:". With a unit,
+    downloading, checking and installing count as failed (interrupted) when
+    the unit is not running."""
+    word, reason = "", ""
+    path = os.path.join(RUN, name)
+    text = read_text(path) if limit is None else read_small(path, limit)
+    if text and text.strip():
+        first = text.strip().splitlines()[0]
+        word = first.split()[0].rstrip(":")
+        if word == "failed":
+            reason = first[len("failed"):].lstrip(":").strip()[:LIMIT]
+        if unit and word in ("downloading", "checking", "installing"):
+            state = (run("systemctl", "is-active", unit) or "").strip()
+            if state not in ("active", "activating"):
+                word, reason = "failed", "interrupted"
+    return word, reason
+
+
 def qft8():
     """installed: the program is an executable file and its first run has made
     the password file (a plain file). qft8-fetch means the same by it.
@@ -654,19 +692,9 @@ def qft8():
     pw = under_root("/var/lib/qft8/.qft8-bridge/password")
     installed = (os.path.isfile(exe) and os.access(exe, os.X_OK)
                  and os.path.isfile(pw) and not os.path.islink(pw))
-    word, reason = "", ""
-    text = read_text(os.path.join(RUN, "qft8-fetch.status"))
-    if text and text.strip():
-        first = text.strip().splitlines()[0]
-        word = first.split()[0].rstrip(":")
-        if word == "failed":
-            reason = first[len("failed"):].lstrip(":").strip()[:LIMIT]
-        if word in ("downloading", "checking", "installing"):
-            state = (run("systemctl", "is-active", "link705-qft8-fetch.service") or "").strip()
-            if state not in ("active", "activating"):
-                word, reason = "failed", "interrupted"
+    word, reason = fetch_status("qft8-fetch.status", "link705-qft8-fetch.service")
     in_use = qft8_in_use()
-    latest, age = qft8_latest()
+    latest, age = fetch_latest()
     return {"installed": installed, "fetch": word, "fetch_reason": reason,
             "version": in_use, "previous": qft8_previous(in_use),
             "tested": version(first_line(read_text(under_root("/usr/local/share/link705/qft8.version")))),
@@ -760,7 +788,7 @@ def default_login():
     return None
 
 
-# A card made from the image names the login its Main page manages (SSH off
+# A card made from the image names the login its SSH page manages (SSH off
 # until a password is generated there, once): /etc/link705/ssh-login, one
 # line user=<name>. A card from an image before that one has default-login
 # instead; its user= line counts too. As deploy/helpers/ssh-login.sh reads
@@ -808,7 +836,7 @@ def marker_user(path):
 
 
 def ssh_login():
-    """The SSH login box of the Main page. offered: the card was made from
+    """The SSH login box of the SSH page. offered: the card was made from
     the image, so its login is managed there; user: that login; on: SSH is
     running now (asked only on such a card); generated: the login has a
     password of its own, so none is generated again before a factory reset."""
@@ -819,6 +847,306 @@ def ssh_login():
         return dict(NO_SSH_LOGIN)
     on = (run("systemctl", "is-active", "ssh.service") or "").strip() == "active"
     return {"offered": True, "user": user, "on": on, "generated": has_own_password(user)}
+
+
+# --- Tailscale -------------------------------------------------------------
+# A Tailscale address is an IPv4 address in 100.64.0.0/10. Whatever the pages
+# draw from Tailscale's answer is limited to the fields named here.
+TS_NET = ipaddress.IPv4Network("100.64.0.0/10")
+TS_DIR_RE = re.compile(r"tailscale_(.*)_arm64")
+TS_ARCHIVE_RE = re.compile(r"tailscale_.*_arm64\.tgz")
+TS_URL_RE = re.compile(r"https://login\.tailscale\.com/[A-Za-z0-9/_?=&.-]{1,200}")
+DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+DNS_NAME_RE = re.compile(DNS_LABEL + r"(?:\." + DNS_LABEL + r")*")
+NAME_LIMIT = 64
+_ts = []
+_ts_dead = []     # [True] when the status call timed out or could not be run
+
+
+def ts_address(text):
+    """text when it is an IPv4 address in 100.64.0.0/10, else ""."""
+    if not (isinstance(text, str) and text.isascii() and re.fullmatch(r"[0-9.]{7,15}", text)):
+        return ""
+    try:
+        return text if ipaddress.IPv4Address(text) in TS_NET else ""
+    except ValueError:
+        return ""
+
+
+def printable(text):
+    """A name as drawn: printable characters only, at most NAME_LIMIT."""
+    if not isinstance(text, str):
+        return ""
+    return "".join(c for c in text if c.isprintable())[:NAME_LIMIT]
+
+
+# The network's name is its MagicDNS suffix, accepted only as a well-formed DNS
+# name of at most 64 characters: the same rule as tailscale.sh's ts_status,
+# which writes tailscale.network. Never CurrentTailnet.Name: for a personal
+# account that is the owner's e-mail address, and the pages have no login.
+DNS_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
+
+
+def dns_suffix(text):
+    if isinstance(text, str) and len(text) <= NAME_LIMIT and DNS_RE.fullmatch(text):
+        return text
+    return ""
+
+
+def ts_switch():
+    return first_line(read_small(under_root("/etc/link705/tailscale"), 64)) == "on"
+
+
+def ts_program():
+    return under_root("/opt/tailscale/current/tailscale")
+
+
+def ts_installed():
+    """The directory /opt/tailscale/current holds executable plain files
+    tailscale and tailscaled."""
+    for name in ("tailscale", "tailscaled"):
+        path = under_root("/opt/tailscale/current/" + name)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return False
+        if not stat.S_ISREG(st.st_mode) or not os.access(path, os.X_OK):
+            return False
+    return True
+
+
+def ts_version():
+    """The version in the component tailscale_<version>_arm64 of the target of
+    /opt/tailscale/current; "" when unknown."""
+    try:
+        target = os.readlink(under_root("/opt/tailscale/current"))
+    except OSError:
+        return ""
+    for part in target.split("/"):
+        m = TS_DIR_RE.fullmatch(part)
+        if m:
+            return version(m.group(1))
+    return ""
+
+
+def ts_answer():
+    """Tailscale's own `status --json` as a dict, or None: asked once per run,
+    and only while the switch is on and the program is installed. A hang, a
+    missing program or anything but a JSON object is no answer. Whatever goes
+    wrong, the no-answer is remembered: the program is not asked again."""
+    if not _ts:
+        answer = None
+        if ts_switch() and ts_installed():
+            out = run(ts_program(), "status", "--json", timeout=TIMEOUT)
+            if out is None:
+                _ts_dead.append(True)
+            try:
+                data = json.loads(out) if out else None
+            except Exception:       # ValueError, and RecursionError on deep nesting
+                data = None
+            answer = data if isinstance(data, dict) else None
+        _ts.append(answer)
+    return _ts[0]
+
+
+def sub(data, key):
+    """data[key] when it is an object, else {}."""
+    v = data.get(key) if isinstance(data, dict) else None
+    return v if isinstance(v, dict) else {}
+
+
+def checked_dns_name(dns):
+    """dns without its last dot and in lower case when it is a string and a
+    plausible host name (ASCII, DNS_NAME_RE, at most 253 characters); ""
+    otherwise."""
+    if not isinstance(dns, str):
+        return ""
+    dns = dns[:-1] if dns.endswith(".") else dns
+    dns = dns.lower()
+    return dns if len(dns) <= 253 and dns.isascii() and DNS_NAME_RE.fullmatch(dns) else ""
+
+
+def ts_dns_name(me):
+    """The card's full name in Tailscale: Self.DNSName checked as above, when
+    it has at least two labels; "" otherwise."""
+    dns = checked_dns_name(me.get("DNSName"))
+    return dns if "." in dns else ""
+
+
+def tailscale_hosts():
+    """The card's names on the tailnet: Self.DNSName without its last dot, and
+    its first label, in lower case, when each is a plausible host name."""
+    dns = checked_dns_name(sub(ts_answer(), "Self").get("DNSName"))
+    if not dns:
+        return []
+    names = [dns]
+    label = dns.split(".")[0]
+    if label != dns:
+        names.append(label)
+    return names
+
+
+def ts_in_force():
+    """The address tailscale-bind answers, "" for anything but exit 0 and one
+    line that is a Tailscale address."""
+    answer = run(os.path.join(LIB, "tailscale-bind"), code=True)
+    if not answer or answer[1] != 0:
+        return ""
+    lines = answer[0].split("\n")
+    if len(lines) == 2 and lines[1] == "":
+        return ts_address(lines[0])
+    return ""
+
+
+# sshd's own second layer in the lock file, as tailscale lock-ssh writes it
+# since the packet filter: logins refused from outside Tailscale.
+SSH_SECOND_LAYER = ['Match Address "*,!100.64.0.0/10,!127.0.0.0/8,!::1"', "DenyUsers *"]
+
+
+def ssh_only():
+    """The address SSH is locked to: the first non-comment line of the lock
+    file when it is exactly ListenAddress <Tailscale address> and the others
+    are none (a lock from before the filter) or exactly sshd's second layer;
+    "" otherwise."""
+    text = read_small(under_root("/etc/ssh/sshd_config.d/10-link705-listen.conf"), 4096) or ""
+    lines = [l.strip() for l in text.split("\n")]
+    lines = [l for l in lines if l and not l.startswith("#")]
+    if len(lines) not in (1, 3) or (len(lines) == 3 and lines[1:] != SSH_SECOND_LAYER):
+        return ""
+    words = lines[0].split()
+    return ts_address(words[1]) if len(words) == 2 and words[0] == "ListenAddress" else ""
+
+
+def bridge_bind():
+    first = first_line(read_small(under_root("/run/qft8-bridge/bind"), 64))
+    return first if first == "all" else ts_address(first)
+
+
+# The lines tailscale.sh writes to tailscale-join.reason (its "why"); nothing else is ever shown.
+JOIN_REASONS = (
+    "SSH's lock could not be written",
+    "SSH's configuration could not be checked",
+    "the card's packet filter could not be set up, so the Wi-Fi cannot be kept away from the Tailscale address",
+    "the card's packet filter could not be set up, so SSH from outside Tailscale cannot be kept out",
+)
+
+
+def join_reason(switch, joined):
+    """Why a join could not be completed: the file's first line when it is
+    exactly one of the four known lines, "" otherwise and for a card that is
+    switched off or already joined."""
+    if not switch or joined:
+        return ""
+    text = read_small(os.path.join(RUN, "tailscale-join.reason"), 256) or ""
+    line = text.split("\n")[0]
+    return line if line in JOIN_REASONS else ""
+
+
+KEY_EXPIRY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
+
+
+def ts_key_expiry(joined, state, me):
+    """What the card sees of key expiry: "" for a card that has not joined or
+    whose sign-in is no longer valid; the date the key runs out (YYYY-MM-DD)
+    when Self.KeyExpiry is a time of the year 2000 or later; "off" when it is
+    missing (or null, or a time before 2000) and the card is connected; ""
+    for anything else."""
+    if not joined or state == "invalid":
+        return ""
+    value = me.get("KeyExpiry")
+    if (isinstance(value, str) and value.isascii() and len(value) <= 40
+            and KEY_EXPIRY_RE.match(value)):
+        if int(value[:4]) >= 2000:
+            return value[:10]
+        value = None
+    if value is None and state == "connected":
+        return "off"
+    return ""
+
+
+# The pages' port in the watcher's table (Task 18): 80, then " timeout",
+# " expires", " }" or ",".
+WEB_PORT_RE = re.compile(r"(?<![0-9])80(?: timeout| expires| \}|,)")
+
+
+def ts_web_only(switch, joined):
+    """Whether the pages answer through Tailscale only: the switch on, the
+    card joined, and nft -n list table inet link705_web (as root, in time)
+    exits 0 with a line that holds "tcp dport @closed" and "drop" and an
+    elements line that holds the port 80. False for anything else; nft is
+    not asked with the switch off or before the join."""
+    if not switch or not joined:
+        return False
+    answer = run("nft", "-n", "list", "table", "inet", "link705_web", code=True)
+    if not answer or answer[1] != 0:
+        return False
+    lines = answer[0].split("\n")
+    rule = any("tcp dport @closed" in l and "drop" in l for l in lines)
+    port = any("elements" in l and WEB_PORT_RE.search(l) for l in lines)
+    return rule and port
+
+
+def tailscale():
+    """The Tailscale part. Everything shown is limited to the fields named in the brief; each field
+    of Tailscale's answer counts on its own."""
+    switch = ts_switch()
+    installed = ts_installed()
+    joined = os.path.exists(under_root("/etc/link705/tailscale.state"))
+    answer = ts_answer()
+    word, reason = fetch_status("tailscale-fetch.status", "link705-tailscale-fetch.service", 4096)
+    if word == "removing":
+        # Tailscale is not removed from the pages: a "removing" left by an
+        # earlier build is no status (qFT8's own removing is read as before).
+        word, reason = "", ""
+    latest, age = fetch_latest("tailscale-latest", 64)
+    me = sub(answer, "Self")
+    backend = answer.get("BackendState") if answer else None
+    if not switch:
+        state = "off"
+    elif not installed:
+        state = "not-installed"
+    elif first_line(read_small(os.path.join(RUN, "net"), 64)) != "client":
+        state = "ap"
+    elif backend == "NeedsLogin":
+        state = "invalid" if joined else "needs-login"
+    elif backend == "NeedsMachineAuth":
+        state = "needs-approval"
+    elif backend == "Running":
+        state = "connected" if me.get("Online") is True else "offline"
+    else:
+        state = "starting"
+    url = answer.get("AuthURL") if answer else None
+    auth_url = url if (state == "needs-login" and isinstance(url, str) and url.isascii()
+                       and TS_URL_RE.fullmatch(url)) else ""
+    network = (dns_suffix(sub(answer, "CurrentTailnet").get("MagicDNSSuffix"))
+               or dns_suffix(answer.get("MagicDNSSuffix") if answer else None))
+    if not network:
+        network = dns_suffix(first_line(read_small(under_root("/etc/link705/tailscale.network"), 1024)))
+    # A status that hung is not followed by a second wait on tailscale-bind.
+    forced = ts_in_force() if switch and not _ts_dead else ""
+    ips = me.get("TailscaleIPs")
+    address = forced or next((a for a in map(ts_address, ips if isinstance(ips, list) else []) if a), "")
+    in_use = qft8_in_use()
+    return {"switch": switch, "installed": installed, "version": ts_version(),
+            "tested": version(first_line(read_small(under_root("/usr/local/share/link705/tailscale.version"), 64))),
+            "latest": latest, "latest_age": age, "fetch": word, "fetch_reason": reason,
+            "fetch_bytes": fetch_bytes("/var/lib/link705/staging-tailscale", TS_ARCHIVE_RE),
+            "fetch_total": fetch_total("tailscale-fetch.size"),
+            "joined": joined, "state": state, "auth_url": auth_url,
+            "network": network, "name": printable(me.get("HostName")), "address": address,
+            "in_force": bool(forced), "bridge_bind": bridge_bind(), "ssh_only": ssh_only(),
+            "qft8_binds": bool(in_use) and version_key(in_use) >= (3, 45),
+            "join_reason": join_reason(switch, joined),
+            "key_expiry": ts_key_expiry(joined, state, me), "dns_name": ts_dns_name(me),
+            "web_only": ts_web_only(switch, joined)}
+
+
+NO_TAILSCALE = {"switch": False, "installed": False, "version": "", "tested": "", "latest": "",
+                "latest_age": None, "fetch": "", "fetch_reason": "", "fetch_bytes": None,
+                "fetch_total": None, "joined": False, "state": "off", "auth_url": "", "network": "",
+                "name": "", "address": "", "in_force": False, "bridge_bind": "", "ssh_only": "",
+                "qft8_binds": False, "join_reason": "", "key_expiry": "", "dns_name": "",
+                "web_only": False}
 
 
 def safely(fn, empty, *args):
@@ -855,6 +1183,7 @@ def main():
                                     "ap_default_password": False, "saved": [], "nearby": [],
                                     "mdns": None}),
     }
+    state["tailscale"] = safely(tailscale, dict(NO_TAILSCALE))
     login_user = safely(default_login, None)
     state["default_login"] = login_user is not None
     state["default_login_user"] = login_user

@@ -289,6 +289,292 @@ printf 'x' | write_atomic "$tmp/o3.txt" 0640 || fail "write_atomic without an ow
 grep -q '^chown' "$tmp/calls" && fail "chown called without an owner"
 ok "write_atomic: optional owner is set before the rename; a failed chown fails the write"
 
+# wipe_file <path>: a plain file overwritten in place (shred -n 1 -z, else
+# zeros by dd over its whole length), the file kept, then synced. The Mac
+# has no shred: without the fake below the zeros come from dd.
+reset
+wipe_dir="$tmp/wipe"; mkdir -p "$wipe_dir"
+printf 'SECRET-KEY-BYTES-0123456789\nline two\n' > "$wipe_dir/key"; chmod 600 "$wipe_dir/key"
+ino_before=$(ls -i "$wipe_dir/key" | awk '{print $1}'); size_before=$(wc -c < "$wipe_dir/key" | tr -d ' ')
+out=$(PATH="$tmp/bin:/usr/bin:/bin" wipe_file "$wipe_dir/key" 2>&1); rc=$?
+[ "$rc" -eq 0 ] || fail "wipe_file: exit $rc: $out"
+[ -z "$out" ] || fail "wipe_file: something was said: $out"
+[ -f "$wipe_dir/key" ] || fail "wipe_file: the file is gone"
+[ "$(ls -i "$wipe_dir/key" | awk '{print $1}')" = "$ino_before" ] || fail "wipe_file: not overwritten in place (another inode)"
+[ "$(wc -c < "$wipe_dir/key" | tr -d ' ')" = "$size_before" ] || fail "wipe_file: its length changed: $(wc -c < "$wipe_dir/key")"
+[ "$(tr -d '\000' < "$wipe_dir/key" | wc -c | tr -d ' ')" = 0 ] || fail "wipe_file: not zeros over its whole length"
+[ "$(ls -l "$wipe_dir/key" | cut -c1-10)" = "-rw-------" ] || fail "wipe_file: the mode changed"
+grep -q '^sync' "$tmp/calls" || fail "wipe_file: not synced: $(cat "$tmp/calls")"
+: > "$wipe_dir/empty"
+wipe_file "$wipe_dir/empty" || fail "wipe_file: an empty file failed"
+[ -f "$wipe_dir/empty" ] || fail "wipe_file: the empty file is gone"
+wipe_file "$wipe_dir/nothing-here" || fail "wipe_file: nothing there is a failure"
+[ ! -e "$wipe_dir/nothing-here" ] || fail "wipe_file: made a file where there was none"
+ok "wipe_file: a plain file is zeros over its whole length afterwards (dd where there is no shred), the same inode, length and mode, synced, nothing said; an empty file is fine; nothing there is 0 and nothing is made"
+
+printf 'TARGET-BYTES\n' > "$wipe_dir/target"
+ln -s "$wipe_dir/target" "$wipe_dir/link"
+wipe_file "$wipe_dir/link" 2>/dev/null; rc=$?
+[ "$rc" -eq 1 ] || fail "wipe_file, a symbolic link: exit $rc"
+[ "$(cat "$wipe_dir/target")" = TARGET-BYTES ] || fail "wipe_file, a symbolic link: its target was overwritten"
+[ -L "$wipe_dir/link" ] || fail "wipe_file, a symbolic link: the link is gone"
+ln -s "$wipe_dir/no-target" "$wipe_dir/dangling"
+wipe_file "$wipe_dir/dangling" 2>/dev/null; rc=$?
+[ "$rc" -eq 1 ] || fail "wipe_file, a dangling link: exit $rc"
+[ ! -e "$wipe_dir/no-target" ] || fail "wipe_file, a dangling link: its target was made"
+mkdir "$wipe_dir/d"; printf 'IN-DIR\n' > "$wipe_dir/d/f"
+wipe_file "$wipe_dir/d" 2>/dev/null; rc=$?
+[ "$rc" -eq 1 ] || fail "wipe_file, a directory: exit $rc"
+[ "$(cat "$wipe_dir/d/f")" = IN-DIR ] || fail "wipe_file, a directory: a file in it changed"
+ok "wipe_file: a symbolic link (also one to nothing) or a directory: nothing done, 1"
+
+# With shred: shred -n 1 -z -x is used (-x, --exact: GNU shred otherwise
+# rounds a file up to a whole block), and synced; where shred fails, dd's
+# zeros all the same. A file that cannot be written: 1, and its content is
+# not printed.
+cat > "$tmp/bin/shred" <<EOT
+#!/bin/sh
+echo "shred \$*" >> "$tmp/calls"
+[ -e "$tmp/shred-fails" ] && exit 1
+# Without -x the real one makes the file longer; this one refuses.
+case " \$* " in *" -x "*) ;; *) exit 1 ;; esac
+f=\$(eval echo "\\\${\$#}"); n=\$(wc -c < "\$f"); head -c "\$n" /dev/zero | dd of="\$f" conv=notrunc 2>/dev/null
+EOT
+chmod 0755 "$tmp/bin/shred"
+reset
+printf 'SECRET-SHRED\n' > "$wipe_dir/k2"
+wipe_file "$wipe_dir/k2" || fail "wipe_file with shred: failed"
+grep -q -x "shred -n 1 -z -x -- $wipe_dir/k2" "$tmp/calls" || fail "wipe_file with shred: not shred -n 1 -z -x: $(cat "$tmp/calls")"
+[ "$(grep -n -E '^(shred|sync)' "$tmp/calls" | tail -1 | cut -d: -f2 | cut -d' ' -f1)" = sync ] || fail "wipe_file with shred: not synced after it: $(cat "$tmp/calls")"
+[ "$(tr -d '\000' < "$wipe_dir/k2" | wc -c | tr -d ' ')" = 0 ] || fail "wipe_file with shred: not zeros"
+reset; : > "$tmp/shred-fails"
+printf 'SECRET-SHRED-FAILS\n' > "$wipe_dir/k3"
+wipe_file "$wipe_dir/k3" || fail "wipe_file, shred fails: failed"
+[ "$(tr -d '\000' < "$wipe_dir/k3" | wc -c | tr -d ' ')" = 0 ] && [ "$(wc -c < "$wipe_dir/k3" | tr -d ' ')" = 19 ] || fail "wipe_file, shred fails: not zeros by dd over its length"
+printf 'SECRET-READ-ONLY\n' > "$wipe_dir/k4"; chmod 400 "$wipe_dir/k4"
+if [ "$(id -u)" -ne 0 ]; then
+  out=$(wipe_file "$wipe_dir/k4" 2>&1); rc=$?
+  [ "$rc" -eq 1 ] || fail "wipe_file, cannot be written: exit $rc"
+  case "$out" in *SECRET*) fail "wipe_file, cannot be written: the content was printed" ;; esac
+fi
+chmod 600 "$wipe_dir/k4"; rm -f "$tmp/bin/shred" "$tmp/shred-fails"
+ok "wipe_file: shred -n 1 -z -x (the length kept) where there is shred, then synced; where it fails, dd's zeros over the whole length; a file that cannot be overwritten: 1, its content never printed"
+
+# write_secret <path> <mode> [<owner:group>]: as write_atomic, and the file it
+# replaces is overwritten before its blocks are freed. A second name the test
+# makes for the old file shows what became of the old inode. rm keeps a copy
+# of every file it is given in $tmp/removed (what was on the card at its
+# removal); mv fails when $tmp/mv-fails exists, ln when $tmp/ln-fails does.
+cat > "$tmp/bin/rm" <<EOT
+#!/bin/sh
+echo "rm \$*" >> "$tmp/calls"
+mkdir -p "$tmp/removed"
+for a; do [ -f "\$a" ] && [ ! -L "\$a" ] && cp "\$a" "$tmp/removed/\${a##*/}"; done
+exec /bin/rm "\$@"
+EOT
+cat > "$tmp/bin/mv" <<EOT
+#!/bin/sh
+echo "mv \$*" >> "$tmp/calls"
+[ -e "$tmp/mv-fails" ] && exit 1
+exec /bin/mv "\$@"
+EOT
+cat > "$tmp/bin/ln" <<EOT
+#!/bin/sh
+echo "ln \$*" >> "$tmp/calls"
+[ -e "$tmp/ln-fails" ] && exit 1
+exec /bin/ln "\$@"
+EOT
+chmod 0755 "$tmp/bin/rm" "$tmp/bin/mv" "$tmp/bin/ln"
+# The shell remembers where it found rm and ln before: forget it.
+hash -r
+sec_dir="$tmp/secret"
+sec_reset() { reset; rm -rf "$sec_dir" "$tmp/removed" "$tmp/mv-fails" "$tmp/ln-fails" "$tmp/chown-fails"; mkdir -p "$sec_dir"; }
+leftovers() { ls -A "$sec_dir" | grep -E '\.[A-Za-z0-9]{6}$' | tr '\n' ' '; }
+zeros() { [ -s "$1" ] && [ "$(tr -d '\000' < "$1" | wc -c | tr -d ' ')" = 0 ]; }
+
+sec_reset
+printf 'psk=OLD-SECRET-1\n' > "$sec_dir/net"; chmod 600 "$sec_dir/net"; /bin/ln "$sec_dir/net" "$sec_dir/other-name"
+printf 'psk=NEW-SECRET-2\n' | write_secret "$sec_dir/net" 0640 1:2; rc=$?
+[ "$rc" -eq 0 ] || fail "write_secret: exit $rc"
+[ "$(cat "$sec_dir/net")" = 'psk=NEW-SECRET-2' ] || fail "write_secret: the new content is not there: $(cat "$sec_dir/net")"
+[ "$(ls -l "$sec_dir/net" | cut -c1-10)" = "-rw-r-----" ] || fail "write_secret: mode $(ls -l "$sec_dir/net" | cut -c1-10)"
+grep -q "^chown 1:2 $sec_dir/net\.[A-Za-z0-9]*\$" "$tmp/calls" || fail "write_secret: the temporary file was not given the owner: $(cat "$tmp/calls")"
+grep -q "^chown.*net\$" "$tmp/calls" && fail "write_secret: chowned after the rename"
+zeros "$sec_dir/other-name" || fail "write_secret: the old file (another name of it) still holds its bytes: $(tr -d '\000' < "$sec_dir/other-name")"
+[ -z "$(leftovers)" ] || fail "write_secret: left $(leftovers)"
+grep -r -l -F 'OLD-SECRET-1' "$sec_dir" "$tmp/removed" 2>/dev/null && fail "write_secret: the old secret is in a file"
+ln_at=$(grep -n '^ln ' "$tmp/calls" | head -1 | cut -d: -f1); mv_at=$(grep -n "^mv .* $sec_dir/net\$" "$tmp/calls" | head -1 | cut -d: -f1)
+[ -n "$ln_at" ] && [ -n "$mv_at" ] && [ "$ln_at" -lt "$mv_at" ] || fail "write_secret: the old file had no second name before the rename: $(cat "$tmp/calls")"
+ok "write_secret over a plain file: the new content with the mode and owner asked for (the owner given before the rename); the old inode (a second name made beforehand shows it) is zeros, its second name made before the rename and removed after; no <path>.?????? left, the old secret in no file"
+
+sec_reset
+printf 'NEW-SECRET-3\n' | write_secret "$sec_dir/fresh" 0600 || fail "write_secret, nothing there: failed"
+[ "$(cat "$sec_dir/fresh")" = NEW-SECRET-3 ] && [ "$(ls -l "$sec_dir/fresh" | cut -c1-10)" = "-rw-------" ] || fail "write_secret, nothing there: content or mode"
+grep -q '^ln ' "$tmp/calls" && fail "write_secret, nothing there: a second name was made: $(cat "$tmp/calls")"
+[ -z "$(leftovers)" ] || fail "write_secret, nothing there: left $(leftovers)"
+printf 'TARGET-SECRET\n' > "$tmp/secret-target"; /bin/ln -s "$tmp/secret-target" "$sec_dir/link"
+printf 'NEW-SECRET-4\n' | write_secret "$sec_dir/link" 0600 || fail "write_secret, a link: failed"
+[ "$(cat "$tmp/secret-target")" = TARGET-SECRET ] || fail "write_secret, a link: its target was written or overwritten"
+grep -q '^ln ' "$tmp/calls" && fail "write_secret, a link: a second name was made"
+rm -f "$tmp/secret-target"
+ok "write_secret where there is nothing, or a symbolic link: as write_atomic (the file written by a rename), no second name made, the link's target untouched"
+
+# A rename that fails: <path> whole, the temporary file overwritten before
+# it is removed (finding: a save that fails must not leave the secret in
+# freed blocks), the second name of the old file removed without touching it.
+sec_reset
+printf 'psk=OLD-SECRET-5\n' > "$sec_dir/net"; /bin/ln "$sec_dir/net" "$sec_dir/other-name"; : > "$tmp/mv-fails"
+out=$(printf 'psk=NEW-SECRET-6\n' | write_secret "$sec_dir/net" 0600 2>&1); rc=$?
+[ "$rc" -eq 1 ] || fail "write_secret, mv fails: exit $rc"
+[ "$(cat "$sec_dir/net")" = 'psk=OLD-SECRET-5' ] && [ "$(cat "$sec_dir/other-name")" = 'psk=OLD-SECRET-5' ] || fail "write_secret, mv fails: the old file is not whole"
+[ -z "$(leftovers)" ] || fail "write_secret, mv fails: left $(leftovers)"
+for f in "$tmp/removed"/net.*; do
+  [ -e "$f" ] || continue
+  grep -q -F 'NEW-SECRET-6' "$f" && fail "write_secret, mv fails: the temporary file was removed holding the new secret"
+done
+ls "$tmp/removed"/net.* >/dev/null 2>&1 || fail "write_secret, mv fails: the temporary file was not removed by rm"
+case "$out" in *SECRET*) fail "write_secret, mv fails: a secret was said" ;; esac
+[ -n "$out" ] || fail "write_secret, mv fails: nothing said"
+ok "write_secret, a rename that fails: exit 1, said, <path> still the old file whole; the temporary file overwritten before its removal, the old file's second name removed and nothing else of it touched; no leftover"
+
+sec_reset
+printf 'psk=OLD-SECRET-7\n' > "$sec_dir/net"; : > "$tmp/ln-fails"
+printf 'psk=NEW-SECRET-8\n' | write_secret "$sec_dir/net" 0600 2>/dev/null; rc=$?
+[ "$rc" -eq 1 ] || fail "write_secret, ln fails: exit $rc"
+[ "$(cat "$sec_dir/net")" = 'psk=OLD-SECRET-7' ] || fail "write_secret, ln fails: the old file was replaced"
+grep -q "^mv .* $sec_dir/net\$" "$tmp/calls" && fail "write_secret, ln fails: the rename was done"
+[ -z "$(leftovers)" ] || fail "write_secret, ln fails: left $(leftovers)"
+for f in "$tmp/removed"/net.*; do
+  [ -e "$f" ] || continue
+  grep -q -F 'NEW-SECRET-8' "$f" && fail "write_secret, ln fails: the temporary file was removed holding the new secret"
+done
+sec_reset; printf 'psk=OLD-SECRET-9\n' > "$sec_dir/net"; : > "$tmp/chown-fails"
+printf 'psk=NEW-SECRET-10\n' | write_secret "$sec_dir/net" 0600 1:2 2>/dev/null; rc=$?
+[ "$rc" -eq 1 ] && [ "$(cat "$sec_dir/net")" = 'psk=OLD-SECRET-9' ] && [ -z "$(leftovers)" ] || fail "write_secret, chown fails: rc $rc, $(cat "$sec_dir/net"), left $(leftovers)"
+for f in "$tmp/removed"/net.*; do
+  [ -e "$f" ] || continue
+  grep -q -F 'NEW-SECRET-10' "$f" && fail "write_secret, chown fails: the temporary file was removed holding the new secret"
+done
+ok "write_secret, a second name that cannot be made, or an owner that cannot be given: exit 1, nothing renamed, <path> the old file, the temporary file overwritten before its removal; no leftover"
+
+# A file that cannot be overwritten (not writable: the test is not root) is
+# said: the old file replaced (write_secret still 0, the new file is in
+# place), and the temporary file of a failed write (mode 0400, mv fails).
+if [ "$(id -u)" -ne 0 ]; then
+  sec_reset
+  printf 'psk=OLD-SECRET-11\n' > "$sec_dir/net"; chmod 400 "$sec_dir/net"
+  out=$(printf 'psk=NEW-SECRET-12\n' | write_secret "$sec_dir/net" 0600 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "write_secret, the old file not writable: exit $rc"
+  [ "$(cat "$sec_dir/net")" = 'psk=NEW-SECRET-12' ] || fail "write_secret, the old file not writable: the new file is not in place"
+  case "$out" in *"could not be overwritten"*) ;; *) fail "write_secret, the old file not writable: not said: '$out'" ;; esac
+  case "$out" in *SECRET*) fail "write_secret, the old file not writable: a secret was said" ;; esac
+  sec_reset; : > "$tmp/mv-fails"
+  out=$(printf 'psk=NEW-SECRET-13\n' | write_secret "$sec_dir/fresh" 0400 2>&1); rc=$?
+  [ "$rc" -eq 1 ] || fail "write_secret, the temporary file not writable: exit $rc"
+  case "$out" in *"could not be overwritten"*) ;; *) fail "write_secret, the temporary file not writable: not said: '$out'" ;; esac
+  case "$out" in *SECRET*) fail "write_secret, the temporary file not writable: a secret was said" ;; esac
+  [ -z "$(leftovers)" ] || fail "write_secret, the temporary file not writable: left $(leftovers)"
+  ok "write_secret: an old file or a temporary file that cannot be overwritten is said (no secret); with the new file in place it is still 0"
+fi
+
+# remove_secret <path> [<label>]: a plain file renamed aside to
+# <path>.XXXXXX first (synced), then overwritten and removed, so that a power
+# cut never leaves a zeroed file under its live name. The fake shred records
+# whether the live name still existed when it ran.
+cat > "$tmp/bin/shred" <<EOT
+#!/bin/sh
+f=\$(eval echo "\\\${\$#}")
+live=\${f%.??????}
+if [ "\$live" != "\$f" ] && [ -e "\$live" ]; then echo "shred-saw-live \$f" >> "$tmp/calls"; else echo "shred \$*" >> "$tmp/calls"; fi
+n=\$(wc -c < "\$f"); head -c "\$n" /dev/zero | /bin/dd of="\$f" conv=notrunc 2>/dev/null
+EOT
+cat > "$tmp/bin/dd" <<EOT
+#!/bin/sh
+echo "dd \$*" >> "$tmp/calls"
+exec /bin/dd "\$@"
+EOT
+chmod 0755 "$tmp/bin/shred" "$tmp/bin/dd"
+hash -r
+sec_reset
+printf 'psk=GONE-SECRET-1\n' > "$sec_dir/net"; /bin/ln "$sec_dir/net" "$tmp/outside-name"
+out=$(remove_secret "$sec_dir/net" "a saved network's file" 2>&1); rc=$?
+[ "$rc" -eq 0 ] || fail "remove_secret: exit $rc: $out"
+[ -z "$out" ] || fail "remove_secret: something was said: $out"
+[ ! -e "$sec_dir/net" ] && [ -z "$(ls -A "$sec_dir")" ] || fail "remove_secret: left $(ls -A "$sec_dir")"
+grep -q '^shred-saw-live' "$tmp/calls" && fail "remove_secret: overwritten while the live name was still there: $(cat "$tmp/calls")"
+grep -q "^shred .* $sec_dir/net\.[A-Za-z0-9]\{6\}\$" "$tmp/calls" || fail "remove_secret: not overwritten under a name set aside: $(cat "$tmp/calls")"
+mv_at=$(grep -n "^mv .* $sec_dir/net $sec_dir/net\." "$tmp/calls" | head -1 | cut -d: -f1)
+sync_at=$(grep -n '^sync' "$tmp/calls" | head -1 | cut -d: -f1); shred_at=$(grep -n '^shred' "$tmp/calls" | head -1 | cut -d: -f1)
+[ -n "$mv_at" ] && [ -n "$sync_at" ] && [ "$mv_at" -lt "$sync_at" ] && [ "$sync_at" -lt "$shred_at" ] || fail "remove_secret: not renamed, synced, then overwritten: $(cat "$tmp/calls")"
+zeros "$tmp/outside-name" || fail "remove_secret: the file's bytes are still there (its other name)"
+rm -f "$tmp/outside-name"
+ok "remove_secret, a plain file: renamed aside to <path>.XXXXXX, synced, overwritten there (never under its live name), removed; 0, nothing said"
+
+sec_reset
+printf 'psk=GONE-SECRET-2\n' > "$sec_dir/net.Ab12Cd"
+remove_secret "$sec_dir/net.Ab12Cd" || fail "remove_secret, a name set aside already: failed"
+grep -q '^mv ' "$tmp/calls" && fail "remove_secret, a name set aside already: renamed again: $(cat "$tmp/calls")"
+[ -z "$(ls -A "$sec_dir")" ] || fail "remove_secret, a name set aside already: left $(ls -A "$sec_dir")"
+grep -q -F 'GONE-SECRET-2' "$tmp/removed"/* 2>/dev/null && fail "remove_secret, a name set aside already: removed holding its bytes"
+printf 'TARGET-KEEP\n' > "$tmp/secret-target"; /bin/ln -s "$tmp/secret-target" "$sec_dir/link"
+out=$(remove_secret "$sec_dir/link" 2>&1); rc=$?
+[ "$rc" -eq 0 ] && [ -z "$out" ] || fail "remove_secret, a link: exit $rc: $out"
+[ ! -L "$sec_dir/link" ] || fail "remove_secret, a link: still there"
+[ "$(cat "$tmp/secret-target")" = TARGET-KEEP ] || fail "remove_secret, a link: its target changed"
+rm -f "$tmp/secret-target"
+remove_secret "$sec_dir/nothing" || fail "remove_secret, nothing there: failed"
+mkdir "$sec_dir/d"; printf 'IN\n' > "$sec_dir/d/f"
+out=$(remove_secret "$sec_dir/d" "a saved network's file" 2>&1); rc=$?
+[ "$rc" -eq 1 ] || fail "remove_secret, a directory: exit $rc"
+[ "$(cat "$sec_dir/d/f")" = IN ] || fail "remove_secret, a directory: changed"
+case "$out" in *"a saved network's file"*) ;; *) fail "remove_secret, a directory: not said with its label: '$out'" ;; esac
+case "$out" in *"$sec_dir"*) fail "remove_secret, a directory: its path was said, not its label: $out" ;; esac
+ok "remove_secret: a name already of the form <name>.XXXXXX is not renamed again; a link removed as a link, its target untouched (0); nothing there 0; a directory left, said by its label, 1"
+
+if [ "$(id -u)" -ne 0 ]; then
+  sec_reset; rm -f "$tmp/bin/shred"; hash -r
+  printf 'psk=GONE-SECRET-3\n' > "$sec_dir/net"; chmod 400 "$sec_dir/net"
+  out=$(remove_secret "$sec_dir/net" "a saved network's file" 2>&1); rc=$?
+  [ "$rc" -eq 1 ] || fail "remove_secret, cannot be overwritten: exit $rc"
+  [ -z "$(ls -A "$sec_dir")" ] || fail "remove_secret, cannot be overwritten: not removed: $(ls -A "$sec_dir")"
+  case "$out" in *"a saved network's file could not be overwritten"*) ;; *) fail "remove_secret, cannot be overwritten: not said: '$out'" ;; esac
+  case "$out" in *SECRET*|*"$sec_dir"*) fail "remove_secret, cannot be overwritten: a secret or the path was said: $out" ;; esac
+  ok "remove_secret: a file that cannot be overwritten is still removed, said by its label, 1"
+fi
+
+# remove_secret --tree: for a walk through a directory. Only a file of one
+# name and at most 1 MiB is overwritten (in place, no rename, no sync of the
+# whole system: the walk syncs once); any other is removed without being
+# overwritten, 2.
+cat > "$tmp/bin/shred" <<EOT
+#!/bin/sh
+echo "shred \$*" >> "$tmp/calls"
+f=\$(eval echo "\\\${\$#}"); n=\$(wc -c < "\$f"); head -c "\$n" /dev/zero | /bin/dd of="\$f" conv=notrunc 2>/dev/null
+EOT
+chmod 0755 "$tmp/bin/shred"; hash -r
+sec_reset
+head -c 1048576 /dev/zero | tr '\000' 'a' > "$sec_dir/exactly-1m"
+remove_secret --tree "$sec_dir/exactly-1m"; rc=$?
+[ "$rc" -eq 0 ] || fail "remove_secret --tree, 1 MiB: exit $rc"
+grep -q "^shred .*exactly-1m\$" "$tmp/calls" || fail "remove_secret --tree, 1 MiB: not overwritten: $(cat "$tmp/calls")"
+grep -q -E '^(sync|mv )' "$tmp/calls" && fail "remove_secret --tree: renamed or synced the whole system: $(cat "$tmp/calls")"
+[ ! -e "$sec_dir/exactly-1m" ] || fail "remove_secret --tree, 1 MiB: not removed"
+sec_reset
+printf 'FIRST-BYTES' > "$sec_dir/sparse"; /bin/dd if=/dev/null of="$sec_dir/sparse" bs=1 seek=8388608 2>/dev/null
+remove_secret --tree "$sec_dir/sparse"; rc=$?
+[ "$rc" -eq 2 ] || fail "remove_secret --tree, 8 MiB sparse: exit $rc"
+grep -q -E '^(shred|dd) ' "$tmp/calls" && fail "remove_secret --tree, 8 MiB sparse: overwritten: $(cat "$tmp/calls")"
+[ ! -e "$sec_dir/sparse" ] || fail "remove_secret --tree, 8 MiB sparse: not removed"
+printf 'OUTSIDE-KEEP\n' > "$tmp/outside"; /bin/ln "$tmp/outside" "$sec_dir/second"
+remove_secret --tree "$sec_dir/second"; rc=$?
+[ "$rc" -eq 2 ] || fail "remove_secret --tree, a second name: exit $rc"
+[ "$(cat "$tmp/outside")" = OUTSIDE-KEEP ] || fail "remove_secret --tree, a second name: the other name's content changed"
+[ ! -e "$sec_dir/second" ] || fail "remove_secret --tree, a second name: not removed"
+rm -f "$tmp/outside"
+ok "remove_secret --tree: a file of one name and at most 1 MiB overwritten in place without a sync of the whole system; one larger (apparent length) or with a second name removed without being overwritten, 2"
+/bin/rm -f "$tmp/bin/rm" "$tmp/bin/mv" "$tmp/bin/ln" "$tmp/bin/shred" "$tmp/bin/dd"; hash -r; /bin/rm -rf "$sec_dir" "$tmp/removed" "$tmp/mv-fails" "$tmp/ln-fails" "$tmp/chown-fails"
+hash -r
+
 [ "$(ls -l "$repo/deploy/helpers/card-lib.sh" | cut -c1-10)" = "-rw-r--r--" ] || fail "card-lib.sh is not mode 0644"
 ok "card-lib.sh is a plain sourced file (0644)"
 

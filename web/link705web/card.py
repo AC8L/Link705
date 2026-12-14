@@ -17,6 +17,10 @@ from typing import NamedTuple
 
 HELPER_DIR = "/usr/local/lib/link705"
 
+# The verbs of the tailscale helper the pages may run (the sudoers file lists
+# the same five). "reset" and "save" are not among them: no page runs them.
+TAILSCALE_VERBS = ("on", "off", "connect", "check", "start-install")
+
 
 class Result(NamedTuple):
     ok: bool
@@ -46,8 +50,10 @@ def _reap(proc):
 class Card:
     TIMEOUT = 60            # seconds, for most helpers
     PASSWORD_TIMEOUT = 240  # bridge-password stops the bridge; only "new" runs qFT8 once;
-                            # qft8-fetch back stops the bridge and runs qFT8 once;
-                            # factory-reset goes through standby
+                            # qft8-fetch back stops the bridge and runs qFT8 once
+    RESET_TIMEOUT = 420     # factory-reset: its steps up to the Wi-Fi step (standby, a stray
+                            # qFT8 ended, Tailscale signed out) within 240 seconds, then up to
+                            # two fstrim calls of at most 60 seconds each, and room to spare
     STATE_TIMEOUT = 15
 
     def __init__(self, helper_dir=HELPER_DIR, sudo=("sudo", "-n")):
@@ -124,7 +130,7 @@ class Card:
     def factory_reset(self) -> Result:
         """The helper is given the word RESET itself: the page checks what was
         typed, and nothing of it is passed on."""
-        return self._run("factory-reset", "RESET", timeout=self.PASSWORD_TIMEOUT)
+        return self._run("factory-reset", "RESET", timeout=self.RESET_TIMEOUT)
 
     def power(self, action: str) -> Result:
         return self._run("power", action)
@@ -168,3 +174,11 @@ class Card:
         """The bridge's name, one line on standard input (an empty line: the
         card's own name); only "set" is an argument."""
         return self._run("bridge-name", "set", lines=[name])
+
+    def tailscale(self, action: str) -> Result:
+        """One of TAILSCALE_VERBS; start-install returns at once (the work
+        runs as a unit and the Tailscale page shows it).
+        Anything else is refused here, before a helper is run."""
+        if action not in TAILSCALE_VERBS:
+            return Result(False, "", "tailscale: that is not something the pages may ask for")
+        return self._run("tailscale", action)

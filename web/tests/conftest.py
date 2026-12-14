@@ -57,6 +57,13 @@ def default_state():
                     "nearby": ["HomeWiFi"], "mdns": "tx-500mp.local"},
         # A card set up with the installer: its SSH login is its owner's.
         "ssh": {"offered": False, "user": "", "on": False, "generated": False},
+        # Tailscale switched off: card-state's empty form.
+        "tailscale": {"switch": False, "installed": False, "version": "", "tested": "", "latest": "",
+                      "latest_age": None, "fetch": "", "fetch_reason": "", "fetch_bytes": None,
+                      "fetch_total": None, "joined": False, "state": "off", "auth_url": "",
+                      "network": "", "name": "", "address": "", "in_force": False,
+                      "bridge_bind": "", "ssh_only": "", "qft8_binds": False, "join_reason": "",
+                      "key_expiry": "", "dns_name": "", "web_only": False},
     }
 
 
@@ -157,6 +164,9 @@ class FakeCard:
 
     def bridge_name(self, name):
         return self._call("bridge_name", name)
+
+    def tailscale(self, action):
+        return self._call("tailscale", action)
 
     def named(self, name):
         """The recorded calls of one method."""

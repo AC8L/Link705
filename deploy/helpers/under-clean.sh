@@ -18,7 +18,13 @@
 # top of it, and under that view removes:
 #   - every entry under var/log/ that is not a directory, at any depth (the
 #     directories stay, so the tree is as the packages left it; one file
-#     system only);
+#     system only). Only cloud-init's logs (var/log/cloud-init*, which hold
+#     the password) are overwritten in place first, and only when one has
+#     exactly one name and is at most 1 MiB long (card-lib's remove_secret
+#     --tree); one that is not is removed as it is, and their number said.
+#     The journal and the other logs are removed without being overwritten
+#     (they hold no password, and the journal can be gigabytes); one sync
+#     after the walk;
 #   - everything inside var/lib/NetworkManager/ but NetworkManager-intern.conf
 #     (the directory stays).
 # Then it unmounts the view and removes its directory, on every way out. An
@@ -27,7 +33,8 @@
 # Where /var/log or /var/lib/NetworkManager is not a mount of its own (the
 # first boot, an install on a card that is still writable), the view and the
 # live system are the same files. Only the var/log/cloud-init* files are then
-# removed (cloud-init has finished by then); the other logs and
+# removed (cloud-init has finished by then; overwritten first within the
+# same bound, then one sync); the other logs and
 # NetworkManager's state are in use by the running system and are left: they
 # are removed only when the live path (/var/log, /var/lib/NetworkManager) is
 # a mount point (findmnt -n <path> answers). They are hidden at the next
@@ -51,8 +58,11 @@ set -u
 export LC_ALL=C
 : "${LINK705_ROOT:=}"
 : "${LINK705_RUN:=/run/link705}"
+: "${LINK705_LIB:=/usr/local/lib/link705}"
 
 [ $# -eq 0 ] || { echo "usage: under-clean (no arguments)" >&2; exit 2; }
+# remove_secret --tree: cloud-init's logs overwritten before they are removed.
+. "$LINK705_LIB/card-lib.sh"
 
 if [ -n "$LINK705_ROOT" ] && { [ -z "${LINK705_UNDER:-}" ] || [ ! -d "${LINK705_UNDER:-}" ]; }; then
   echo "under-clean: LINK705_ROOT is set but LINK705_UNDER names no directory; nothing was done" >&2
@@ -130,25 +140,48 @@ if linked "$d"; then
 elif [ ! -d "$d" ]; then
   echo "under-clean: /var/log: not there; nothing to remove"
 elif is_mount /var/log; then
-  # find follows no link (-P) and stays on this file system (-xdev); a
-  # name is printed (NUL-ended, to be counted) only once it is removed.
-  n=$(find -P "$d" -xdev ! -type d -delete -print0 2>/dev/null | tr -cd '\000' | wc -c | tr -d ' ')
+  # find follows no link (-P) and stays on this file system (-xdev). A
+  # plain file of cloud-init's (cloud-init.log holds a password) goes by
+  # remove_secret --tree; anything else that is not a directory (another log,
+  # the journal, a link) is removed as it is. Counted once it is gone.
+  n=0 big=0
+  while IFS= read -r -d '' f; do
+    case "${f##*/}" in
+      cloud-init*)
+        if [ -f "$f" ] && [ ! -L "$f" ]; then
+          remove_secret --tree "$f" "a cloud-init log in /var/log" 2>/dev/null
+          case $? in
+            0) ;;
+            2) big=$((big + 1)) ;;
+            *) [ -e "$f" ] || { echo "under-clean: /var/log: a cloud-init log could not be overwritten before it was removed" >&2; failed=1; } ;;
+          esac
+        fi ;;
+    esac
+    rm -f -- "${f:?}" 2>/dev/null
+    [ -e "$f" ] || [ -L "$f" ] || n=$((n + 1))
+  done < <(find -P "$d" -xdev ! -type d -print0 2>/dev/null)
+  sync
+  [ "$big" -eq 0 ] || echo "under-clean: /var/log: $big of cloud-init's logs $([ "$big" -eq 1 ] && echo was || echo were) removed without being overwritten: too large, or with a second name"
   if [ -n "$(find -P "$d" -xdev ! -type d -print 2>/dev/null | head -c 1)" ]; then
     echo "under-clean: /var/log: some files could not be removed" >&2
     failed=1
   fi
   echo "under-clean: /var/log: $n files removed (the directories kept)"
 else
-  n=0
+  n=0 big=0
   for f in "$d"/cloud-init*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
+    # A link here is left (checked before remove_secret, which would remove it).
     if [ -L "$f" ] || [ ! -f "$f" ]; then
       echo "under-clean: a cloud-init log in /var/log is a symbolic link or not a plain file; it was left as it is" >&2
       failed=1; continue
     fi
-    rm -f -- "${f:?}"
-    if [ -e "$f" ]; then echo "under-clean: a cloud-init log in /var/log could not be removed" >&2; failed=1; else n=$((n + 1)); fi
+    remove_secret --tree "$f" "a cloud-init log in /var/log"
+    case $? in 0) ;; 2) big=$((big + 1)) ;; *) failed=1 ;; esac
+    [ -e "$f" ] || n=$((n + 1))
   done
+  sync
+  [ "$big" -eq 0 ] || echo "under-clean: /var/log: $big of cloud-init's logs $([ "$big" -eq 1 ] && echo was || echo were) removed without being overwritten: too large, or with a second name"
   echo "under-clean: /var/log: $n of cloud-init's logs removed; /var/log is not a mount of its own here, so the rest is in use by the running system and was left"
 fi
 

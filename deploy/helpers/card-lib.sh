@@ -160,6 +160,189 @@ write_atomic() {
   fi
 }
 
+# wipe_file <path>: a plain file's contents overwritten in place, the file
+# kept, so that its old bytes are no longer on the card once it is removed or
+# written anew: shred -n 1 -z -x (the card has it; -x, --exact, keeps the
+# length, which GNU shred otherwise rounds up to a whole block), and where
+# that fails zeros over its whole length by dd (conv=notrunc: the length
+# stays), then synced.
+# Nothing there: 0. A symbolic link (one to nothing too) or anything but a
+# plain file: nothing done, 1. A file that could not be overwritten: 1.
+# Prints nothing, never a file's content; the caller says what failed.
+wipe_file() {
+  _wipe_bytes "${1:?}" || return 1
+  sync
+}
+
+# _wipe_bytes <path>: wipe_file without its sync of the whole system, for a
+# walk through a directory that syncs once at its end (shred syncs the file
+# it writes itself). Same checks and return codes as wipe_file.
+_wipe_bytes() {
+  local f=${1:?} n
+  [ ! -L "$f" ] || return 1
+  [ -e "$f" ] || return 0
+  [ -f "$f" ] || return 1
+  if command -v shred >/dev/null 2>&1 && shred -n 1 -z -x -- "$f" >/dev/null 2>&1; then
+    return 0
+  fi
+  n=$(wc -c < "$f" 2>/dev/null | tr -d ' ') || return 1
+  case "$n" in ''|*[!0-9]*) return 1 ;; esac
+  if [ "$n" -gt 0 ]; then
+    head -c "$n" /dev/zero 2>/dev/null | dd of="$f" bs=65536 conv=notrunc >/dev/null 2>&1 || return 1
+  fi
+}
+
+# wipe_fits <path>: 0 when a walk through a directory may overwrite the
+# path: a plain file (not a link) with exactly one name (link count 1) and at
+# most 1 MiB long (its apparent length, so a sparse file counts whole). A
+# larger file would make the walk write for as long as it is long, and a
+# file with a second name may be a file elsewhere that must stay. This one
+# function decides it for every walk (remove_secret --tree).
+wipe_fits() {
+  [ -f "${1:?}" ] && [ ! -L "$1" ] || return 1
+  [ -n "$(find -P "$1" -prune -type f -links 1 -size -1048577c -print 2>/dev/null)" ]
+}
+
+# remove_secret [--tree] <path> [<label>]: a file that holds or held a secret
+# removed so that its bytes are not left in freed blocks.
+#   A plain file: renamed aside to <path>.XXXXXX in the same directory first
+#   (a name nothing reads, and that the leftover sweeps cover), synced, then
+#   overwritten there (wipe_file) and removed. A power cut leaves either the
+#   whole file under its live name or a file under a name set aside, never
+#   a zeroed file under its live name. A path already of the form
+#   <name>.XXXXXX (six letters or digits after the last dot) is not renamed
+#   again. A rename that fails: overwritten where it is. 0; could not be
+#   overwritten: said, still removed, 1.
+#   --tree, for a walk through a directory (the caller syncs once after it):
+#   no rename and no sync; only a file wipe_fits allows is overwritten (in
+#   place); any other is removed without being overwritten, 2 (not said: the
+#   caller says how many).
+#   A symbolic link: removed as a link, never followed, 0. Nothing there: 0.
+#   A directory or anything else: left, said, 1. Could not be removed: said, 1.
+# Messages name the label (default: the path), never a file's content; a
+# file whose name can be a network's name is given a label without it.
+remove_secret() {
+  local tree=no p label aside who=${0##*/} r=0
+  if [ "${1:-}" = --tree ]; then tree=yes; shift; fi
+  p=${1:?}; label=${2:-$p}; who=${who%.sh}
+  if [ -L "$p" ]; then
+    rm -f -- "${p:?}"
+    [ -L "$p" ] || return 0
+    echo "$who: $label could not be removed" >&2
+    return 1
+  fi
+  [ -e "$p" ] || return 0
+  if [ ! -f "$p" ]; then
+    echo "$who: $label is not a plain file; it was left as it is" >&2
+    return 1
+  fi
+  if [ "$tree" = yes ]; then
+    if ! wipe_fits "$p"; then
+      rm -f -- "${p:?}"
+      if [ -e "$p" ]; then echo "$who: $label could not be removed" >&2; return 1; fi
+      return 2
+    fi
+    _wipe_bytes "$p" || r=1
+  else
+    case "${p##*/}" in
+      *.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;;
+      *)
+        if aside=$(mktemp -u "$p.XXXXXX" 2>/dev/null) && [ -n "$aside" ] && [ ! -e "$aside" ] && [ ! -L "$aside" ] &&
+           mv -- "$p" "$aside" 2>/dev/null; then
+          p=$aside
+          sync
+        fi ;;
+    esac
+    wipe_file "$p" || r=1
+  fi
+  [ "$r" -eq 0 ] || echo "$who: $label could not be overwritten before it was removed: its bytes may still be on the card" >&2
+  rm -f -- "${p:?}"
+  if [ -e "$p" ] || [ -L "$p" ]; then echo "$who: $label could not be removed" >&2; return 1; fi
+  return "$r"
+}
+
+# write_secret <path> <mode> [<owner:group>]: as write_atomic, for a file that
+# holds a secret (a password, a sign-in), so that no old copy of it is left
+# in freed blocks. When <path> is a plain file, the file it replaces is given
+# a second name <path>.XXXXXX (a hard link) before the rename, and once the
+# new file is in place that old file is overwritten (wipe_file) and removed.
+# A second name that cannot be made: nothing is written, 1. At every instant
+# <path> is the whole old or the whole new file. A temporary file that is not
+# renamed (any step fails) is overwritten before it is removed. When <path>
+# is not there, or is not a plain file, it is written as write_atomic writes
+# it (the callers check what is there first).
+# A power cut leaves at most <path> whole and one <path>.XXXXXX, the pattern
+# the factory reset sweeps (NetworkManager ignores such names); before the
+# rename that name is another name of <path> itself, after it the old file.
+# Never prints a file's content.
+write_secret() {
+  local path=$1 mode=$2 owner=${3:-} t old=''
+  t=$(mktemp "$path.XXXXXX") || { echo "write_secret: cannot write next to $path" >&2; return 1; }
+  if cat > "$t" && chmod "$mode" "$t" && { [ -z "$owner" ] || chown "$owner" "$t"; } && sync "$t"; then
+    if [ -f "$path" ] && [ ! -L "$path" ]; then
+      if ! { old=$(mktemp -u "$path.XXXXXX") && [ -n "$old" ] && ln -- "$path" "$old"; }; then
+        old=''
+        _secret_drop "$t" "$path"
+        echo "write_secret: could not keep the earlier $path aside to overwrite it; $path was not written" >&2
+        return 1
+      fi
+    fi
+    if mv "$t" "$path"; then
+      sync
+      [ -n "$old" ] || return 0
+      wipe_file "$old" || echo "write_secret: the earlier $path could not be overwritten before it was removed" >&2
+      rm -f -- "${old:?}"
+      sync
+      return 0
+    fi
+  fi
+  # <path> is still the old file: its second name is only removed.
+  [ -z "$old" ] || rm -f -- "${old:?}"
+  _secret_drop "$t" "$path"
+  echo "write_secret: could not write $path" >&2
+  return 1
+}
+
+# _secret_drop <file> <path>: a temporary file of write_secret (for <path>)
+# overwritten, then removed; one that cannot be overwritten is said.
+_secret_drop() {
+  wipe_file "${1:?}" || echo "write_secret: a temporary file of $2 could not be overwritten before it was removed: its bytes may still be on the card" >&2
+  rm -f -- "${1:?}"
+}
+
+# run_limited <seconds> <file> <command...>: the command's standard output to
+# the file; it leads a process group of its own (job control on around its
+# start only, as qft8-bridge-run's ask_bind does), and the whole group is
+# killed if it runs longer than that. Fails when it was killed or failed.
+# Not coreutils timeout: the tests also run where there is none. While the
+# command runs, child is its process number (tailscale's end_child ends it on
+# the way out); limited_out is yes when it was killed for its time. The
+# command is not given descriptors 6 and 7.
+limited_out=no
+run_limited() {
+  local cap=$(($1 * 10)) out=$2 n=0 r
+  limited_out=no
+  shift 2
+  # bash itself may say something about the new group (seen on macOS, as in
+  # tailscale-watch): not a word of it reaches the caller.
+  set -m
+  { "$@" > "$out" 2>/dev/null < /dev/null 6>&- 7>&- & } 2>/dev/null
+  child=$!
+  set +m
+  while kill -0 "$child" 2>/dev/null && [ "$n" -lt "$cap" ]; do sleep 0.1; n=$((n + 1)); done
+  if kill -0 "$child" 2>/dev/null; then
+    # The child itself when it leads no group, so that the wait ends.
+    kill -KILL -- "-$child" 2>/dev/null || kill -KILL "$child" 2>/dev/null
+    wait "$child" 2>/dev/null
+    child=""
+    limited_out=yes
+    return 1
+  fi
+  wait "$child"; r=$?
+  child=""
+  return $r
+}
+
 # model_get <model-id> <KEY>: print KEY's value from the radio model file.
 # The file is read as text, never sourced; the value is everything after the
 # first =.

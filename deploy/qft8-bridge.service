@@ -2,12 +2,20 @@
 Description=qFT8 bridge: the radios plugged into the card, for qFT8 on the clients
 Wants=network-online.target
 After=network-online.target
+# Ordering only (no Wants=, no Requires=): when Tailscale is in force the
+# launcher waits for its address, and tailscaled should have been started
+# first. A card without Tailscale has no such unit running, and nothing
+# changes for it.
+After=link705-tailscaled.service
 # The bridge and the IC-705 emulator never hold the radio together:
 # starting either one stops the other.
 Conflicts=link705d.service
 
 [Service]
 User=qft8
+# /run/qft8-bridge, owned by qft8: the launcher writes there what the bridge
+# listens on (bind: an address, or "all").
+RuntimeDirectory=qft8-bridge
 # The bridge's settings, then a password of one's own (bridge-password set)
 # if there is one. qFT8 does not keep a password it is given, so it is given
 # at every start. systemd reads that root-only file before it becomes the

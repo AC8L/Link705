@@ -49,7 +49,14 @@ echo "mdns-name [\$*] with the card \$(cat "$tmp/opts")" >> "$tmp/calls"
 [ ! -e "$tmp/mdns-fails" ] || { echo "mdns-name: avahi did not answer: no bus" >&2; exit 1; }
 echo TX.local
 EOF
-chmod 0755 "$tmp/bin/"* "$tmp/lib/mdns-name"
+# tailscale: logs its call and the card's state; fails when $tmp/ts-fails exists.
+cat > "$tmp/lib/tailscale" <<EOF
+#!/bin/sh
+echo "tailscale [\$*] with the card \$(cat "$tmp/opts")" >> "$tmp/calls"
+[ ! -e "$tmp/ts-fails" ] || { echo "tailscale: set-name: no answer" >&2; exit 1; }
+exit 0
+EOF
+chmod 0755 "$tmp/bin/"* "$tmp/lib/mdns-name" "$tmp/lib/tailscale"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
 
 base='# Settings for qft8-bridge.service.
@@ -62,7 +69,7 @@ QFT8_RX_COMMAND=RX;
 '
 reset() {
   rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}/fetch-busy" "${tmp:?}/radio-busy" "${tmp:?}/restart-fails" \
-    "${tmp:?}/mount-fails" "${tmp:?}/mdns-fails" "${tmp:?}/out" "${tmp:?}/err" "${tmp:?}/chown"
+    "${tmp:?}/mount-fails" "${tmp:?}/mdns-fails" "${tmp:?}/ts-fails" "${tmp:?}/out" "${tmp:?}/err" "${tmp:?}/chown"
   : > "$tmp/calls"; echo ro > "$tmp/opts"
   printf '%s' "$base" > "$envfile"; chmod 0644 "$envfile"
 }
@@ -84,7 +91,7 @@ run 'Shack-2\n' set
 same "${base/QFT8_BRIDGE_NAME=TX-500MP/QFT8_BRIDGE_NAME=Shack-2}" || fail "change: the file is
 $(cat "$envfile")"
 [ "$(cat "$tmp/out")" = changed ] && [ ! -s "$tmp/err" ] || fail "change: printed $(cat "$tmp/out") $(cat "$tmp/err")"
-want="flock [-n] [7]|flock [-n] [8]|flock [9]|mount [-o] [remount,rw] [/]|flock [9]|mount [-o] [remount,ro] [/]|mdns-name [--quick] with the card ro|systemctl [try-restart] [qft8-bridge]|systemctl with the card ro|"
+want="flock [-n] [7]|flock [-n] [8]|flock [9]|mount [-o] [remount,rw] [/]|flock [9]|mount [-o] [remount,ro] [/]|mdns-name [--quick] with the card ro|tailscale [set-name] with the card ro|systemctl [try-restart] [qft8-bridge]|systemctl with the card ro|"
 [ "$(calls)" = "$want" ] || fail "change: calls were
 $(calls)
 not
@@ -102,6 +109,16 @@ grep -q -x -F "mdns-name: avahi did not answer: no bus" "$tmp/err" || fail "mdns
 grep -q "bridge-name: the name is saved, but the card" "$tmp/err" || fail "mdns fails: no sentence of its own: $(cat "$tmp/err")"
 grep -q 'systemctl \[try-restart\]' "$tmp/calls" || fail "mdns fails: the bridge was not restarted"
 ok "set: mdns-name failing is said on stderr and changes nothing else: exit 0, changed, the bridge restarted"
+
+reset; : > "$tmp/ts-fails"
+run 'Shack-2\n' set
+[ "$rc" -eq 0 ] && [ "$(cat "$tmp/out")" = changed ] || fail "tailscale fails: exit $rc, printed $(cat "$tmp/out")"
+grep -q -x -F "tailscale: set-name: no answer" "$tmp/err" || fail "tailscale fails: its words are not shown: $(cat "$tmp/err")"
+grep -q 'tailscale \[set-name\]' "$tmp/calls" || fail "tailscale fails: not called"
+grep -q 'systemctl \[try-restart\]' "$tmp/calls" || fail "tailscale fails: the bridge was not restarted"
+same "${base/QFT8_BRIDGE_NAME=TX-500MP/QFT8_BRIDGE_NAME=Shack-2}" || fail "tailscale fails: the name was not saved"
+closed "tailscale fails"
+ok "set: tailscale set-name is called once after the name is saved, with the card closed; its failure changes nothing: exit 0, changed, the bridge restarted"
 
 # A bridge that is off stays off: try-restart is what leaves it off, so the
 # helper never starts it and never asks for a plain restart.
@@ -121,7 +138,7 @@ reset
 run 'TX-500MP\n' set
 [ "$rc" -eq 0 ] && [ "$(cat "$tmp/out")" = unchanged ] || fail "unchanged: exit $rc, printed $(cat "$tmp/out")"
 same "$base" || fail "unchanged: the file changed"
-grep -q -E '^(mount|systemctl|mdns-name)' "$tmp/calls" && fail "unchanged: did something: $(calls)"
+grep -q -E '^(mount|systemctl|mdns-name|tailscale)' "$tmp/calls" && fail "unchanged: did something: $(calls)"
 ok "set: the name the file holds already: unchanged, nothing written, the card not opened, the bridge not restarted"
 
 # --- the empty line: back to the card's own name ---

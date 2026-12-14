@@ -108,3 +108,21 @@ def test_the_wifi_pages_switch_does_not_style_the_main_pages_table_of_modes():
     main = (Path(__file__).resolve().parents[1] / "link705web/templates/main.html").read_text()
     assert 'class="wifi-modes"' in wifi and 'class="modes"' not in wifi
     assert '<table class="modes">' in main
+
+
+def _rules_with(selector):
+    plain = re.sub(r'/\*.*?\*/', '', CSS, flags=re.S)
+    return [body for sel, body in re.findall(r'([^{}]+)\{([^}]*)\}', plain)
+            if selector in [s.strip() for s in sel.split(",")]]
+
+
+def test_the_text_lines_of_a_mode_row_may_break_anywhere():
+    """A full Tailscale name in the row's hint is one word: unbroken it
+    pushed the switch off a 320 px page."""
+    for selector in (".hint", ".state"):
+        assert any(re.search(r'overflow-wrap:\s*anywhere', b) for b in _rules_with(selector)), selector
+
+
+def test_a_notice_right_after_a_box_has_the_boxes_gap_above_it():
+    box = re.search(r'margin-top:\s*(\d+px)', re.search(r'(?<![\w.-])\.box\s*\{([^}]*)\}', CSS).group(1)).group(1)
+    assert any(re.search(r'margin-top:\s*%s' % box, b) for b in _rules_with(".box + .notice"))

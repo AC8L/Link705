@@ -47,10 +47,17 @@ setup() {
   chmod 0755 "$bin/pactl" "$dir/qFT8"
 }
 
+# quiet: nothing on standard error but, now and then, the one line macOS's
+# bash 3.2 may print when it starts qFT8 in a group of its own ("child setpgid
+# (N to N): Operation not permitted"); qFT8's own standard error must reach
+# the journal, so the launcher does not hide it. Linux does not print it.
+quiet() { ! grep -v -E '^.*child setpgid \([0-9]+ to [0-9]+\): Operation not permitted$' "$err" | grep -q .; }
+
 # run [VAR=value ...]: runs the launcher with only those QFT8_ variables set.
 run() {
   env -u QFT8_TX_VOLUME -u QFT8_BRIDGE_NAME -u QFT8_WAIT_SECONDS -u XDG_RUNTIME_DIR -u QFT8_BRIDGE_PASSWORD \
-    PATH="$bin:$PATH" QFT8_DIR="$dir" LINK705_LIB="$tmp/lib" LINK705_ROOT="$tmp/root" "$@" bash "$launcher" >/dev/null 2>"$err"
+    -u RUNTIME_DIRECTORY -u QFT8_BIND_WAIT \
+    PATH="$bin:$PATH" QFT8_DIR="$dir" LINK705_LIB="$tmp/lib" LINK705_ROOT="$tmp/root" LINK705_RUN="$tmp/run" "$@" bash "$launcher" >/dev/null 2>"$err"
 }
 
 setup exact
@@ -90,7 +97,7 @@ run QFT8_TX_VOLUME=10 || fail "no sound server: launcher failed: $(cat "$err")"
 [[ -e "$args" ]] || fail "no sound server: qFT8 never ran"
 [[ ! -e "$pactl" ]] || fail "no sound server: the launcher asked for a sound server (pactl)"
 [[ "$(cat "$xdg")" == unset ]] || fail "no sound server: qFT8 was given XDG_RUNTIME_DIR=$(cat "$xdg")"
-[[ ! -s "$err" ]] || fail "no sound server: printed $(cat "$err")"
+quiet || fail "no sound server: printed $(cat "$err")"
 ok "starts qFT8 at once with no sound server: no pactl, no XDG_RUNTIME_DIR made up"
 
 setup passthrough
@@ -178,7 +185,7 @@ wait "$lpid"; rc=$?
 [ "$rc" -eq 0 ] || fail "launcher exits, child lives on: exit $rc, not 0 ($(cat "$err"))"
 alive "$(cat "$child")" && fail "launcher exits, child lives on: the child is still there"
 group_gone || fail "launcher exits, child lives on: a process of the group is left"
-[ ! -s "$err" ] || fail "launcher exits, child lives on: printed $(cat "$err")"
+quiet || fail "launcher exits, child lives on: printed $(cat "$err")"
 ok "qFT8's launcher exits by itself while its child lives on: the child is ended before the launcher exits, with qFT8's status"
 
 group_setup orphan-stubborn orphan-stubborn
@@ -229,7 +236,7 @@ inject early "trap 'on_signal HUP' HUP" after
 run_copy QFT8_STOP_WAIT=2; rc=$?
 [ "$rc" -eq 143 ] || fail "TERM before qFT8 is started: exit $rc, not 143 ($(cat "$err"))"
 [ ! -e "$args" ] || fail "TERM before qFT8 is started: qFT8 was started all the same"
-[ ! -s "$err" ] || fail "TERM before qFT8 is started: printed $(cat "$err")"
+quiet || fail "TERM before qFT8 is started: printed $(cat "$err")"
 ok "a signal before qFT8 is started: qFT8 is not started, exit 143"
 
 # A signal after that check but before the group is known is passed on as
@@ -288,3 +295,227 @@ ok "QFT8_STOP_WAIT: 3 is 3 seconds; 11, 0, abc and empty are 10"
 grep -q '^exec \./qFT8' "$launcher" && fail "the launcher still execs qFT8"
 grep -q 'QFT8_STOP_WAIT' "$launcher" || fail "the launcher's header does not name QFT8_STOP_WAIT"
 ok "qFT8 is not exec'd: the launcher stays the unit's main process"
+
+# --- The bridge binds (Tailscale) ---
+# Each case has a lib directory of its own with a fake tailscale-bind (or none);
+# the cases above run with no tailscale-bind at all. $c/asks counts the asks.
+today=$'--bridge\n--tx-volume\n10\n--name\nlink705\n--local-only'
+# mklib <case> <script body>: $tmp/<case>/lib with bridge-name-default and a
+# tailscale-bind that counts its asks and then runs the body.
+mklib() {
+  local c="$tmp/$1"
+  mkdir -p "$c/lib"
+  cp "$tmp/lib/bridge-name-default" "$c/lib/"
+  printf '#!/bin/bash\necho ask >> "%s/asks"\n%s\n' "$c" "$2" > "$c/lib/tailscale-bind"
+  chmod 0755 "$c/lib/tailscale-bind"
+}
+asks() { [ -f "$tmp/$1/asks" ] && wc -l < "$tmp/$1/asks" | tr -d ' ' || echo 0; }
+# program <root>: Tailscale's program installed under that root, as the
+# launcher looks for it (opt/tailscale/current/tailscaled).
+program() { mkdir -p "$1/opt/tailscale/tailscale_1.106.5_arm64"; : > "$1/opt/tailscale/tailscale_1.106.5_arm64/tailscaled"; ln -sfn tailscale_1.106.5_arm64 "$1/opt/tailscale/current"; }
+# switch <case> on|off, joined <case>, net <case> <mode>: the three files the wait reads.
+mkdir -p "$tmp/run" "$tmp/root/etc/link705"
+now() { date +%s; }
+# hnow: seconds with milliseconds (perl exists on macOS and the Pi); lapse <t0>: seconds since.
+hnow() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
+lapse() { awk -v a="$1" -v b="$(hnow)" 'BEGIN { printf "%.3f", b - a }'; }
+# lt <a> <b>: a < b as numbers. The margin allowed over a bound is 0.5 second.
+lt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a < b) }'; }
+MARGIN=0.5
+
+setup bind-none; mkdir -p "$tmp/bind-none/rt"
+run QFT8_TX_VOLUME=10 RUNTIME_DIRECTORY="$tmp/bind-none/rt" || fail "no helper: launcher failed"
+quiet || fail "no tailscale-bind: printed $(cat "$err")"
+[[ "$(cat "$tmp/bind-none/rt/bind")" == all ]] || fail "no tailscale-bind: bind file is '$(cat "$tmp/bind-none/rt/bind" 2>&1)'"
+ok "no tailscale-bind in LINK705_LIB: today's arguments, bind file 'all', nothing on standard error"
+
+setup bind-no; mklib bind-no 'exit 1'; mkdir -p "$tmp/bind-no/rt"
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-no/lib" RUNTIME_DIRECTORY="$tmp/bind-no/rt" || fail "answer no: launcher failed"
+[[ "$(cat "$args")" == "$today" ]] || fail "answer no: got $(tr '\n' ' ' < "$args")"
+[[ "$(cat "$tmp/bind-no/rt/bind")" == all ]] || fail "answer no: bind file is not 'all'"
+ok "tailscale-bind exits 1: today's arguments, bind file 'all'"
+
+setup bind-yes; mklib bind-yes 'echo 100.101.102.103'; mkdir -p "$tmp/bind-yes/rt"
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-yes/lib" RUNTIME_DIRECTORY="$tmp/bind-yes/rt" || fail "address: launcher failed: $(cat "$err")"
+[[ "$(cat "$args")" == "$today"$'\n--bind\n100.101.102.103' ]] || fail "address: got $(tr '\n' ' ' < "$args")"
+[[ "$(cat "$tmp/bind-yes/rt/bind")" == 100.101.102.103 ]] || fail "address: bind file is not the address"
+quiet || fail "address: printed $(cat "$err")"
+ok "an address: --bind ADDRESS after --local-only; the bind file holds it"
+
+n=0
+for answer in '100.101.102.103; rm -rf /' $'100.101.102.103\n100.101.102.104' 10.0.0.1 100.63.0.1 100.128.0.1 100.101.102.256 100.101.102 ' 100.101.102.103' '100.101.102.103 ' 100.101.102.1030 100.064.1.1 '' '$(id)' ::1; do
+  n=$((n + 1)); k="bind-bad$n"
+  setup "$k"; mklib "$k" "printf '%s\\n' $(printf %q "$answer")"
+  run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/$k/lib" || fail "bad answer '$answer': launcher failed"
+  [[ "$(cat "$args")" == "$today" ]] || fail "bad answer '$answer': got $(tr '\n' ' ' < "$args")"
+done
+setup bind-ok-edge; mklib bind-ok-edge 'echo 100.127.255.255'
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-ok-edge/lib" || fail "edge: launcher failed"
+[[ "$(tail -n 2 "$args" | tr '\n' ' ')" == "--bind 100.127.255.255 " ]] || fail "100.127.255.255 is in 100.64.0.0/10: got $(tr '\n' ' ' < "$args")"
+setup bind-ok-edge2; mklib bind-ok-edge2 'echo 100.64.0.0'
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-ok-edge2/lib" || fail "edge: launcher failed"
+[[ "$(tail -n 2 "$args" | tr '\n' ' ')" == "--bind 100.64.0.0 " ]] || fail "100.64.0.0 is in 100.64.0.0/10"
+ok "an answer that is not one line with an address of 100.64.0.0/10 is ignored; the edges 100.64.0.0 and 100.127.255.255 are accepted"
+
+setup bind-fail-exit; mklib bind-fail-exit 'echo 100.101.102.103; exit 3'
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-fail-exit/lib" || fail "address with failing exit: launcher failed"
+[[ "$(cat "$args")" == "$today" ]] || fail "an address with exit status 3 is no answer: got $(tr '\n' ' ' < "$args")"
+ok "an address printed by a helper that exits other than 0 is no answer"
+
+# A hanging helper: the start goes on at the latest QFT8_BIND_WAIT + 2 seconds
+# after the launcher began asking (2 seconds when no wait is in force), and no
+# process of the helper is left behind (its sleep, in its own pid file).
+hang_body='echo $$ > "'"$tmp"'/$CASE.pid"; sleep 30 & echo $! > "'"$tmp"'/$CASE.sleep"; wait'
+setup bind-hang; mklib bind-hang "${hang_body//\$CASE/bind-hang}"
+printf 'off\n' > "$tmp/root/etc/link705/tailscale"
+t0=$(hnow)
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-hang/lib" || fail "hanging helper: launcher failed"
+t=$(lapse "$t0")
+[[ "$(cat "$args")" == "$today" ]] || fail "hanging helper: got $(tr '\n' ' ' < "$args")"
+lt "$t" "$(awk -v m=$MARGIN 'BEGIN{print 2+m}')" || fail "hanging helper, switch off: the start took $t seconds (2 + $MARGIN allowed)"
+quiet || fail "hanging helper: printed $(cat "$err")"
+sleep 0.3
+kill -0 "$(cat "$tmp/bind-hang.sleep")" 2>/dev/null && fail "hanging helper: its sleep was left behind"
+ok "a hanging tailscale-bind, no wait in force: today's arguments within 2 seconds (took $t), no process left"
+
+# Switch on, joined, client; the helper hangs; QFT8_BIND_WAIT=1: within 3 seconds.
+k=bind-hang-wait; setup "$k"; mklib "$k" "${hang_body//\$CASE/$k}"
+r="$tmp/$k/root"; u="$tmp/$k/run"; mkdir -p "$r/etc/link705" "$u"
+printf 'on\n' > "$r/etc/link705/tailscale"; : > "$r/etc/link705/tailscale.state"; printf 'client\n' > "$u/net"; program "$r"
+t0=$(hnow)
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/$k/lib" LINK705_ROOT="$r" LINK705_RUN="$u" QFT8_BIND_WAIT=1 || fail "hanging helper in a wait: launcher failed"
+t=$(lapse "$t0")
+[[ "$(cat "$args")" == "$today" ]] || fail "hanging helper in a wait: got $(tr '\n' ' ' < "$args")"
+lt "$t" "$(awk -v m=$MARGIN 'BEGIN{print 3+m}')" || fail "hanging helper in a wait: the start took $t seconds (3 + $MARGIN allowed)"
+quiet || fail "hanging helper in a wait: printed $(cat "$err")"
+sleep 0.3
+kill -0 "$(cat "$tmp/$k.sleep")" 2>/dev/null && fail "hanging helper in a wait: its sleep was left behind"
+ok "a hanging tailscale-bind during a wait of 1 second: today's arguments within 3 seconds (took $t), no process left"
+
+# Drift: with a slow sleep every tick costs three times what the launcher counts
+# (0.1 s counted, 0.3 s spent), so a limit kept on ticks alone would hold the
+# start for about 9 seconds. The clock limit must still hold: within 3 seconds
+# + one slow tick (0.3) + the margin = 3.8 seconds. Only the launcher gets the
+# slow sleep first on PATH (the helper's own sleep is killed with its group).
+k=bind-hang-slow; setup "$k"; mklib "$k" "${hang_body//\$CASE/$k}"
+printf '#!/bin/sh\n/bin/sleep "$@"\n/bin/sleep 0.2\n' > "$bin/sleep"; chmod 0755 "$bin/sleep"
+r="$tmp/$k/root"; u="$tmp/$k/run"; mkdir -p "$r/etc/link705" "$u"
+printf 'on\n' > "$r/etc/link705/tailscale"; : > "$r/etc/link705/tailscale.state"; printf 'client\n' > "$u/net"; program "$r"
+t0=$(hnow)
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/$k/lib" LINK705_ROOT="$r" LINK705_RUN="$u" QFT8_BIND_WAIT=1 || fail "slow sleep: launcher failed"
+t=$(lapse "$t0")
+[[ "$(cat "$args")" == "$today" ]] || fail "slow sleep: got $(tr '\n' ' ' < "$args")"
+lt "$t" 3.8 || fail "slow sleep: the start took $t seconds (3.8 allowed): the limit is kept on ticks, not on the clock"
+quiet || fail "slow sleep: printed $(cat "$err")"
+/bin/sleep 0.5
+kill -0 "$(cat "$tmp/$k.sleep")" 2>/dev/null && fail "slow sleep: the helper's sleep was left behind"
+ok "slow sleep (3 times the counted time per tick), hanging helper, wait of 1 second: today's arguments within 3.8 seconds (took $t)"
+
+setup bind-off; mklib bind-off 'exit 1'
+printf 'off\n' > "$tmp/root/etc/link705/tailscale"; : > "$tmp/root/etc/link705/tailscale.state"; printf 'client\n' > "$tmp/run/net"; program "$tmp/root"
+t0=$(hnow)
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-off/lib" QFT8_BIND_WAIT=5 || fail "switch off: launcher failed"
+t=$(lapse "$t0")
+[[ "$(asks bind-off)" == 1 ]] || fail "switch off: asked $(asks bind-off) times"
+lt "$t" 1 || fail "switch off: waited ($t s)"
+ok "switch off: asked once, no wait"
+
+# Joined and on and client: the launcher waits, asking once a second.
+printf 'on\n' > "$tmp/root/etc/link705/tailscale"
+setup bind-third; mklib bind-third 'if [ "$(wc -l < "'"$tmp"'/bind-third/asks" | tr -d " ")" -ge 3 ]; then echo 100.101.102.103; else exit 1; fi'
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-third/lib" QFT8_BIND_WAIT=5 || fail "third ask: launcher failed"
+[[ "$(cat "$args")" == "$today"$'\n--bind\n100.101.102.103' ]] || fail "third ask: got $(tr '\n' ' ' < "$args")"
+[[ "$(asks bind-third)" == 3 ]] || fail "third ask: asked $(asks bind-third) times"
+ok "switch on, joined, client: waits, asks again, binds when the answer arrives (3rd ask)"
+
+setup bind-never; mklib bind-never 'exit 1'
+t0=$(now)
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-never/lib" QFT8_BIND_WAIT=1 || fail "never: launcher failed"
+t=$(( $(now) - t0 ))
+[[ "$(cat "$args")" == "$today" ]] || fail "never: got $(tr '\n' ' ' < "$args")"
+[[ "$t" -ge 1 && "$t" -le 3 ]] || fail "never: waited $t seconds for QFT8_BIND_WAIT=1"
+ok "the answer never arrives: today's arguments after about QFT8_BIND_WAIT seconds ($t s)"
+
+setup bind-wait0; mklib bind-wait0 'exit 1'
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-wait0/lib" QFT8_BIND_WAIT=0 || fail "wait 0: launcher failed"
+[[ "$(asks bind-wait0)" == 1 ]] || fail "QFT8_BIND_WAIT=0: asked $(asks bind-wait0) times"
+ok "QFT8_BIND_WAIT=0: asked once, no wait"
+
+# No wait unless all three say so.
+for missing in switch state net notclient program link; do
+  k="bind-nowait-$missing"; setup "$k"; mklib "$k" 'exit 1'
+  r="$tmp/$k/root"; u="$tmp/$k/run"; mkdir -p "$r/etc/link705" "$u"
+  printf 'on\n' > "$r/etc/link705/tailscale"; : > "$r/etc/link705/tailscale.state"; printf 'client\n' > "$u/net"; program "$r"
+  case "$missing" in
+    switch) rm "$r/etc/link705/tailscale" ;;
+    state) rm "$r/etc/link705/tailscale.state" ;;
+    net) rm "$u/net" ;;
+    notclient) printf 'ap\n' > "$u/net" ;;
+    program) rm -rf "$r/opt/tailscale" ;;
+    link) rm -rf "$r/opt/tailscale/tailscale_1.106.5_arm64" ;;
+  esac
+  t0=$(hnow)
+  run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/$k/lib" LINK705_ROOT="$r" LINK705_RUN="$u" QFT8_BIND_WAIT=5 || fail "$missing missing: launcher failed"
+  t=$(lapse "$t0")
+  lt "$t" 1 && [[ "$(asks "$k")" == 1 ]] || fail "$missing: waited ($t s, $(asks "$k") asks)"
+  quiet || fail "$missing: printed on standard error: $(cat "$err")"
+done
+ok "no wait when the switch is not on, tailscale.state is missing, net is not client, or Tailscale's program is not installed (no current, or a link to nothing); a missing file prints nothing"
+
+setup bind-again; mklib bind-again 'if [ ! -e "'"$tmp"'/bind-again/first" ]; then touch "'"$tmp"'/bind-again/first"; echo 100.101.102.103; else exit 1; fi'
+printf 'off\n' > "$tmp/root/etc/link705/tailscale"
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-again/lib" || fail "first start failed"
+[[ "$(tail -n 1 "$args")" == 100.101.102.103 ]] || fail "first start did not bind"
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/bind-again/lib" || fail "second start failed"
+[[ "$(cat "$args")" == "$today" ]] || fail "second start: got $(tr '\n' ' ' < "$args")"
+ok "nothing is remembered between starts: the second start asks again and gets today's arguments"
+
+setup rt-unset; mklib rt-unset 'echo 100.101.102.103'
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/rt-unset/lib" || fail "RUNTIME_DIRECTORY unset: launcher failed"
+quiet || fail "RUNTIME_DIRECTORY unset: printed $(cat "$err")"
+[[ "$(tail -n 1 "$args")" == 100.101.102.103 ]] || fail "RUNTIME_DIRECTORY unset: no --bind"
+setup rt-bad; mklib rt-bad 'echo 100.101.102.103'
+run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/rt-bad/lib" RUNTIME_DIRECTORY="$tmp/rt-bad/no/such/dir" || fail "RUNTIME_DIRECTORY not writable: launcher failed"
+[[ "$(tail -n 1 "$args")" == 100.101.102.103 ]] || fail "RUNTIME_DIRECTORY not writable: no --bind"
+grep -q 'qft8-bridge-run: ' "$err" || fail "RUNTIME_DIRECTORY not writable: not said on standard error"
+[[ "$(grep -c -v 'child setpgid (' "$err")" == 1 ]] || fail "RUNTIME_DIRECTORY not writable: more than one line: $(cat "$err")"
+ok "RUNTIME_DIRECTORY unset: silent; not writable: one line on standard error; the start goes on"
+
+# QFT8_BIND_WAIT that is not a whole number from 0 to 60 is 15. What this proves:
+# a wait is in force (the helper answers on its 2nd ask, a second later, so the
+# value is not 0 and not unusable). It does not tell 15 from another value.
+for v in 61 abc '' 100 -1; do
+  k="bind-parse-${v:-empty}"; setup "$k"
+  mklib "$k" 'if [ "$(wc -l < "'"$tmp/$k"'/asks" | tr -d " ")" -ge 2 ]; then echo 100.101.102.103; else exit 1; fi'
+  r="$tmp/$k/root"; u="$tmp/$k/run"; mkdir -p "$r/etc/link705" "$u"
+  printf 'on\n' > "$r/etc/link705/tailscale"; : > "$r/etc/link705/tailscale.state"; printf 'client\n' > "$u/net"; program "$r"
+  run QFT8_TX_VOLUME=10 LINK705_LIB="$tmp/$k/lib" LINK705_ROOT="$r" LINK705_RUN="$u" QFT8_BIND_WAIT="$v" || fail "QFT8_BIND_WAIT='$v': launcher failed"
+  [[ "$(tail -n 1 "$args")" == 100.101.102.103 ]] || fail "QFT8_BIND_WAIT='$v': no wait was in force"
+done
+ok "QFT8_BIND_WAIT 61, abc, empty, 100 and -1: a wait is in force (15), not 0"
+
+# A signal during the wait: qFT8 is not started.
+for sg in TERM INT HUP; do
+  k="bind-sig-$sg"; setup "$k"; mklib "$k" 'exit 1'
+  r="$tmp/$k/root"; u="$tmp/$k/run"; mkdir -p "$r/etc/link705" "$u"
+  printf 'on\n' > "$r/etc/link705/tailscale"; : > "$r/etc/link705/tailscale.state"; printf 'client\n' > "$u/net"; program "$r"
+  # Job control on: a background job of a script otherwise starts with INT ignored.
+  set -m
+  env -u RUNTIME_DIRECTORY PATH="$bin:$PATH" QFT8_DIR="$dir" LINK705_LIB="$tmp/$k/lib" LINK705_ROOT="$r" LINK705_RUN="$u" \
+    QFT8_TX_VOLUME=10 QFT8_BIND_WAIT=30 bash "$launcher" >/dev/null 2>"$err" &
+  lp=$!
+  set +m
+  for _ in $(seq 1 50); do [ "$(asks "$k")" -ge 2 ] && break; sleep 0.1; done
+  [ "$(asks "$k")" -ge 2 ] || { kill -KILL "$lp" 2>/dev/null; fail "$sg during the wait: the launcher never waited"; }
+  kill -s "$sg" "$lp"
+  t0=$(now)
+  wait "$lp"; rc=$?
+  [[ $(( $(now) - t0 )) -le 2 ]] || fail "$sg during the wait: the launcher did not end at once"
+  case "$sg" in TERM) want_rc=143 ;; INT) want_rc=130 ;; HUP) want_rc=129 ;; esac
+  [[ "$rc" == "$want_rc" ]] || fail "$sg during the wait: exit $rc, not $want_rc"
+  [[ ! -e "$args" ]] || fail "$sg during the wait: qFT8 was started"
+done
+ok "TERM, INT or HUP during the wait: exit 143, 130 or 129, qFT8 not started"
+
+grep -q 'QFT8_BIND_WAIT' "$launcher" || fail "the launcher's header does not name QFT8_BIND_WAIT"
+ok "the launcher's header names QFT8_BIND_WAIT"

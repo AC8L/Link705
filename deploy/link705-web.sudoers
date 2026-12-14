@@ -1,5 +1,11 @@
 # The web pages' only way to root: the helpers they run, each named in full,
 # with no arguments fixed here (each helper checks its own). Nothing else.
+# One helper is the exception: tailscale. Its verb is fixed in each line, the
+# five the pages use. "tailscale reset" by itself frees SSH from its lock,
+# without the rest of the factory reset, so the pages' user must not be able
+# to run it, nor save, lock-ssh, filter, ssh-filter, up, restore, may-run,
+# set-name or install. The factory reset runs as root already and calls "tailscale reset"
+# itself.
 # Installed as /etc/sudoers.d/link705-web, mode 0440, checked with visudo.
 # radio-save and find-ports (the Initialize page) come back here with the
 # Initialize page, once the IC-705 emulator is built: until then that page's
@@ -14,3 +20,8 @@ link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/sound
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/factory-reset
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/bridge-name
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/ssh-login
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale on
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale off
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale connect
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale check
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale start-install

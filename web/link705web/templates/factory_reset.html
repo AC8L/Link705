@@ -5,7 +5,7 @@
 {% if hint %}<p class="notice error">{{ hint }}</p>{% endif %}
 <div class="box">
   <h2>Reset the card to its factory state?</h2>
-  <p>This deletes qFT8, the bridge password, every saved Wi-Fi network, the sound levels and all settings. The card then restarts as its own network "Link-705" with the password "abcdefgh", as a freshly made card does. It cannot be undone.</p>
+  <p>This deletes qFT8, the bridge password, every saved Wi-Fi network, the sound levels and all settings. Tailscale is switched off, signed out when the card has internet, and removed, and SSH is no longer tied to it. On a card flashed from the image, SSH is switched off, the login's password, its own files and SSH keys and any sudo rules added by hand are removed, and the card gets new SSH host keys: a computer that logged in to it before will warn that the host changed, as after a flash. The card then restarts as its own network "Link-705" with the password "abcdefgh", as a freshly made card does. It cannot be undone.</p>
   <form method="post" action="/factory-reset">
     <input type="hidden" name="confirm" value="yes">
     <label class="field">Type RESET to confirm

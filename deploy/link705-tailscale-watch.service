@@ -1,0 +1,21 @@
+[Unit]
+Description=Link-705: the bridge, SSH and the pages follow Tailscale, when switched on
+# Enabled and started by the Main page's Tailscale switch (tailscale on),
+# disabled and stopped by it (tailscale off). A card whose switch is off
+# never runs it. Every few seconds: the connected flag, the sign-in saved
+# once the card has joined, the bridge restarted when the address it should
+# listen on changed, SSH's lock following a changed Tailscale address, and
+# the pages' rule (the pages through Tailscale only while the card can be
+# reached through it) loaded, renewed or deleted.
+# Ordering only: it pulls nothing in.
+After=link705-net.service
+
+[Service]
+ExecStart=/usr/local/lib/link705/tailscale-watch
+# No ExecStopPost: tailscale off runs the last pass itself (tailscale-watch
+# once), after the watcher has stopped.
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

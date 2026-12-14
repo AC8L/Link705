@@ -1,5 +1,5 @@
 [Unit]
-Description=Link-705: the web pages (Main, Wi-Fi, Sound, qFT8) on port 80
+Description=Link-705: the web pages (Main, Wi-Fi, Sound, Tailscale, qFT8, SSH) on port 80
 # Up whichever mode holds the radio, and in standby: it conflicts with
 # nothing. It changes nothing itself; the helpers it runs through sudo do.
 After=network.target

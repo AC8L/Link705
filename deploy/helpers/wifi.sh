@@ -361,29 +361,43 @@ write_mode() {
   printf '%s\n' "$1" | write_atomic "$mode_file" 0644
 }
 
-# write_keyfile: $content to $file, mode 0600. Returns 1 if it could not.
+# write_keyfile: $content to $file, mode 0600, by write_secret: the file it
+# replaces (it holds a password) is overwritten before it is removed.
+# Returns 1 if it could not.
 write_keyfile() {
   mkdir -p -m 0700 "$conns" || { echo "wifi: cannot make $conns" >&2; return 1; }
-  printf '%s\n' "$content" | write_atomic "$file" 0600
+  printf '%s\n' "$content" | write_secret "$file" 0600
+}
+
+# drop_copy: the ~ copy of the earlier file (it holds a password) removed by
+# card-lib's remove_secret (set aside, overwritten, removed; a link removed
+# as a link, nothing written through it); a copy that is another name of the
+# file itself is only removed.
+drop_copy() {
+  if [ "$file~" -ef "$file" ]; then
+    rm -f -- "$file~"
+  else
+    remove_secret "$file~" "a network's earlier file"
+  fi
 }
 
 case "$cmd" in
   save)
     # An earlier file for this network is kept beside itself with ~ added
     # (NetworkManager ignores such names), to be put back if NetworkManager
-    # does not accept the new one.
+    # does not accept the new one; overwritten before it is removed.
     earlier=no
     if [ -e "$file" ]; then
-      rm -f -- "$file~"
+      drop_copy
       cp -p -- "$file" "$file~" || {
-        rm -f -- "$file~"
+        drop_copy
         echo "wifi: could not keep the earlier file of this network; nothing was saved" >&2
         exit 1
       }
       earlier=yes
     fi
     if ! write_keyfile; then
-      [ "$earlier" = no ] || rm -f -- "$file~"
+      [ "$earlier" = no ] || drop_copy
       exit 1
     fi
     # nm_load (card-lib.sh): 0 accepted, 1 refused, 2 cannot tell. Anything
@@ -391,7 +405,7 @@ case "$cmd" in
     # file NetworkManager did not take is not tried again at every boot.
     nm_load "$file" "$file_uuid"
     if [ $? -eq 0 ]; then
-      rm -f -- "$file~"
+      drop_copy
       # Saving a network means joining it: Wi-Fi Client from the next boot.
       write_mode client || {
         echo "wifi: the network was saved, but the card could not be set to Wi-Fi Client; it stays an Access Point" >&2
@@ -399,14 +413,20 @@ case "$cmd" in
       }
     else
       back=no
+      # The refused file holds the password just typed: it is overwritten
+      # before its blocks are freed. The earlier file is put back from its ~
+      # copy by write_secret (the refused file replaced is overwritten), and
+      # the copy is then overwritten and removed.
       if [ "$earlier" = yes ]; then
-        if mv -f -- "$file~" "$file"; then
+        if write_secret "$file" 0600 < "$file~"; then
           back=yes
+          drop_copy
           # Its result does not matter: this file was in force before.
           nmcli connection load "$file" >/dev/null 2>&1
         fi
-      elif rm -f -- "$file" && [ ! -e "$file" ]; then
-        back=yes
+      else
+        remove_secret "$file" "this network's file"
+        [ -e "$file" ] || [ -L "$file" ] || back=yes
       fi
       if [ "$back" = yes ]; then
         echo "wifi: NetworkManager did not accept this network; nothing was saved" >&2
@@ -427,10 +447,12 @@ case "$cmd" in
     write_mode "$want" || exit 1 ;;
   forget)
     # remove_file <path>: 0 removed, 1 nothing there, 2 could not.
-    # Never a directory: rm without -r does not remove one.
+    # By card-lib's remove_secret: a plain file (it holds the network's
+    # password) set aside, overwritten and removed; a link removed as a
+    # link, nothing written through it; a directory left.
     remove_file() {
       [ -e "$1" ] || [ -L "$1" ] || return 1
-      rm -f -- "$1" 2>/dev/null
+      remove_secret "$1" "a saved network's file"
       if [ -e "$1" ] || [ -L "$1" ]; then return 2; fi
       return 0
     }

@@ -37,6 +37,10 @@ second=$(grep -n '^EnvironmentFile=' "$unit" | sed -n 2p)
 [[ "${second%%:*}" -eq $(( ${first%%:*} + 1 )) ]] || fail "the password file's line does not follow the settings file's line"
 [[ "$(grep -c '^EnvironmentFile=' "$unit")" -eq 2 ]] || fail "the unit has other EnvironmentFile= lines"
 ok "a password of one's own is read from bridge-password.env, if it is there, right after the settings"
+has "RuntimeDirectory=qft8-bridge"
+has "After=link705-tailscaled.service"
+grep -E '^(Wants|Requires|BindsTo|PartOf|Requisite)=.*link705-tailscaled' "$unit" && fail "the unit pulls link705-tailscaled in: ordering only is allowed"
+ok "the unit has a runtime directory (the bind file) and starts after link705-tailscaled, with no Wants/Requires on it"
 has "Conflicts=link705d.service"
 ok "the bridge and link705d conflict"
 if grep -E '^Exec' "$unit" | grep -q -E 'RX;|Device|Speaker|Mic'; then fail "the unit names the radio itself"; fi

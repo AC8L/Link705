@@ -195,7 +195,7 @@ lookup() {
   local h line loc="" v
   found=""
   mkdir -p "$LINK705_RUN" 2>/dev/null && h=$(mktemp "$LINK705_RUN/qft8-headers.XXXXXX" 2>/dev/null) || return 1
-  if ! run_child curl -fsSI --proto =https --max-time 8 "$release/latest" > "$h" 2>/dev/null; then
+  if ! run_child curl -fsSI --proto =https --proto-redir =https --max-time 8 "$release/latest" > "$h" 2>/dev/null; then
     rm -f "$h"; return 1
   fi
   while IFS= read -r line || [ -n "$line" ]; do
@@ -587,7 +587,7 @@ if is_version "$tested" && [ "$tested" = "$latest" ]; then
 else
   list="qFT8-v$latest-SHA256SUMS.txt"
   sums="$staging/$list"
-  run_child curl -fsSL --proto =https --retry 3 --retry-all-errors --retry-delay 2 --max-filesize 65536 --max-time 60 \
+  run_child curl -fsSL --proto =https --proto-redir =https --retry 3 --retry-all-errors --retry-delay 2 --max-filesize 65536 --max-time 60 \
     -o "$sums" "$release/download/v$latest/$list" \
     || die "the checksum list of qFT8 $latest could not be downloaded"
 fi
@@ -630,7 +630,7 @@ case "$free" in ''|*[!0-9]*) die "could not tell how much space is free" ;; esac
 archive_size() {
   local h line len=""
   mkdir -p "$LINK705_RUN" 2>/dev/null && h=$(mktemp "$LINK705_RUN/qft8-headers.XXXXXX" 2>/dev/null) || return 0
-  if run_child curl -fsSIL --proto =https --max-time 15 "$1" > "$h" 2>/dev/null; then
+  if run_child curl -fsSIL --proto =https --proto-redir =https --max-time 15 "$1" > "$h" 2>/dev/null; then
     while IFS= read -r line || [ -n "$line" ]; do
       line=${line%$'\r'}
       case "$line" in [Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Ll][Ee][Nn][Gg][Tt][Hh]:*) len=${line#*:} ;; esac
@@ -644,7 +644,7 @@ archive_size() {
 archive_size "$url"
 
 # --retry-all-errors: a name lookup that fails once must not end the run.
-run_child curl -fsSL --proto =https --retry 3 --retry-all-errors --max-time 1800 --retry-max-time 1800 -o "$archive" "$url" \
+run_child curl -fsSL --proto =https --proto-redir =https --retry 3 --retry-all-errors --max-time 1800 --retry-max-time 1800 -o "$archive" "$url" \
   || die "the download of $name failed"
 
 # install-qft8 checks the archive before it touches anything, then installs it.

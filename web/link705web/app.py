@@ -20,7 +20,7 @@ import re
 import stat
 from urllib.parse import urlsplit
 
-from flask import Flask, g, redirect, render_template, request
+from flask import Flask, abort, g, redirect, render_template, request
 
 from .card import TIMED_OUT, Card, CardError
 
@@ -35,6 +35,18 @@ NOT_INSTALLED = "qFT8 is not installed."
 RESET_HINT = "Type RESET, in capital letters, to confirm."
 RESETTING = ('In about a minute it comes up as its own network "Link-705" with the password '
              '"abcdefgh". Join it and open http://10.42.0.1.')
+# The line tailscale reset prints when the card could not sign out (no internet,
+# or tailscaled not running); the factory reset passes it on. Only this fixed
+# line is matched, and only the page's own sentence is drawn.
+NO_SIGN_OUT_LINE = "could not sign out: remove this card in Tailscale's console"
+NO_SIGN_OUT_SAID = ("The card could not sign out of Tailscale: remove it from your network in "
+                    "Tailscale's console.")
+# The fixed line the factory reset prints when fstrim could not drop the SD
+# card's unused space; matched the same way, and only the page's sentence drawn.
+FREE_SPACE_LINE = ("factory-reset: unused space not dropped: old contents may still be found on the "
+                   "SD card with tools")
+FREE_SPACE_SAID = ("The card could not clear its unused space: before giving the card to someone "
+                   "else, flash it again.")
 NOT_BUILT = "The IC-705 Emulator is not built yet."
 HIDDEN = "This page comes back with the IC-705 emulator."
 WRONG_METHOD = "That cannot be done on this address."
@@ -176,19 +188,50 @@ def running_line(state, with_emulator):
 IPV4_RE = re.compile(r"(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}")
 
 
-def addresses(state):
+def addresses(state, wifi=False):
     """(the name avahi answers to, the card's first IPv4 address that is
-    neither loopback nor link-local), each "" when there is none."""
+    neither loopback nor link-local), each "" when there is none. wifi: a
+    Tailscale address is not taken either."""
     mdns = state.get("network", {}).get("mdns") or ""
     ip = next((h for h in state.get("hosts", []) if isinstance(h, str) and IPV4_RE.fullmatch(h)
-               and not h.startswith(("127.", "169.254."))), "")
+               and not h.startswith(("127.", "169.254.")) and not (wifi and tailscale_address(h))), "")
     return mdns, ip
 
 
 def address_line(state):
-    """The Address row: the name avahi answers to and, after " or ", the
-    card's first IPv4 address; either alone; with neither, its first IPv6
-    address in square brackets; "not on a network" with none."""
+    """The Address row. While Tailscale is in force, the Tailscale way in
+    (tailscale_way). Else, while the bridge listens on Tailscale only, that
+    address alone: it is the only one that answers. Else the local line."""
+    t = tailscale_part(state)
+    return tailscale_way(t) or tailscale_address(t["bridge_bind"]) or local_line(state)
+
+
+def tailscale_way(t):
+    """The card's full name in Tailscale and, after " or ", its Tailscale
+    address, or the address alone, while Tailscale is in force; else ""."""
+    address = tailscale_address(t["address"]) if t["in_force"] is True else ""
+    if not address:
+        return ""
+    return "%s or %s" % (t["dns_name"], address) if t["dns_name"] else address
+
+
+def wifi_line(state):
+    """The row "On the Wi-Fi": the name avahi answers to and, after " or ",
+    the card's first IPv4 address that is not its Tailscale one, while
+    Tailscale is in force and the bridge runs without being bound to
+    Tailscale (an older qFT8, or the moment before the watcher restarts
+    it); else "" (also with neither)."""
+    t = tailscale_part(state)
+    running = (state.get("modes") or {}).get("bridge") == "active"
+    if tailscale_way(t) and running and not tailscale_address(t["bridge_bind"]):
+        return " or ".join(a for a in addresses(state, wifi=True) if a)
+    return ""
+
+
+def local_line(state):
+    """The name avahi answers to and, after " or ", the card's first IPv4
+    address; either alone; with neither, its first IPv6 address in square
+    brackets; "not on a network" with none."""
     line = " or ".join(a for a in addresses(state) if a)
     if line:
         return line
@@ -197,10 +240,141 @@ def address_line(state):
 
 
 def ssh_address(state):
-    """Where to log in for the public-login warning: the mDNS name, else the
-    IPv4 address, else words."""
+    """Where to log in for the public-login warning: the Tailscale address
+    SSH is locked to, else the mDNS name, else the IPv4 address, else words."""
+    locked = ssh_locked_to(state)
+    if locked:
+        return locked
     mdns, ip = addresses(state)
     return mdns or ip or "this card's address"
+
+
+def default_login_user(state):
+    """The login that still has the public password of the image the card
+    was made from (card-state's default_login), else None."""
+    return state.get("default_login_user") if state.get("default_login") is True else None
+
+
+# Tailscale. card-state gives the part in full, and it has checked every
+# value; what is drawn is checked here once more.
+
+NO_TAILSCALE = {"switch": False, "installed": False, "version": "", "tested": "", "latest": "",
+                "latest_age": None, "fetch": "", "fetch_reason": "", "fetch_bytes": None,
+                "fetch_total": None, "joined": False, "state": "off", "auth_url": "", "network": "",
+                "name": "", "address": "", "in_force": False, "bridge_bind": "", "ssh_only": "",
+                "qft8_binds": False, "join_reason": "", "key_expiry": "", "dns_name": "",
+                "web_only": False}
+
+# The only address a sign-in link may have (the same rule as card-state's).
+SIGN_IN_RE = re.compile(r"https://login\.tailscale\.com/[A-Za-z0-9/_?=&.-]{1,200}")
+TS_ADDRESS_RE = re.compile(r"100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){2}")
+
+# What Tailscale's status file may say while an install runs. Tailscale is
+# not removed from the pages: a "removing" left by an earlier build is read
+# as no status (tailscale_part), as card-state reads it.
+TS_FETCH_BUSY = ("downloading", "checking", "installing")
+TS_STATES = {"connected": "connected",
+             "offline": "no connection to Tailscale (no internet)",
+             "ap": "stopped: the card is its own network, Link-705",
+             "invalid": "sign-in no longer valid",
+             "starting": "starting",
+             "needs-login": "not joined yet",
+             "needs-approval": "waiting for approval"}
+
+
+KEY_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# The card's full name in Tailscale: two labels or more (card-state's rule).
+DNS_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+FULL_NAME_RE = re.compile(DNS_LABEL + r"(?:\." + DNS_LABEL + r")+")
+PLAIN_LABEL_RE = re.compile(DNS_LABEL)
+
+
+def pages_example(state):
+    """The example address of the pages through Tailscale, said before the
+    join: http://<the bridge's name in lower case>/ when that name is a plain
+    host name label (letters, digits, hyphens), else ""."""
+    name = (state.get("bridge") or {}).get("name")
+    if isinstance(name, str) and name.isascii() and PLAIN_LABEL_RE.fullmatch(name):
+        return "http://%s/" % name.lower()
+    return ""
+
+
+def tailscale_part(state):
+    """The Tailscale part of the state, whole: a state without it is the
+    switched-off form. key_expiry is "off", a date YYYY-MM-DD or "": any
+    other value is "", so a template that sees neither "" nor "off" sees a
+    date. dns_name is a DNS name of two labels or more and at most 253
+    characters, else ""."""
+    part = state.get("tailscale")
+    t = {**NO_TAILSCALE, **part} if isinstance(part, dict) else dict(NO_TAILSCALE)
+    if t["fetch"] == "removing":
+        t["fetch"] = ""
+    key = t["key_expiry"]
+    if not (key == "off" or (isinstance(key, str) and KEY_DATE_RE.fullmatch(key))):
+        t["key_expiry"] = ""
+    name = t["dns_name"]
+    if not (isinstance(name, str) and len(name) <= 253 and name.isascii() and FULL_NAME_RE.fullmatch(name)):
+        t["dns_name"] = ""
+    return t
+
+
+def tailscale_address(value):
+    """value when it is an address in 100.64.0.0/10, else ""."""
+    return value if isinstance(value, str) and TS_ADDRESS_RE.fullmatch(value) else ""
+
+
+def ssh_locked_to(state):
+    return tailscale_address(tailscale_part(state)["ssh_only"])
+
+
+def ssh_stopped(state):
+    """A card whose SSH is locked to Tailscale with Tailscale switched off:
+    SSH is stopped then and cannot start (Task 22), so the SSH page offers
+    nothing and refuses its buttons."""
+    return bool(ssh_locked_to(state)) and not tailscale_part(state)["switch"]
+
+
+def ssh_page_offered(state):
+    """Whether the SSH page and its tab are there: on a card made from the
+    image (its SSH login is managed there) or on any card whose SSH is locked
+    to Tailscale (the page says so). Asked by every page, for the tab row."""
+    ssh = state.get("ssh")
+    return (isinstance(ssh, dict) and bool(ssh.get("offered"))) or bool(ssh_locked_to(state))
+
+
+def tailscale_busy(t):
+    return t["fetch"] in TS_FETCH_BUSY
+
+
+def sign_in_link(t):
+    """The sign-in link, only while the card has not joined and Tailscale
+    waits for the sign-in, and only when it is Tailscale's own address."""
+    url = t["auth_url"]
+    if (not t["joined"] and t["state"] == "needs-login" and isinstance(url, str) and url.isascii()
+            and SIGN_IN_RE.fullmatch(url)):
+        return url
+    return ""
+
+
+def tailscale_row(t):
+    """The Main page's row: (whether the switch is on, whether the dot is
+    green, the words after "Tailscale is On"), and the hint lines."""
+    on = bool(t["switch"])
+    if not on:
+        return on, False, ""
+    if tailscale_busy(t):
+        return on, False, "being installed"
+    if not t["installed"]:
+        return on, False, "not installed"
+    if not t["joined"]:
+        return on, False, "not joined"
+    if t["state"] == "invalid":
+        return on, False, "sign-in no longer valid"
+    if t["state"] == "ap":
+        return on, False, "stopped: the card is its own network"
+    if t["in_force"]:
+        return on, True, "bridge listens on Tailscale only" if tailscale_address(t["bridge_bind"]) else "connected"
+    return on, False, "joined, waiting for its address"
 
 
 def head_line(state, with_radio):
@@ -306,6 +480,25 @@ def busy_line(q):
             "removing": "Removing qFT8…"}.get(word, "")
 
 
+TS_BUSY = "Tailscale is being installed. Wait until it is done."
+
+
+def ts_busy_line(t):
+    """The line on the Tailscale page while something is in progress."""
+    word = t.get("fetch")
+    if word == "downloading":
+        return "Downloading Tailscale %s…" % t["latest"] if t.get("latest") else "Downloading Tailscale…"
+    return {"checking": "Checking the download…", "installing": "Installing Tailscale…"}.get(word, "")
+
+
+def ts_failure_line(t):
+    """What the Tailscale page says of the last action that failed."""
+    reason = t.get("fetch_reason") or ""
+    if reason == "interrupted":
+        return "The last install was cut short before it was done."
+    return "The last install failed: " + reason
+
+
 def progress_bar(q):
     """The bar under that line: {"max", "value", "text"}. While downloading
     with both sizes known and the bytes not above the total, the bar shows
@@ -345,13 +538,13 @@ def ago(seconds):
     return "%d %s%s ago" % (n, unit, "" if n == 1 else "s")
 
 
-def needs_lookup(state):
-    """Whether the qFT8 page should look the latest release up before it is
-    drawn: never while an install runs; when it never was, or the answer is
-    old, or there was none a minute ago."""
-    q = state["qft8"]
+def needs_lookup(state, part="qft8"):
+    """Whether the page of qFT8 (or of Tailscale: part) should look the
+    latest release up before it is drawn: never while an install runs; when
+    it never was, or the answer is old, or there was none a minute ago."""
+    q = state[part]
     age = q.get("latest_age")
-    if fetch_busy(state):
+    if q.get("fetch") in FETCH_BUSY:
         return False
     if not isinstance(age, int):
         return True
@@ -458,8 +651,13 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     @app.context_processor
     def pages_know_the_emulator():
         # The tab row (base.html) shows Initialize only with the emulator.
+        # tailscale_on: the Tailscale tab is shown only while its switch is on.
+        # ssh_tab: the SSH tab, only where the SSH page is (ssh_page_offered).
+        state = g.get("state")
         return {"emulator_ready": emulator_ready, "version": version, "callsign": CALLSIGN,
-                "copyright_year": COPYRIGHT_YEAR}
+                "copyright_year": COPYRIGHT_YEAR,
+                "tailscale_on": bool(state) and tailscale_part(state)["switch"] is True,
+                "ssh_tab": bool(state) and ssh_page_offered(state)}
 
     def head_of(state):
         return head_line(state, emulator_ready)
@@ -534,8 +732,13 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         guard has already run, so a foreign Host never gets here. The address
         is fixed by this program; nothing of the request is carried over."""
         if request.method in ("GET", "HEAD"):
+            # The Tailscale buttons' addresses are not there while it is off.
+            if request.path.startswith("/tailscale/") and request.path != "/tailscale/switch" \
+                    and tailscale_part(g.get("state") or {})["switch"] is not True:
+                return not_found(_error)
             for prefix, page in (("/wifi/", "/wifi"), ("/sound/", "/sound"),
                                  ("/qft8/", "/qft8"), ("/initialize/", "/initialize"),
+                                 ("/tailscale/switch", "/"), ("/tailscale/", "/tailscale"),
                                  ("/bridge-name", "/")):
                 if request.path.startswith(prefix):
                     return redirect(page, 303)
@@ -548,24 +751,22 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             response.headers[k] = v
         return response
 
-    def main_page(notice=None, status=200, password=None, fresh=False, typed_name=None,
-                  ssh_password=None):
+    def main_page(notice=None, status=200, password=None, fresh=False, typed_name=None):
         """The Main page. typed_name: what was typed into the bridge's name,
-        drawn in its field again. ssh_password: the SSH password just made,
-        drawn this once. fresh: an action may have changed the state, so it is
-        read again. It is also read again when a mode has failed, this time
-        clearing the failure, because this page now shows its reason once."""
+        drawn in its field again. fresh: an action may have changed the state,
+        so it is read again. It is also read again when a mode has failed, this
+        time clearing the failure, because this page now shows its reason once."""
         modes = g.state.get("modes", {})
         if fresh or "failed" in (modes.get("bridge"), modes.get("emulator")):
             try:
                 g.state = card.state(clear_failed=True)
             except CardError:
-                if not password and not ssh_password:
+                if not password:
                     raise
                 # A new password must not be lost from view: every client
-                # needs it, and the SSH password cannot be shown again. Draw
-                # it with the state from before the action.
+                # needs it. Draw it with the state from before the action.
         state = g.state
+        ts = tailscale_part(state)
         model = model_of(state)
         port = next((p for p in state.get("ports", [])
                      if p.get("path") == state["radio"].get("cat_device")), None)
@@ -574,13 +775,15 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             modes=state["modes"], qft8=state["qft8"], bridge=state["bridge"],
             radio=state["radio"], model=model, port=port,
             bridge_block=bridge_block(state), emulator_ready=emulator_ready,
-            address=address_line(state), mode_state=mode_state,
+            address=address_line(state), wifi_line=wifi_line(state),
+            ts_way=bool(tailscale_way(ts) or tailscale_address(ts["bridge_bind"])),
+            ts_named=bool(tailscale_way(ts)) and bool(ts["dns_name"]),
+            mode_state=mode_state,
             shown=shown_modes(state, emulator_ready),
-            default_login_user=state.get("default_login_user") if state.get("default_login") is True else None,
-            ssh_address=ssh_address(state),
+            default_login_user=default_login_user(state),
+            ts=ts, ts_row=tailscale_row(ts), ts_bound=bool(tailscale_address(ts["bridge_bind"])),
             busy=fetch_busy(state), notice=notice, password=password,
-            ssh=state.get("ssh") or {}, ssh_password=ssh_password,
-            typed_name=typed_name), status
+            ssh=state.get("ssh") or {}, typed_name=typed_name), status
 
     def confirm(title, text, button, fields, tab="main", back="/"):
         """A page that asks first. back: where Cancel goes."""
@@ -632,6 +835,40 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             return main_page(notice_for(result), fresh=changed)
         return main_page(password=result.out.strip(), fresh=changed)
 
+    # The SSH page
+
+    def ssh_page(notice=None, status=200, ssh_password=None, fresh=False):
+        """The SSH page; also the answer to its buttons. ssh_password: the
+        SSH password just made, drawn this once, in this answer only. fresh:
+        an action may have changed the state, so it is read again (a plain
+        read: a failed mode is left for the Main page to show)."""
+        if fresh:
+            try:
+                fresh_state()
+            except CardError:
+                if not ssh_password:
+                    raise
+                # The SSH password cannot be shown again: draw it with the
+                # state from before the action.
+        state = g.state
+        return render_template(
+            "ssh.html", tab="ssh", head=head_of(state), notice=notice,
+            ssh=state.get("ssh") or {}, ssh_password=ssh_password,
+            ssh_address=ssh_address(state), ssh_locked=ssh_locked_to(state),
+            ssh_stopped=ssh_stopped(state),
+            default_login_user=default_login_user(state)), status
+
+    def ssh_refused(text):
+        return ssh_page({"kind": "error", "text": text}, 400)
+
+    @app.get("/ssh")
+    def ssh():
+        """Only where the tab is: elsewhere the unknown page's own 404, as
+        the Tailscale page's while its switch is off."""
+        if not ssh_page_offered(g.state):
+            abort(404)
+        return ssh_page()
+
     @app.post("/ssh")
     def ssh_login():
         """The SSH login of a card made from the image. generate: a
@@ -641,32 +878,37 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         is replaced only after a factory reset. The helper refuses it itself;
         the check here only saves the call. A second generate gets the page
         with no notice: the box already says that the password is generated
-        once. on, off: SSH switched, the password kept."""
+        once. on, off: SSH switched, the password kept. Every answer is the
+        SSH page."""
         action = request.form.get("action", "")
         ssh = g.state.get("ssh") or {}
         if action not in ("generate", "on", "off"):
-            return refused("Unknown action.")
+            return ssh_refused("Unknown action.")
+        if ssh_stopped(g.state):
+            # Nothing could take effect: SSH starts only with Tailscale on.
+            return ssh_refused("Tailscale is switched off on this card: SSH is stopped. "
+                               "Switch Tailscale on first.")
         if not ssh.get("offered"):
-            return refused("This card's SSH login is its owner's: it is not managed on this page.")
+            return ssh_refused("This card's SSH login is its owner's: it is not managed on this page.")
         if action == "generate" and ssh.get("generated"):
-            return main_page(status=400)
+            return ssh_page(status=400)
         result = card.ssh_login(action)
         if not result.ok:
             if action == "generate" and SSH_GENERATED_ONCE in result.err:
                 # Generated meanwhile from another browser: the state read
                 # again shows it, and the box says the rest.
-                return main_page(status=400, fresh=True)
-            return main_page(notice_for(result), fresh=True)
+                return ssh_page(status=400, fresh=True)
+            return ssh_page(notice_for(result), fresh=True)
         if action == "on":
-            return main_page({"kind": "ok", "text": "SSH is on."}, fresh=True)
+            return ssh_page({"kind": "ok", "text": "SSH is on."}, fresh=True)
         if action == "off":
-            return main_page({"kind": "ok", "text": "SSH is off. The password is kept."}, fresh=True)
+            return ssh_page({"kind": "ok", "text": "SSH is off. The password is kept."}, fresh=True)
         password = result.out.strip()
         if not password:
-            return main_page({"kind": "error", "text": "SSH is on, but the card did not say the "
-                              "password, and it cannot be generated again: do a factory reset."},
-                             fresh=True)
-        return main_page(ssh_password=password, fresh=True)
+            return ssh_page({"kind": "error", "text": "SSH is on, but the card did not say the "
+                             "password, and it cannot be generated again: do a factory reset."},
+                            fresh=True)
+        return ssh_page(ssh_password=password, fresh=True)
 
     @app.post("/bridge-name")
     def bridge_name():
@@ -744,15 +986,19 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         if request.form.get("word") != "RESET":
             return reset_confirm(RESET_HINT, 400)
         result = card.factory_reset()
+        said = [l.rstrip() for l in (result.out + "\n" + result.err).splitlines()]
+        no_sign_out = " " + NO_SIGN_OUT_SAID if NO_SIGN_OUT_LINE in said else ""
+        if FREE_SPACE_LINE in said:
+            no_sign_out += " " + FREE_SPACE_SAID
         if result.ok:
-            return message("The card is resetting", RESETTING, 200)
+            return message("The card is resetting", RESETTING + no_sign_out, 200)
         # The helper says "the card restarts" once it has asked for the
         # restart; anything short of that left the card up as it was.
         if result is TIMED_OUT or "the card restarts" not in result.err:
             return main_page(notice_for(result), fresh=True)
         last = result.err.strip().splitlines()[-1]
-        return message("The card is resetting", "%s Not every step went through: %s" % (RESETTING, last),
-                       200)
+        return message("The card is resetting", "%s Not every step went through: %s%s"
+                       % (RESETTING, last, no_sign_out), 200)
 
     # The Wi-Fi page
 
@@ -1037,6 +1283,125 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             return qft8_after(result)
         # The removal runs as a unit: its page shows it, refreshing.
         return redirect("/qft8", 303)
+
+    # The Main page's Tailscale switch, and the Tailscale page. The page and
+    # its buttons answer as an unknown address does while the switch is off.
+    # There is no button that signs the card out or joins it to another
+    # network: these pages ask nobody who they are.
+
+    @app.post("/tailscale/switch")
+    def tailscale_switch():
+        want = request.form.get("to", "")
+        if want not in ("on", "off"):
+            return refused("Unknown choice. Tailscale is switched on or off.")
+        # Off on a joined card asks first: it may be the connection the
+        # request came by, and only the card's own Wi-Fi can switch it on again.
+        if (want == "off" and tailscale_part(g.state)["joined"]
+                and request.form.get("confirm") != "yes"):
+            return confirm("Switch Tailscale off?",
+                           "Switching Tailscale off ends every connection through Tailscale, this one "
+                           "included if you came that way. It can be switched on again only from the "
+                           "card's own Wi-Fi. SSH is stopped until Tailscale is switched on again.",
+                           "Switch Tailscale off", {"to": "off"})
+        result = card.tailscale(want)
+        return main_page(None if result.ok else notice_for(result), fresh=True)
+
+    def tailscale_page(notice=None, status=200):
+        t = tailscale_part(g.state)
+        busy = tailscale_busy(t)
+        link = sign_in_link(t)
+        approval = not t["joined"] and t["state"] == "needs-approval"
+        # A joined card whose daemon is stopped ("starting") is not waited for.
+        refresh = (busy or bool(link) or (not t["joined"] and t["state"] in (
+            "needs-approval", "starting", "connected", "offline")))
+        latest, version = t["latest"], t["version"]
+        if not t["installed"]:
+            action = "install"
+        elif not latest:
+            action = "unknown"
+        elif newer(latest, version):
+            action = "update"
+        else:
+            action = "current"
+        reason = "" if t["joined"] else t["join_reason"]
+        bind = tailscale_address(t["bridge_bind"])
+        bridge = ("listens on Tailscale only" if bind else
+                  "not limited to Tailscale" if t["bridge_bind"] == "all" else "not running")
+        pages = "answers through Tailscale only" if t["web_only"] is True else "answers on the Wi-Fi too"
+        q = g.state.get("qft8") or {}
+        connect = (t["installed"] and not t["joined"] and not busy and not link and not reason
+                   and t["state"] in ("needs-login", "starting"))
+        return render_template(
+            "tailscale.html", tab="tailscale", head=head_of(g.state), t=t, notice=notice,
+            busy=busy, refresh=refresh, busy_line=ts_busy_line(t), bar=progress_bar(t),
+            failure=ts_failure_line(t), action=action, looked_up=ago(t["latest_age"]),
+            newer_than_tested=newer(latest, t["tested"]), link=link, approval=approval,
+            reason=reason, connect=connect, state_text=TS_STATES.get(t["state"], t["state"]),
+            bridge=bridge, pages=pages, pages_example=pages_example(g.state),
+            update_qft8=bool(q.get("installed")) and not t["qft8_binds"],
+            on_wifi=g.state.get("network", {}).get("on") == "client"), status
+
+    def tailscale_refused(text):
+        return tailscale_page({"kind": "error", "text": text}, 400)
+
+    def tailscale_after(result):
+        """The page after an action: from a fresh state, with what the helper
+        said if it did not do what was asked."""
+        fresh_state()
+        return tailscale_page(None if result.ok else notice_for(result))
+
+    def tailscale_wanted():
+        """The Tailscale page's own addresses are there only while it is on."""
+        if tailscale_part(g.state)["switch"] is not True:
+            abort(404)
+        return tailscale_part(g.state)
+
+    @app.get("/tailscale")
+    def tailscale():
+        tailscale_wanted()
+        if g.state.get("network", {}).get("on") == "client" and needs_lookup(g.state, "tailscale"):
+            card.tailscale("check")  # its answer is in the state; a failure is shown there too
+            fresh_state()
+        return tailscale_page()
+
+    @app.post("/tailscale/check")
+    def tailscale_check():
+        tailscale_wanted()
+        return tailscale_after(card.tailscale("check"))
+
+    @app.post("/tailscale/install")
+    def tailscale_install():
+        """Install, and Update when it is installed (which asks first)."""
+        t = tailscale_wanted()
+        if tailscale_busy(t):
+            return tailscale_refused(TS_BUSY)
+        if t["installed"]:
+            latest = t["latest"]
+            if not latest:
+                return tailscale_refused("Look the latest version up first.")
+            if not newer(latest, t["version"]):
+                return tailscale_refused("Tailscale is up to date.")
+            if request.form.get("confirm") != "yes":
+                return confirm("Update Tailscale to %s?" % latest,
+                               "Tailscale is stopped while the new version is downloaded and "
+                               "installed, a few minutes, and started again by itself. A bridge "
+                               "that listens on Tailscale restarts.", "Update", {}, tab="tailscale",
+                               back="/tailscale")
+        return tailscale_after(card.tailscale("start-install"))
+
+    @app.post("/tailscale/connect")
+    def tailscale_connect():
+        """Joins once. A card that has joined is refused here as the helper
+        refuses it: there is no second join and no leaving."""
+        t = tailscale_wanted()
+        if t["joined"]:
+            return tailscale_refused("This card has already joined a Tailscale network; only a "
+                                     "factory reset allows another.")
+        if not t["installed"]:
+            return tailscale_refused("Tailscale is not installed.")
+        if tailscale_busy(t):
+            return tailscale_refused(TS_BUSY)
+        return tailscale_after(card.tailscale("connect"))
 
     # The Sound page: every USB sound device's levels, read from the sound
     # helper each time the page is drawn, and qFT8's own transmit level.

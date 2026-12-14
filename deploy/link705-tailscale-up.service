@@ -1,0 +1,14 @@
+[Unit]
+Description=Link-705: join a Tailscale network by sign-in link, once
+# Started by the Connect button on the Tailscale tab (tailscale connect),
+# never at boot: it is not enabled. tailscale up waits for the sign-in link
+# to be used, at most 10 minutes; the link is shown on the tab (card-state
+# reads it from tailscaled). Once the card has joined, the watcher saves the
+# sign-in on the card and locks SSH to the Tailscale address.
+After=link705-tailscaled.service
+
+[Service]
+Type=oneshot
+# Above tailscale up's own --timeout=600s.
+TimeoutStartSec=660
+ExecStart=/usr/local/lib/link705/tailscale up

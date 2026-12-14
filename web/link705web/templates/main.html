@@ -1,5 +1,13 @@
 {% extends "base.html" %}
 {% macro status(word) %}<td class="status {{ {'active': 'running', 'failed': 'failed'}.get(word, 'off') }}"></td>{% endmacro %}
+{# The switch itself: a form that posts the value the press asks for. #}
+{% macro toggle(action, field, value, on, blocked, off_label="Switch off", on_label="Switch on") %}
+<td class="sw"><form method="post" action="{{ action }}">
+  <input type="hidden" name="{{ field }}" value="{{ value }}">
+  <button class="switch{{ ' on' if on }}{{ ' dis' if blocked and not on }}"{{ ' disabled' if blocked and not on }}
+    aria-label="{{ off_label if on else on_label }}"></button>
+</form></td>
+{% endmacro %}
 {# A failed mode offers both ways out: off (standby, never refused) and on
    again, which the greyed-out rules (blocked) may forbid. #}
 {% macro switch(name, word, blocked) %}
@@ -10,11 +18,7 @@
 </td>
 {% else %}
 {% set on = word == "active" %}
-<td class="sw"><form method="post" action="/mode">
-  <input type="hidden" name="mode" value="{{ 'standby' if on else name }}">
-  <button class="switch{{ ' on' if on }}{{ ' dis' if blocked and not on }}"{{ ' disabled' if blocked and not on }}
-    aria-label="{{ 'Switch off' if on else 'Switch on' }}"></button>
-</form></td>
+{{ toggle("/mode", "mode", "standby" if on else name, on, blocked) }}
 {% endif %}
 {% endmacro %}
 {# The state line under a mode's name: "Bridge is On", "Bridge is Off",
@@ -51,6 +55,36 @@
   </td>
   {{ switch("bridge", modes.bridge, bridge_block) }}
 </tr>
+{# Tailscale: its own row, switched like the bridge. The row does not say
+   how to connect: the box "Enter in qFT8 on the client" does, and it alone.
+   Which network a card that has joined is in is said here while that box's
+   Address row does not name the card in Tailscale (the switch off, or no
+   connection), so that a join that is not the owner's is seen. #}
+{% set ts_on, ts_green, ts_more = ts_row %}
+<tr class="mode" id="tailscale">
+  {{ status('active' if ts_green else 'inactive') }}
+  <td>
+    <div class="name">Tailscale</div>
+    <div class="state {{ 'on' if ts_on else 'off' }}">Tailscale is {{ 'On' if ts_on else 'Off' }}{% if ts_more %}<span class="more"> · {{ ts_more }}</span>{% endif %}</div>
+    <div class="hint">operate your radio from internet</div>
+    {% if ts_on and not ts.installed and not ts.fetch %}
+    <div class="hint">install it on the <a href="/tailscale">Tailscale page</a>.</div>
+    {% elif ts_on and ts.fetch in ("downloading", "checking", "installing") %}
+    <div class="hint">see the <a href="/tailscale">Tailscale page</a>.</div>
+    {% elif ts_on and not ts.joined %}
+    <div class="hint">join a Tailscale network on the <a href="/tailscale">Tailscale page</a>.</div>
+    {% endif %}
+    {% if ts.joined %}
+    {% if not ts_named %}
+    <div class="hint">{{ "in the Tailscale network " ~ ts.network if ts.network else "in a Tailscale network" }}</div>
+    {% endif %}
+    {% if ts.key_expiry not in ("", "off") %}
+    <div class="hint">key expiry is on{% if ts_on %}: see the <a href="/tailscale">Tailscale page</a>{% endif %}</div>
+    {% endif %}
+    {% endif %}
+  </td>
+  {{ toggle("/tailscale/switch", "to", "off" if ts_on else "on", ts_on, false) }}
+</tr>
 {# The emulator is hidden until it is built. #}
 {% if emulator_ready %}
 <tr class="mode" id="emulator">
@@ -74,6 +108,10 @@
 <div class="box">
   <h2>Enter in qFT8 on the client</h2>
   <div class="kv"><span>Address</span><span>{{ address }}</span></div>
+  {% if ts_way %}
+  <p class="note">qFT8 does not find the bridge by itself through Tailscale: type this {{ "name or address" if ts_named else "address" }}. The device with qFT8 must be in the same Tailscale network.</p>
+  {% endif %}
+  {% if wifi_line %}<div class="kv"><span>On the Wi-Fi</span><span>{{ wifi_line }}</span></div>{% endif %}
   <div class="kv"><span>Password</span>
     {% if password %}<span>{{ password }}</span>
     {% elif bridge.has_password %}<form method="post" action="/bridge-password">••••••••
@@ -87,7 +125,7 @@
   <div class="kv"><span>Baud</span><span>{{ radio.cat_baud }}</span></div>
   {% if model %}{% for note in model.notes %}<p class="note">{{ note }}</p>{% endfor %}{% endif %}
   {% else %}
-  <p class="note">qFT8 finds the bridge by its name on the same network. If it does not, type the address by hand. Then the password. In qFT8, choose your radio's type, its port and its sound device. The card passes every radio that is plugged in through to the client. Sound levels are on the <a href="/sound">Sound page</a>.</p>
+  <p class="note">{% if ts_way and not wifi_line %}Enter the password.{% else %}qFT8 finds the bridge by its name on the same network. If it does not, type the address by hand. Then the password.{% endif %} In qFT8, choose your radio's type, its port and its sound device. The card passes every radio that is plugged in through to the client. Sound levels are on the <a href="/sound">Sound page</a>.</p>
   {% endif %}
 
   <form method="post" action="/bridge-password">
@@ -111,50 +149,15 @@
     </label>
     <button class="btn small plain">Set name</button>
   </form>
-  <p class="note">1 to 32 letters, digits or -. Leave it empty for the card's own name ({{ bridge.name_own }}). The bridge restarts, and in qFT8 the bridge is then found under its new name. The card's address changes with it: &lt;name&gt;.local.</p>
+  <p class="note">1 to 32 letters, digits or -. Leave it empty for the card's own name ({{ bridge.name_own }}). The bridge restarts{% if not ts_way %}, and in qFT8 the bridge is then found under its new name. The card's address changes with it: &lt;name&gt;.local.{% elif not wifi_line %}. The card's name in Tailscale changes with it.{% else %}, and in qFT8 on the Wi-Fi the bridge is then found under its new name. The card's name changes with it, in Tailscale and on the Wi-Fi (&lt;name&gt;.local).{% endif %}</p>
 </div>
 
-{# Only on a card made from the image (card-state's ssh.offered): SSH is off
-   until a password is generated here, once. The password is drawn once, in
-   the answer to Generate; the card keeps only its hash. There is no second
-   Generate: these pages ask nobody who they are, so a forgotten password is
-   replaced only after a factory reset. #}
-{% if ssh.offered %}
-{# A password just made means SSH is on and the password generated, also when
-   the state could not be read again after it. #}
-{% set ssh_on = ssh.on or ssh_password %}
-{% set ssh_generated = ssh.generated or ssh_password %}
-<div class="box" id="ssh">
-  <h2>SSH login</h2>
-  {% if ssh_password %}
-  <p class="notice ok">SSH is on. Log in with <b>ssh {{ ssh.user }}@{{ ssh_address }}</b> and this password:</p>
-  <div class="kv"><span>SSH password</span><span>{{ ssh_password }}</span></div>
-  <p class="warning">It is shown only this once, and it cannot be generated again: write it down now. If it is lost, only a factory reset allows a new one.</p>
-  {% endif %}
-  <div class="kv"><span>SSH</span><span>{{ "on, for the login " ~ ssh.user if ssh_on else "off" }}</span></div>
-  <div class="row">
-    {% if not ssh_generated %}
-    <form method="post" action="/ssh"><input type="hidden" name="action" value="generate">
-      <button class="btn small plain">Generate</button></form>
-    {% elif not ssh_on %}
-    <form method="post" action="/ssh"><input type="hidden" name="action" value="on">
-      <button class="btn small plain">Switch SSH on</button></form>
-    {% endif %}
-    {% if ssh_on %}
-    <form method="post" action="/ssh"><input type="hidden" name="action" value="off">
-      <button class="btn small plain">Switch SSH off</button></form>
-    {% endif %}
-  </div>
-  {% if ssh_generated %}
-  <p class="note">The password was shown once, when it was generated. It cannot be shown or generated again: if it is forgotten, do a factory reset (below); after it SSH is off and a new password can be generated. "Switch SSH {{ "off" if ssh_on else "on" }}" keeps the password. sudo on the card asks for the same password.</p>
-  {% elif ssh_on %}
-  {# A card from an image up to 1.0-Beta2 whose login still has that image's
-     public password (card-state's default_login): said here, in the box. #}
-  <p class="note">{% if default_login_user == ssh.user %}The login {{ ssh.user }} still has the public password of the image this card was made from (raspberry). {% endif %}"Generate" makes a password of this card's own for the login {{ ssh.user }}; the one it has stops working. It is shown once and can be generated only once: after that, only a factory reset allows a new one.</p>
-  {% else %}
-  <p class="note">SSH is off: nobody can log in to the card, and you never need to: everything is on these pages. "Generate" switches SSH on and makes a password for the login {{ ssh.user }}. It is shown once and can be generated only once: after that, only a factory reset allows a new one.</p>
-  {% endif %}
-</div>
+{# SSH has its own page (the SSH tab). One thing of it stays here, so that it
+   is not hidden behind a tab: a card from an image up to 1.0-Beta2 whose login
+   still has that image's public password (card-state's default_login), with
+   SSH on and no password generated yet. #}
+{% if ssh.offered and ssh.on and not ssh.generated and default_login_user == ssh.user %}
+<p class="notice error">The login {{ ssh.user }} still has the public password of the image this card was made from (raspberry). Make one of this card's own on the <a href="/ssh">SSH page</a>.</p>
 {% endif %}
 
 <hr>

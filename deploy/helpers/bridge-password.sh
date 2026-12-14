@@ -100,8 +100,22 @@ cleanup() {
     kill -TERM "$once_pid" 2>/dev/null
     wait "$once_pid" 2>/dev/null
   fi
-  # write_atomic's temporary file (mktemp: six characters after the name).
-  rm -f -- "$envfile".??????
+  # What a cut-short write_secret or remove_secret leaves (mktemp: six
+  # characters after the name): its temporary file, the earlier file's
+  # second name, or the file set aside. Each is removed by card-lib's
+  # remove_secret (overwritten first; a link removed as a link; one that
+  # cannot be overwritten is said), but a name that is another name of the
+  # password in force (the rename had not happened) is only removed. Only
+  # what is still there afterwards (a directory) fails the action.
+  for f in "$envfile".??????; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    if [ "$f" -ef "$envfile" ]; then
+      rm -f -- "${f:?}"
+    else
+      remove_secret "$f"
+    fi
+    [ ! -e "$f" ] && [ ! -L "$f" ] || rc=1
+  done
   card_close || rc=1
   if [ "$was_active" = yes ]; then
     systemctl start qft8-bridge || { echo "bridge-password: the bridge could not be started again" >&2; rc=1; }
@@ -117,16 +131,21 @@ trap 'exit 129' HUP
 # while bridge-once starts one.
 if systemctl stop qft8-bridge && card_open; then
   if [ "$action" = set ]; then
-    # printf is built in: the password is on no command line. write_atomic's
-    # temporary file is made by mktemp, 0600 from the start.
-    printf 'QFT8_BRIDGE_PASSWORD=%s\n' "$pass" | write_atomic "$envfile" 0600 root:root || {
+    # printf is built in: the password is on no command line. write_secret's
+    # temporary file is made by mktemp, 0600 from the start, and the earlier
+    # password's file is overwritten before it is removed.
+    printf 'QFT8_BRIDGE_PASSWORD=%s\n' "$pass" | write_secret "$envfile" 0600 root:root || {
       echo "bridge-password: the password could not be saved" >&2
       rc=1
     }
   else
     had_own=no
     if [ -e "$envfile" ] || [ -L "$envfile" ]; then had_own=yes; fi
-    if rm -f -- "$envfile"; then
+    # The password set by hand: set aside, overwritten and removed
+    # (card-lib's remove_secret, which says one it could not overwrite); a
+    # link is removed as a link, a directory is left and said.
+    remove_secret "$envfile"
+    if [ ! -e "$envfile" ] && [ ! -L "$envfile" ]; then
       # The password qFT8 makes is the one in force only without one's own.
       # In the background, so that a signal is acted on at once.
       # It keeps the radio lock while it lives, even if this script is killed.

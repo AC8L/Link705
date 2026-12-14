@@ -31,7 +31,7 @@
 # boot and Raspberry Pi Imager's settings (user, SSH key, Wi-Fi, country) can
 # do their work; link705-firstboot then makes the card read-only and restarts
 # it (image/link705-firstboot.sh). SSH is off and its login, pi, has no
-# password until one is generated on the card's Main page, unless a login is
+# password until one is generated on the card's SSH page, unless a login is
 # set in Imager (see link705-firstboot.sh; Imager 2 offers no customisation
 # for an image picked with "Use custom"). The image contains no qFT8: qFT8 is
 # installed from the card's qFT8 page.
@@ -230,7 +230,7 @@ install -m 644 "$here/link705-net-wifi.conf" "$mnt/etc/systemd/system/link705-ne
 
 say "login: user pi, no password, SSH off"
 # The image's login is pi, with no password and SSH off (README, "Logging
-# in"): "Generate" on the card's Main page makes a password, once, and
+# in"): "Generate" on the card's SSH page makes a password, once, and
 # switches SSH on (deploy/helpers/ssh-login.sh). Raspberry Pi OS's cloud-init
 # makes pi its default user with the password locked, and it stays locked;
 # the first boot (link705-firstboot.sh) tells the pages that this login is

@@ -130,6 +130,12 @@ want usr/local/sbin/remount 755 "$repo/deploy/remount.sh"
 for f in "$repo"/deploy/radios/*; do want "$share/radios/$(basename "$f")" 644 "$f"; done
 want "$share/qft8.sha256" 644 "$repo/deploy/qft8.sha256"
 want "$share/qft8.version" 644 "$repo/deploy/qft8.version"
+# Tailscale's pins, and its three helpers (installed without .sh).
+want "$share/tailscale.sha256" 644 "$repo/deploy/tailscale.sha256"
+want "$share/tailscale.version" 644 "$repo/deploy/tailscale.version"
+want "$lib/tailscale" 755 "$repo/deploy/helpers/tailscale.sh"
+want "$lib/tailscale-bind" 755 "$repo/deploy/helpers/tailscale-bind.sh"
+want "$lib/tailscale-watch" 755 "$repo/deploy/helpers/tailscale-watch.sh"
 want "$share/readonly-extras.conf" 644 "$repo/deploy/readonly-extras.conf"
 want "$share/readonly-units.conf" 644 "$repo/deploy/readonly-units.conf"
 # The factory copies of the two settings files, for the factory reset.
@@ -146,9 +152,12 @@ done || exit 1
 (cd "$repo/web/link705web" && find . -type d ! -name __pycache__ ! -name .pytest_cache) | while IFS= read -r d; do
   want "opt/link705/web/link705web/${d#./}" 755
 done || exit 1
-for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults; do
+for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults \
+  link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch; do
   want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
 done
+# Tailscale is not removed from the pages: its removal unit is not installed.
+[ ! -e "$root/etc/systemd/system/link705-tailscale-remove.service" ] || fail "table: Tailscale's removal unit is installed"
 # The card's default sound levels when a USB sound device appears: the udev
 # rule that starts link705-sound-defaults.service.
 want etc/udev/rules.d/90-link705-sound-defaults.rules 644 "$repo/deploy/link705-sound-defaults.rules"
@@ -246,13 +255,32 @@ ok "resolv.conf: the plain file is kept as resolv.conf.link705-orig and becomes 
 
 # --- the sudo rule ---
 rules=$(grep -v -E '^[[:space:]]*(#|$)' "$root/etc/sudoers.d/link705-web.unchecked")
-[ "$(printf '%s\n' "$rules" | wc -l | tr -d ' ')" = 10 ] || fail "sudo: not ten rules: $rules"
-printf '%s\n' "$rules" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
-  fail "sudo: a line of another form: $(printf '%s\n' "$rules" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
-names=$(printf '%s\n' "$rules" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
+ts_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale'
+# Tailscale's helper is the one with arguments fixed here, each verb the pages
+# use and no other: "tailscale reset" alone frees SSH from its lock.
+ts_rules=$(printf '%s\n' "$rules" | grep -E '/tailscale( |$)')
+ts_want=$(for v in on off connect check start-install; do echo "$ts_prefix $v"; done)
+[ "$ts_rules" = "$ts_want" ] || fail "sudo: the helper's lines are not exactly the five verbs: $ts_rules"
+printf '%s\n' "$rules" | grep -q -x "$ts_prefix" && fail "sudo: a line names the tailscale helper with no argument"
+for v in reset save lock-ssh ssh-filter filter up restore set-name install remove start-remove update; do
+  printf '%s\n' "$rules" | grep -q -E "/tailscale $v( |\$)" && fail "sudo: a line names tailscale $v"
+done
+others=$(printf '%s\n' "$rules" | grep -v -E '/tailscale( |$)')
+[ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 10 ] || fail "sudo: not ten other rules: $others"
+printf '%s\n' "$others" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
+  fail "sudo: a line of another form: $(printf '%s\n' "$others" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
+names=$(printf '%s\n' "$others" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
 [ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login wifi " ] || fail "sudo: helpers named: $names"
-for n in $names; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
-ok "the sudo rule: ten lines of the one form (factory-reset, bridge-name and ssh-login among them), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+for n in $names tailscale; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
+# The real visudo, if the machine has one (the fake is first on PATH).
+real_visudo=$(PATH=${PATH#"$tmp/bin:"} command -v visudo 2>/dev/null || true)
+if [ -n "$real_visudo" ]; then
+  "$real_visudo" -cf "$repo/deploy/link705-web.sudoers" >/dev/null 2>&1 || fail "sudo: visudo refuses the file: $("$real_visudo" -cf "$repo/deploy/link705-web.sudoers" 2>&1)"
+  ok "visudo -cf passes the sudoers file"
+else
+  echo "skip - visudo is not on this machine: the sudoers file was not checked with it"
+fi
+ok "the sudo rule: ten lines of the one form and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
 
 # --- nothing that changes a running system ---
 grep -q -E '^(apt-get|dpkg-query|useradd|usermod|groupadd|loginctl|visudo|systemctl|systemd-tmpfiles|nmcli|findmnt|mount|umount|amixer|alsactl|chown|pkill|udevadm) ' "$tmp/calls" &&
@@ -492,7 +520,7 @@ install "$rootnc"
 ok "without a timesync clock file none is made, though fstab is changed"
 fb="$here/../image/link705-firstboot.sh"
 mv_line=$(grep -n -F 'mv -f "$fstab.link705-new" "$fstab"' "$fb" | cut -d: -f1)
-touch_line=$(grep -n -F 'touch /var/lib/systemd/timesync/clock' "$fb" | cut -d: -f1)
+touch_line=$(grep -n -F 'touch "$R/var/lib/systemd/timesync/clock"' "$fb" | cut -d: -f1)
 [ -n "$mv_line" ] && [ -n "$touch_line" ] && [ "$touch_line" -gt "$mv_line" ] || fail "first boot: the clock is not touched after the fstab is written"
 ok "the image's first boot touches the timesync clock file after it writes fstab"
 
@@ -699,11 +727,11 @@ grep -q -x 'useradd --system --no-create-home --home-dir /nonexistent --shell /u
 grep -q -x 'usermod -G  link705web' "$tmp/calls" || fail "system: link705web's supplementary groups not emptied: $(calls)"
 grep -E '^usermod ' "$tmp/calls" | grep 'link705web' | grep -v -q -x 'usermod -G  link705web' && fail "system: link705web given a group: $(grep link705web "$tmp/calls")"
 grep -q -x "python3 -m compileall -q $sys/opt/link705/web" "$tmp/calls" || fail "system: the web program was not compiled: $(calls)"
-for p in dnsmasq-base curl avahi-daemon; do
+for p in dnsmasq-base curl avahi-daemon nftables; do
   grep -q -x "dpkg-query -W -f=\${Status} $p" "$tmp/calls" || fail "system: $p is not in the package list: $(grep '^dpkg-query' "$tmp/calls")"
   grep '^apt-get install' "$tmp/calls" | grep -q " $p\( \|$\)" || fail "system: $p not installed: $(grep '^apt-get' "$tmp/calls")"
 done
-ok "the pages and the network choice are enabled, the qFT8 download is not (and is disabled if an earlier install enabled it), no download is started, no mode is touched, link705web has no supplementary groups, the pages are compiled; dnsmasq-base, curl and avahi-daemon are installed"
+ok "the pages and the network choice are enabled, the qFT8 download is not (and is disabled if an earlier install enabled it), no download is started, no mode is touched, link705web has no supplementary groups, the pages are compiled; dnsmasq-base, curl, avahi-daemon and nftables are installed"
 
 # A card where the disable fails (an older systemd, a unit it does not know): never fatal.
 fresh_sys
@@ -714,6 +742,68 @@ cp "$tmp/systemctl.saved" "$tmp/bin/systemctl"
 [ "$rc" -eq 0 ] || fail "disable fails: exit $rc: $(cat "$tmp/err")"
 grep -q -x 'systemctl disable link705-qft8-fetch.service' "$tmp/calls" || fail "disable fails: not tried: $(calls)"
 ok "a disable of the qFT8 download that fails does not stop the install"
+
+# Tailscale: four units installed, none enabled, started or stopped; SSH
+# untouched. A fresh card has neither of SSH's files.
+fresh_sys
+full
+[ "$rc" -eq 0 ] || fail "tailscale fresh: exit $rc: $(cat "$tmp/err")"
+for u in link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch; do
+  [ -f "$sys/etc/systemd/system/$u.service" ] || fail "tailscale fresh: $u.service is not installed"
+done
+[ ! -e "$sys/etc/systemd/system/link705-tailscale-remove.service" ] || fail "tailscale fresh: the removal unit is installed"
+grep -E '^(systemctl|pkill|kill|ssh|sshd|sysctl) ' "$tmp/calls" | grep -q -i -E 'tailscale|ssh' && fail "tailscale fresh: a command names a Tailscale unit or SSH (enable, start, stop, restart, disable): $(grep -E '^(systemctl|pkill|kill|ssh|sshd|sysctl) ' "$tmp/calls" | tr '\n' '|')"
+[ ! -e "$sys/etc/ssh" ] || fail "tailscale fresh: something of SSH was written: $(find "$sys/etc/ssh")"
+[ ! -e "$sys/etc/sysctl.d" ] || fail "tailscale fresh: a sysctl file was written: $(find "$sys/etc/sysctl.d")"
+[ ! -e "$sys/etc/link705/tailscale" ] && [ ! -e "$sys/etc/link705/tailscale.state" ] || fail "tailscale fresh: the switch or the sign-in was written"
+ok "a fresh card: the four Tailscale units are installed (no removal unit), none enabled, started or stopped (no systemctl names Tailscale or SSH), no switch, nothing of SSH or sysctl written"
+
+# A card of an earlier build has Tailscale's removal unit: the update takes
+# it away, and the live part's daemon-reload tells systemd. A files-only run
+# takes it away too.
+fresh_sys
+mkdir -p "$sys/etc/systemd/system"
+printf '[Service]\nExecStart=/usr/local/lib/link705/tailscale remove\n' > "$sys/etc/systemd/system/link705-tailscale-remove.service"
+full
+[ "$rc" -eq 0 ] || fail "old removal unit: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$sys/etc/systemd/system/link705-tailscale-remove.service" ] || fail "old removal unit: still there"
+grep -q -x 'systemctl daemon-reload' "$tmp/calls" || fail "old removal unit: no daemon-reload: $(calls)"
+oldroot="$tmp/old-root"; fresh "$oldroot"; mkdir -p "$oldroot/etc/systemd/system"
+printf '[Service]\n' > "$oldroot/etc/systemd/system/link705-tailscale-remove.service"
+install "$oldroot"
+[ "$rc" -eq 0 ] || fail "old removal unit, files only: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$oldroot/etc/systemd/system/link705-tailscale-remove.service" ] || fail "old removal unit, files only: still there"
+rm -rf "$oldroot"
+ok "an update of a card that has Tailscale's removal unit from an earlier build removes it, then daemon-reload; a files-only run removes it too"
+
+# An update of a card that has joined and is switched on: the switch, the
+# sign-in and both of SSH's files stay byte for byte (and the units' running
+# state is not asked about at all: no command names Tailscale).
+fresh_sys
+mkdir -p "$sys/etc/link705" "$sys/etc/ssh/sshd_config.d" "$sys/etc/sysctl.d" "$sys/etc/systemd/system/multi-user.target.wants"
+printf 'on\n' > "$sys/etc/link705/tailscale"; chmod 644 "$sys/etc/link705/tailscale"
+printf 'sign-in\n' > "$sys/etc/link705/tailscale.state"; chmod 600 "$sys/etc/link705/tailscale.state"
+printf 'example.ts.net\n' > "$sys/etc/link705/tailscale.network"
+printf '# link705\nListenAddress 100.101.102.103\n' > "$sys/etc/ssh/sshd_config.d/10-link705-listen.conf"
+printf 'net.ipv4.ip_nonlocal_bind = 1\n' > "$sys/etc/sysctl.d/90-link705-nonlocal-bind.conf"
+ln -s /etc/systemd/system/link705-tailscaled.service "$sys/etc/systemd/system/multi-user.target.wants/link705-tailscaled.service"
+ln -s /etc/systemd/system/link705-tailscale-watch.service "$sys/etc/systemd/system/multi-user.target.wants/link705-tailscale-watch.service"
+chmod 644 "$sys/etc/ssh/sshd_config.d/10-link705-listen.conf" "$sys/etc/sysctl.d/90-link705-nonlocal-bind.conf"
+# SSH's two drop-ins (Task 15) stay too.
+for d in ssh.service.d ssh.socket.d; do
+  mkdir -p "$sys/etc/systemd/system/$d"
+  printf '# link705\nExecStartPre=/usr/local/lib/link705/tailscale ssh-filter\n' > "$sys/etc/systemd/system/$d/10-link705-tailscale.conf"
+  chmod 644 "$sys/etc/systemd/system/$d/10-link705-tailscale.conf"
+done
+joined_before=$(listing "$sys/etc/ssh"; listing "$sys/etc/sysctl.d"; listing "$sys/etc/systemd/system/multi-user.target.wants"; ls -l "$sys/etc/systemd/system/multi-user.target.wants"; listing "$sys/etc/link705" | grep tailscale
+  listing "$sys/etc/systemd/system/ssh.service.d"; listing "$sys/etc/systemd/system/ssh.socket.d")
+full
+[ "$rc" -eq 0 ] || fail "tailscale joined: exit $rc: $(cat "$tmp/err")"
+joined_after=$(listing "$sys/etc/ssh"; listing "$sys/etc/sysctl.d"; listing "$sys/etc/systemd/system/multi-user.target.wants"; ls -l "$sys/etc/systemd/system/multi-user.target.wants"; listing "$sys/etc/link705" | grep tailscale
+  listing "$sys/etc/systemd/system/ssh.service.d"; listing "$sys/etc/systemd/system/ssh.socket.d")
+[ "$joined_before" = "$joined_after" ] || fail "tailscale joined: SSH's files, the enabled links, the switch or the sign-in changed: $(diff <(echo "$joined_before") <(echo "$joined_after"))"
+grep -E '^(systemctl|pkill|kill|ssh|sshd|sysctl) ' "$tmp/calls" | grep -q -i -E 'tailscale|ssh' && fail "tailscale joined: a command names Tailscale or SSH (the update stopped, restarted or disabled it): $(grep -E '^(systemctl|pkill|kill|ssh|sshd|sysctl) ' "$tmp/calls" | tr '\n' '|')"
+ok "an update of a joined card that is switched on: both of SSH's files, SSH's two drop-ins, the switch, the sign-in and the enabled links as they were, and no systemctl, pkill or kill names Tailscale or SSH"
 fresh_sys
 full
 

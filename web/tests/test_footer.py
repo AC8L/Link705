@@ -86,7 +86,7 @@ def test_the_repositorys_version_passes_the_programs_check():
     from link705web.app import CARD_VERSION_RE
     first = (REPO / "VERSION").read_bytes().split(b"\n")[0].decode("ascii")
     assert CARD_VERSION_RE.fullmatch(first), first
-    assert first == "1.0"
+    assert first == "1.1"
 
 
 def test_the_callsign_and_year_are_constants_of_the_program():

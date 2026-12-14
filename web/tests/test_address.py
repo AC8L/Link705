@@ -3,6 +3,7 @@ answers to from the state, and every text that tells someone where to open
 the pages names that address (or 10.42.0.1 on the card's own network), never
 an address the card does not answer to."""
 import html
+import re
 
 import pytest
 
@@ -196,3 +197,157 @@ def test_a_rename_whose_address_could_not_change_says_so_on_the_new_name_page(cl
     text = page(client.post("/bridge-name", data={"name": "Shack-2"}))
     assert "<h2>The bridge has a new name</h2>" in text
     assert "the card's address could not be changed now; it follows at the next start" in text
+
+
+# --- Through Tailscale ---
+
+def address_row(text):
+    m = re.search(r'<div class="kv"><span>Address</span><span>(.*?)</span></div>(.*?)<div class="kv">', text, re.S)
+    assert m
+    return m.group(1), m.group(2)
+
+
+NOTE = ("qFT8 does not find the bridge by itself through Tailscale: type this address. "
+        "The device with qFT8 must be in the same Tailscale network.")
+NAME_NOTE = ("qFT8 does not find the bridge by itself through Tailscale: type this name or address. "
+             "The device with qFT8 must be in the same Tailscale network.")
+
+
+def test_address_is_the_tailscale_one_when_bound(client, card):
+    card.state_value["tailscale"].update(switch=True, bridge_bind="100.101.102.103", in_force=True)
+    addr, after = address_row(page(client.get("/")))
+    assert addr == "100.101.102.103"
+    assert "tx-500mp.local" not in addr and "10.42.0.1" not in addr
+    assert NOTE in after
+
+
+def test_address_unchanged_when_bridge_bind_is_all(client, card):
+    for bind in ("all", ""):
+        card.state_value["tailscale"].update(switch=True, bridge_bind=bind)
+        addr, after = address_row(page(client.get("/")))
+        assert addr == "tx-500mp.local or 10.42.0.1", bind
+        assert "Tailscale" not in after
+
+
+@pytest.mark.parametrize("bind", ["192.168.1.5", "100.128.0.1", "100.63.0.1", "<b>x</b>", "fd7a::1", "100.064.0.1"])
+def test_an_address_that_is_not_a_tailscale_one_is_never_shown_as_one(client, card, bind):
+    card.state_value["tailscale"].update(switch=True, bridge_bind=bind)
+    addr, after = address_row(page(client.get("/")))
+    assert addr == "tx-500mp.local or 10.42.0.1" and "Tailscale" not in after
+
+
+# --- Tailscale in force: the Tailscale way in, whatever the bridge does ---
+
+def in_force(card, bridge="inactive", **kw):
+    card.state_value["modes"]["bridge"] = bridge
+    fields = dict(switch=True, installed=True, joined=True, state="connected", in_force=True,
+                  address="100.101.102.103", dns_name="link705.example.ts.net", bridge_bind="")
+    card.state_value["tailscale"].update({**fields, **kw})
+
+
+def way_row(text):
+    """The Address row's value, and what follows it up to the Password row."""
+    m = re.search(r'<div class="kv"><span>Address</span><span>(.*?)</span></div>(.*?)<div class="kv"><span>Password',
+                  text, re.S)
+    assert m
+    return m.group(1), m.group(2)
+
+
+def wifi_row(text):
+    m = re.search(r'<div class="kv"><span>On the Wi-Fi</span><span>(.*?)</span></div>', text, re.S)
+    return m.group(1) if m else None
+
+
+def test_in_force_with_the_bridge_off_is_the_full_name_or_the_address(client, card):
+    in_force(card)
+    text = page(client.get("/"))
+    addr, after = way_row(text)
+    assert addr == "link705.example.ts.net or 100.101.102.103"
+    assert "tx-500mp.local" not in addr and "10.42.0.1" not in addr
+    assert NAME_NOTE in after and NOTE not in after
+    assert wifi_row(text) is None
+
+
+def test_in_force_and_bound_is_the_same(client, card):
+    in_force(card, bridge="active", bridge_bind="100.101.102.103")
+    text = page(client.get("/"))
+    addr, after = way_row(text)
+    assert addr == "link705.example.ts.net or 100.101.102.103"
+    assert NAME_NOTE in after
+    assert wifi_row(text) is None
+
+
+def test_in_force_without_a_full_name_is_the_address_alone(client, card):
+    for kw in ({"dns_name": ""}, {"dns_name": 5}, {"dns_name": None}):
+        in_force(card, **kw)
+        text = page(client.get("/"))
+        addr, after = way_row(text)
+        assert addr == "100.101.102.103", kw
+        assert NOTE in after and NAME_NOTE not in after
+
+
+@pytest.mark.parametrize("bind", ["all", "", "192.168.1.5"])
+def test_in_force_with_the_bridge_running_unbound_adds_the_wifi_row(client, card, bind):
+    in_force(card, bridge="active", bridge_bind=bind)
+    text = page(client.get("/"))
+    addr, after = way_row(text)
+    assert addr == "link705.example.ts.net or 100.101.102.103"
+    assert NAME_NOTE in after                                    # under the Address row
+    assert wifi_row(text) == "tx-500mp.local or 10.42.0.1"
+    # The note speaks of the Address row: right under it, before the row "On the Wi-Fi".
+    assert (text.index("<span>Address</span>") < text.index(NAME_NOTE) < text.index("<span>On the Wi-Fi</span>")
+            < text.index("<span>Password</span>"))
+
+
+def test_not_in_force_is_the_row_of_today_and_no_note(client, card):
+    in_force(card, bridge="active", in_force=False, bridge_bind="all")
+    text = page(client.get("/"))
+    addr, after = way_row(text)
+    assert addr == "tx-500mp.local or 10.42.0.1"
+    assert "Tailscale" not in after and wifi_row(text) is None
+
+
+def test_a_bound_address_while_not_in_force_is_that_address_alone(client, card):
+    in_force(card, bridge="active", in_force=False, bridge_bind="100.101.102.103")
+    text = page(client.get("/"))
+    addr, after = way_row(text)
+    assert addr == "100.101.102.103" and NOTE in after and wifi_row(text) is None
+
+
+@pytest.mark.parametrize("address", ["192.168.1.5", "100.128.0.1", "<b>x</b>", "", None, 5])
+def test_in_force_with_an_address_that_is_not_a_tailscale_one_is_the_row_of_today(client, card, address):
+    in_force(card, address=address)
+    text = page(client.get("/"))
+    addr, after = way_row(text)
+    assert addr == "tx-500mp.local or 10.42.0.1"
+    assert "<b>" not in text and "Tailscale" not in after and wifi_row(text) is None
+
+
+@pytest.mark.parametrize("value", ["<script>x</script>", "link 705.example.ts.net", "<b>.example.ts.net", "l\u00efnk705.example.ts.net",
+                                 "link705", "-x.example.ts.net", "a" * 64 + ".example.ts.net", "x..example.ts.net"])
+def test_a_full_name_that_is_not_a_dns_name_does_not_arrive(client, card, value):
+    in_force(card, dns_name=value)
+    text = client.get("/").get_data(as_text=True)              # as sent, not unescaped
+    addr, after = way_row(text)
+    assert "script" not in text and "705.example" not in text
+    assert addr == "100.101.102.103"
+    assert NOTE in after and NAME_NOTE not in after
+
+
+
+def test_the_wifi_row_skips_a_tailscale_address(client, card):
+    in_force(card, bridge="active", bridge_bind="all")
+    card.state_value["hosts"] = ["tx-500mp.local", "100.101.102.103", "192.168.1.249"]
+    assert wifi_row(page(client.get("/"))) == "tx-500mp.local or 192.168.1.249"
+    card.state_value["hosts"] = ["tx-500mp.local", "100.101.102.103"]
+    assert wifi_row(page(client.get("/"))) == "tx-500mp.local"
+    card.state_value["network"]["mdns"] = None
+    card.state_value["hosts"] = ["100.101.102.103", "fd7a:115c:a1e0::1"]
+    assert wifi_row(page(client.get("/"))) is None
+
+
+def test_without_tailscale_a_100_64_address_is_still_the_cards_address(client, card):
+    """local_line of a card without Tailscale is as before."""
+    card.state_value["hosts"] = ["tx-500mp.local", "100.101.102.103", "192.168.1.249"]
+    addr, _ = address_row(page(client.get("/")))
+    assert addr == "tx-500mp.local or 100.101.102.103"

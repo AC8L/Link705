@@ -13,12 +13,21 @@ CSS = (Path(__file__).resolve().parent.parent / "link705web" / "static" / "style
 
 TITLE = "Reset the card to its factory state?"
 TEXT = ('This deletes qFT8, the bridge password, every saved Wi-Fi network, the sound levels and all '
-        'settings. The card then restarts as its own network "Link-705" with the password "abcdefgh", '
+        'settings. Tailscale is switched off, signed out when the card has internet, and removed, and SSH is no longer tied to it. '
+        "On a card flashed from the image, SSH is switched off, the login's password, its own files and SSH keys and any sudo rules "
+        "added by hand are removed, and the card gets new SSH host keys: a computer that logged in to it before will warn that the "
+        "host changed, as after a flash. "
+        'The card then restarts as its own network "Link-705" with the password "abcdefgh", '
         "as a freshly made card does. It cannot be undone.")
 HINT = "Type RESET, in capital letters, to confirm."
 RESETTING = ('In about a minute it comes up as its own network "Link-705" with the password "abcdefgh". '
              "Join it and open http://10.42.0.1.")
+NO_SIGN_OUT = "could not sign out: remove this card in Tailscale's console"
+SIGN_OUT_SAID = "The card could not sign out of Tailscale: remove it from your network in Tailscale's console."
 BUSY = "factory-reset: another action is in progress; try again in a moment\n"
+UNUSED = "factory-reset: unused space not dropped: old contents may still be found on the SD card with tools"
+FREE_SPACE_SAID = ("The card could not clear its unused space: before giving the card to someone else, "
+                   "flash it again.")
 
 
 def page(r):
@@ -63,6 +72,71 @@ def test_reset_with_the_word_runs_the_helper_and_answers_before_the_restart(clie
     text = text_of(r)
     assert "<h2>The card is resetting</h2>" in text
     assert "<p>%s</p>" % RESETTING in text
+
+
+def test_a_card_that_could_not_sign_out_says_so_after_the_restart_words(client, card):
+    card.results["factory_reset"] = Result(
+        True, "factory-reset: qFT8 removed\n%s\nfactory-reset: done; the card restarts as Link-705\n" % NO_SIGN_OUT, "")
+    text = text_of(client.post("/factory-reset", data={"confirm": "yes", "word": "RESET"}))
+    assert "<p>%s %s</p>" % (RESETTING, SIGN_OUT_SAID) in text
+    assert NO_SIGN_OUT not in text                       # the helper's own line is never drawn
+
+
+def test_a_step_that_failed_and_a_card_that_could_not_sign_out_say_both(client, card):
+    card.results["factory_reset"] = Result(
+        False, "", "%s\nfactory-reset: failed: Tailscale was not removed completely\n"
+                   "factory-reset: finished with 1 step failed; the card restarts\n" % NO_SIGN_OUT)
+    text = text_of(client.post("/factory-reset", data={"confirm": "yes", "word": "RESET"}))
+    assert ("%s Not every step went through: factory-reset: finished with 1 step failed; the card restarts"
+            " %s" % (RESETTING, SIGN_OUT_SAID)) in text
+    assert NO_SIGN_OUT not in text
+
+
+def test_a_card_that_could_not_drop_its_unused_space_says_to_flash_it(client, card):
+    card.results["factory_reset"] = Result(
+        True, "factory-reset: qFT8 removed\nfactory-reset: done; the card restarts as Link-705\n", UNUSED + "\n")
+    text = text_of(client.post("/factory-reset", data={"confirm": "yes", "word": "RESET"}))
+    assert "<p>%s %s</p>" % (RESETTING, FREE_SPACE_SAID) in text
+    assert UNUSED not in text                            # the helper's own line is never drawn
+
+
+def test_no_sign_out_and_no_unused_space_dropped_say_both(client, card):
+    card.results["factory_reset"] = Result(
+        True, "%s\nfactory-reset: done; the card restarts as Link-705\n" % NO_SIGN_OUT, UNUSED + "\n")
+    text = text_of(client.post("/factory-reset", data={"confirm": "yes", "word": "RESET"}))
+    assert "<p>%s %s %s</p>" % (RESETTING, SIGN_OUT_SAID, FREE_SPACE_SAID) in text
+
+
+def test_a_step_that_failed_and_no_unused_space_dropped_say_both(client, card):
+    card.results["factory_reset"] = Result(
+        False, "", "factory-reset: failed: Tailscale was not removed completely\n%s\n"
+                   "factory-reset: finished with 1 step failed; the card restarts\n" % UNUSED)
+    text = text_of(client.post("/factory-reset", data={"confirm": "yes", "word": "RESET"}))
+    assert ("%s Not every step went through: factory-reset: finished with 1 step failed; the card restarts"
+            " %s" % (RESETTING, FREE_SPACE_SAID)) in text
+    assert UNUSED not in text
+
+
+@pytest.mark.parametrize("out, err", [
+    ("factory-reset: the card's unused space was dropped\nfactory-reset: done; the card restarts as Link-705\n", ""),
+    ("", "x " + UNUSED + "\n"),                                   # not the line: another text
+    ("", "factory-reset: unused space not dropped\n"),
+])
+def test_without_the_unused_space_line_the_answer_is_as_before(client, card, out, err):
+    card.results["factory_reset"] = Result(True, out, err)
+    text = text_of(client.post("/factory-reset", data={"confirm": "yes", "word": "RESET"}))
+    assert "<p>%s</p>" % RESETTING in text and "unused space" not in text
+
+
+@pytest.mark.parametrize("out, err", [
+    ("signed out of Tailscale\nfactory-reset: done; the card restarts as Link-705\n", ""),
+    ("x\n" + NO_SIGN_OUT + " (more)\n", ""),                      # not the line: another text
+    ("could not sign out\n", ""),
+])
+def test_without_that_line_the_answer_is_as_before(client, card, out, err):
+    card.results["factory_reset"] = Result(True, out, err)
+    text = text_of(client.post("/factory-reset", data={"confirm": "yes", "word": "RESET"}))
+    assert "<p>%s</p>" % RESETTING in text and "sign out of Tailscale" not in text
 
 
 @pytest.mark.parametrize("data", [

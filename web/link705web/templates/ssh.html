@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{# The SSH page: there on a card made from the image (card-state's
+   ssh.offered) and on any card that has joined Tailscale (the lock). On a card
+   made from the image SSH is off until a password is generated here, once.
+   The password is drawn once, in the answer to Generate; the card keeps only
+   its hash. There is no second Generate: these pages ask nobody who they
+   are, so a forgotten password is replaced only after a factory reset. #}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+
+{% if ssh.offered or ssh_locked %}
+{# A password just made means SSH is on and the password generated, also when
+   the state could not be read again after it. #}
+{% set ssh_on = ssh.on or ssh_password %}
+{% set ssh_generated = ssh.generated or ssh_password %}
+<div class="box first" id="ssh">
+  <h2>SSH login</h2>
+  {# The lock is the card's own, tied to the join (see the Tailscale page); it
+     holds on a card whose SSH is its owner's too, and with the switch off. #}
+  {% if ssh_locked %}
+  <p>This card has joined Tailscale: SSH answers only at its Tailscale address, {{ ssh_locked }}, and only while Tailscale is connected. Only a factory reset changes that.</p>
+  {% endif %}
+  {# With Tailscale switched off a joined card's SSH is stopped and cannot
+     start (Task 22): no row, no button, no note. #}
+  {% if ssh_stopped %}
+  <p class="notice wait">Tailscale is switched off: SSH is stopped. It starts again when Tailscale is switched on (Main page).</p>
+  {% elif ssh.offered %}
+  {% if ssh_password %}
+  <p class="notice ok">SSH is on. Log in with <b>ssh {{ ssh.user }}@{{ ssh_address }}</b> and this password:</p>
+  <div class="kv"><span>SSH password</span><span>{{ ssh_password }}</span></div>
+  <p class="warning">It is shown only this once, and it cannot be generated again: write it down now. If it is lost, only a factory reset allows a new one.</p>
+  {% endif %}
+  <div class="kv"><span>SSH</span><span>{{ "on, for the login " ~ ssh.user if ssh_on else "off" }}</span></div>
+  <div class="row">
+    {% if not ssh_generated %}
+    <form method="post" action="/ssh"><input type="hidden" name="action" value="generate">
+      <button class="btn small plain">Generate</button></form>
+    {% elif not ssh_on %}
+    <form method="post" action="/ssh"><input type="hidden" name="action" value="on">
+      <button class="btn small plain">Switch SSH on</button></form>
+    {% endif %}
+    {% if ssh_on %}
+    <form method="post" action="/ssh"><input type="hidden" name="action" value="off">
+      <button class="btn small plain">Switch SSH off</button></form>
+    {% endif %}
+  </div>
+  {% if ssh_generated %}
+  <p class="note">The password was shown once, when it was generated. It cannot be shown or generated again: if it is forgotten, do a factory reset (Main page); after it SSH is off and a new password can be generated. "Switch SSH {{ "off" if ssh_on else "on" }}" keeps the password. sudo on the card asks for the same password.</p>
+  {% elif ssh_on %}
+  {# A card from an image up to 1.0-Beta2 whose login still has that image's
+     public password (card-state's default_login): said here, in the box, and
+     in one line on the Main page. #}
+  <p class="note">{% if default_login_user == ssh.user %}The login {{ ssh.user }} still has the public password of the image this card was made from (raspberry). {% endif %}"Generate" makes a password of this card's own for the login {{ ssh.user }}; the one it has stops working. It is shown once and can be generated only once: after that, only a factory reset allows a new one.</p>
+  {% else %}
+  <p class="note">SSH is off: nobody can log in to the card, and you never need to: everything is on these pages. "Generate" switches SSH on and makes a password for the login {{ ssh.user }}. It is shown once and can be generated only once: after that, only a factory reset allows a new one.</p>
+  {% endif %}
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

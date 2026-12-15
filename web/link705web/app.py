@@ -584,6 +584,9 @@ def sound_devices(result):
             # on this card, which keeps it off: nothing of it is shown or sent.
             if c["monitor"]:
                 c["playback"] = c["playback_switch"] = None
+        # The Digirig Zero hat (a sound card on the Pi's header): its rows
+        # are Radio A and Radio B, and the page says what its levels mean.
+        d["hat"] = d.get("hat") is True
         d["rows"] = [(i, c) for i, c in enumerate(d["controls"])
                      if any(c[k] is not None for k, _, _ in SOUND_PARTS)]
     return data

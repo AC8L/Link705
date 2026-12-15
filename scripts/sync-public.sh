@@ -17,7 +17,9 @@
 #
 # Before anything is copied, the files are checked for things that must never
 # be published: this repository's commit e-mail address, private keys,
-# captures and recordings. Any find stops the sync with nothing copied.
+# captures and recordings, and pictures that carry where, when or with what
+# they were taken (scripts/image-metadata.py). Any find stops the sync with
+# nothing copied.
 #
 # Without --commit the changes are left staged in PUBLIC_DIR to look at. With
 # --commit they are committed ("Sync from private <sha>"), with --push also
@@ -89,6 +91,9 @@ bad=$(cd "$tmp" && {
   grep -r -I -l -E -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' . || true
   find . -type f \( -name '*.pcap' -o -name '*.pcapng' -o -name '*.wav' -o -name 'nmea*.log' \
     -o -name '*.env' -o -name 'id_*' -o -name '*.nmconnection' \) -print
+  find . -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' \
+    -o -iname '*.webp' -o -iname '*.tif' -o -iname '*.tiff' -o -iname '*.heic' -o -iname '*.heif' \
+    -o -iname '*.dng' \) -print0 | xargs -0 python3 -I "$priv/scripts/image-metadata.py" || true
 } | sort -u)
 [ -z "$bad" ] || die "refused, nothing copied: these must not be published:
 $bad"

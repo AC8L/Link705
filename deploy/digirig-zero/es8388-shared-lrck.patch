@@ -1,0 +1,37 @@
+--- es8328.c
++++ es8328.c
+@@ -11,6 +11,7 @@
+ #include <linux/delay.h>
+ #include <linux/module.h>
+ #include <linux/pm.h>
++#include <linux/property.h>
+ #include <linux/regmap.h>
+ #include <linux/slab.h>
+ #include <linux/regulator/consumer.h>
+@@ -22,6 +23,10 @@
+ #include <sound/tlv.h>
+ #include "es8328.h"
+ 
++/* ES8388 register 0x2b: ADC and DAC share one LRCK, taken from the ADC side */
++#define ES8388_DACCONTROL21_SLRCK	BIT(7)
++#define ES8388_DACCONTROL21_LRCK_SEL	BIT(6)
++
+ static const unsigned int rates_12288[] = {
+ 	8000, 12000, 16000, 24000, 32000, 48000, 96000,
+ };
+@@ -637,6 +642,15 @@
+ 	snd_soc_component_update_bits(component, ES8328_ADCCONTROL4,
+ 			ES8328_ADCCONTROL4_ADCFORMAT_MASK, adc_mode);
+ 
++	/*
++	 * An ES8388 with a single LRCK pin (QFN-28) must run the ADC on the
++	 * shared LRCK, or its frames are skewed against the pin by several BCLKs.
++	 */
++	if (device_property_read_bool(component->dev, "everest,shared-lrck"))
++		snd_soc_component_update_bits(component, ES8328_DACCONTROL21,
++				ES8388_DACCONTROL21_SLRCK | ES8388_DACCONTROL21_LRCK_SEL,
++				ES8388_DACCONTROL21_SLRCK | ES8388_DACCONTROL21_LRCK_SEL);
++
+ 	return 0;
+ }
+ 

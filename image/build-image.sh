@@ -36,6 +36,10 @@
 # for an image picked with "Use custom"). The image contains no qFT8: qFT8 is
 # installed from the card's qFT8 page.
 #
+# The image also carries the driver of the Digirig Zero hat's codec, built
+# for the image's kernels (image/digirig-zero-driver.sh), and the hat's
+# overlay: a hat with a programmed EEPROM is found at boot.
+#
 # Writes <out>/link705-<VERSION>[-<LABEL>].img.xz and <out>/SHA256SUMS with its
 # checksum. (The name leaves out Raspberry Pi OS on purpose: the file must
 # not be mistaken for the stock image.) The downloaded image is kept in <work> and reused if its checksum
@@ -210,6 +214,14 @@ done
 chroot "$mnt" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
   bash "$stage/scripts/install-card.sh" --no-live
+
+say "the Digirig Zero hat: codec driver for the image's kernels, and its overlay"
+# image/digirig-zero-driver.sh: built here, once, for every kernel of the
+# image; the build tools are removed again.
+install -m 755 "$here/digirig-zero-driver.sh" "$mnt$stage/scripts/digirig-zero-driver.sh"
+chroot "$mnt" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
+  bash "$stage/scripts/digirig-zero-driver.sh" "$stage/deploy/digirig-zero"
 
 say "first boot"
 # install-card.sh made fstab read-only and switched cloud-init off. On the

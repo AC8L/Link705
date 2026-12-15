@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # sound list | set <ALSA id> | tx-level <1-100>: the levels of the USB sound
-# devices, for the Sound page. Run through sudo by the web page: its user is
+# devices and of the Digirig Zero hat, for the Sound page. Run through sudo by the web page: its user is
 # not in the audio group and cannot touch a mixer itself.
 # Exit 0 done, 1 failed, 2 refused input (nothing changed).
 #
@@ -14,8 +14,16 @@
 #                 playback side is the monitor (card-lib.sh's sound_roles,
 #                 the rule bridge-levels keeps it off by); the page shows no
 #                 playback part for it. Changes nothing and opens nothing.
+#                 The Digirig Zero hat (hat-lib.sh), when there, comes last:
+#                 card DigirigZero, "hat": true, usbid and port empty, and
+#                 two controls, Radio A and Radio B (index 0), each with a
+#                 playback level (its transmit level) and a capture level
+#                 (its receive level), no switch, no monitor.
 #   set <id>      reads changes from standard input, one a line:
 #                   <control><TAB><index><TAB><what><TAB><value>
+#                 For the hat (id DigirigZero): control Radio A or Radio B,
+#                 index 0, what playback or capture only; each sets that
+#                 radio's channel alone (hat_set).
 #                 what: playback or capture (0 to 100), playback-switch or
 #                 capture-switch (on or off); at most 200 lines. Sets each in
 #                 the order given, then keeps all levels for the next start
@@ -74,6 +82,7 @@ case "$action" in
 esac
 
 . "$LINK705_LIB/card-lib.sh"
+. "$LINK705_LIB/hat-lib.sh"
 
 # usb_cards: "<N> <id>" for each USB sound card whose id is of the rule, in
 # card-number order. A card that is not USB (no usbid) is never named.
@@ -275,6 +284,12 @@ if [ "$action" = list ]; then
       done
     fi
   done < <(usb_cards)
+  if n=$(hat_card) && levels=$(hat_levels "$n"); then
+    read -r tx_a tx_b rx_a rx_b <<< "$levels"
+    args+=(hat "$HAT_ID" "$tx_a" "$tx_b" "$rx_a" "$rx_b")
+  elif n=$(hat_card); then
+    echo "sound: the levels of the Digirig Zero hat could not be read" >&2
+  fi
   # The product name is shown as text only: the first line of the file, its
   # control characters removed, at most 64 characters; the ALSA id without one.
   exec python3 -I -c '
@@ -298,7 +313,14 @@ def switch(v):
 
 cards, a = [], sys.argv[1:]
 while a:
-    if a[0] == "card":
+    if a[0] == "hat":
+        _, cid, tx_a, tx_b, rx_a, rx_b, *a = a
+        cards.append({"card": cid, "name": "Digirig Zero (hat)", "usbid": "", "port": "", "hat": True,
+                      "controls": [
+                          {"name": "Radio " + r, "index": 0, "playback": int(tx), "capture": int(rx),
+                           "playback_switch": None, "capture_switch": None, "monitor": False}
+                          for r, tx, rx in (("A", tx_a, rx_a), ("B", tx_b, rx_b))]})
+    elif a[0] == "card":
         _, cid, usbid, port, path, *a = a
         cards.append({"card": cid, "name": product(path, cid) if path else cid,
                       "usbid": usbid, "port": port, "controls": []})
@@ -336,11 +358,12 @@ fi
 # --- set ---
 
 id=$1
-n=""
+n="" hat=no
 while read -r cn cid; do
   [ "$cid" = "$id" ] && { n=$cn; break; }
 done < <(usb_cards)
-[ -n "$n" ] || refuse "$id is not a USB sound device that is plugged in"
+if [ -z "$n" ] && [ "$id" = "$HAT_ID" ] && n=$(hat_card); then hat=yes; fi
+[ -n "$n" ] || refuse "$id is not a USB sound device that is plugged in, nor the Digirig Zero hat"
 
 changes=()
 while IFS= read -r line || [ -n "$line" ]; do
@@ -349,7 +372,22 @@ while IFS= read -r line || [ -n "$line" ]; do
 done
 [ "${#changes[@]}" -gt 0 ] || refuse "no change was given"
 
-read_controls "$n" || { echo "sound: amixer could not list the controls of $id" >&2; exit 1; }
+# The hat: Radio A and Radio B, a playback and a capture level each, every
+# line checked before anything is set.
+if [ "$hat" = yes ]; then
+  tab=$'\t'
+  form="^Radio (A|B)${tab}0${tab}(playback|capture)${tab}([^$tab]+)\$"
+  h_radio=() h_what=() h_value=()
+  for line in "${changes[@]}"; do
+    [[ "$line" =~ $form ]] || refuse "not a change of the Digirig Zero hat: $(printf '%q' "$line")"
+    radio=${BASH_REMATCH[1]} what=${BASH_REMATCH[2]} value=${BASH_REMATCH[3]}
+    percent_ok "$value" || refuse "a level is a whole number from 0 to 100, not $(printf '%q' "$value")"
+    h_radio+=("$radio") h_value+=("$value")
+    if [ "$what" = playback ]; then h_what+=(transmit); else h_what+=(receive); fi
+  done
+fi
+
+[ "$hat" = yes ] || read_controls "$n" || { echo "sound: amixer could not list the controls of $id" >&2; exit 1; }
 
 # Every line is checked before anything is set. Each becomes one amixer call:
 # the control's name in amixer's quoting, the direction, the value.
@@ -357,6 +395,7 @@ tab=$'\t'
 form="^([^$tab]+)$tab([0-9]+)$tab(playback|capture|playback-switch|capture-switch)$tab([^$tab]+)\$"
 op_spec=() op_dir=() op_value=() op_said=()
 for line in "${changes[@]}"; do
+  [ "$hat" = no ] || break
   [[ "$line" =~ $form ]] || refuse "not a change: $(printf '%q' "$line")"
   name=${BASH_REMATCH[1]} index=${BASH_REMATCH[2]} what=${BASH_REMATCH[3]} value=${BASH_REMATCH[4]}
   found=""
@@ -384,7 +423,11 @@ done
 take_radio_lock
 
 failed=""
-for i in "${!op_spec[@]}"; do
+for i in ${h_radio[@]+"${!h_radio[@]}"}; do
+  hat_set "$n" "${h_radio[$i]}" "${h_what[$i]}" "${h_value[$i]}" \
+    || failed="$failed${failed:+; }Radio ${h_radio[$i]} ${h_what[$i]}"
+done
+for i in ${op_spec[@]+"${!op_spec[@]}"}; do
   amixer -c "$n" -q sset "${op_spec[$i]}" "${op_dir[$i]}" "${op_value[$i]}" \
     || failed="$failed${failed:+; }${op_said[$i]}"
 done

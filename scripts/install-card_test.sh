@@ -108,7 +108,7 @@ want usr/local/bin/benchprobe 755 "$src/bin/benchprobe"
 for f in "$repo"/deploy/helpers/*; do
   b=$(basename "$f")
   case "$b" in
-    card-lib.sh) want "$lib/card-lib.sh" 644 "$f" ;;
+    card-lib.sh|hat-lib.sh) want "$lib/$b" 644 "$f" ;;
     *.sh|*.py) want "$lib/${b%.*}" 755 "$f" ;;
     *) fail "table: deploy/helpers/$b is neither .sh nor .py" ;;
   esac
@@ -161,6 +161,11 @@ done
 # The card's default sound levels when a USB sound device appears: the udev
 # rule that starts link705-sound-defaults.service.
 want etc/udev/rules.d/90-link705-sound-defaults.rules 644 "$repo/deploy/link705-sound-defaults.rules"
+# Digirig Zero's own mixer service is skipped however it is started (its
+# udev rule starts it whenever the hat appears, which disable does not stop).
+want etc/systemd/system/digirig-zero-mixer.service.d/link705-read-only.conf 644 "$repo/deploy/digirig-zero-mixer-off.conf"
+grep -q -x 'ConditionPathExists=/nonexistent/link705-digirig-zero-mixer-off' "$repo/deploy/digirig-zero-mixer-off.conf" ||
+  fail "table: the drop-in for Digirig's mixer service has no condition that never holds"
 # The address's unit runs again whenever avahi starts (WantedBy: started with
 # it). BindsTo: once the unit has finished it is stopped when avahi stops or
 # dies, and started again with avahi's next start. It never retries by itself.
@@ -476,6 +481,8 @@ for u in logrotate.timer fstrim.timer e2scrub_all.timer apt-daily.timer apt-dail
   grep -q -x "$u" "$repo/deploy/readonly-units.conf" || fail "readonly-units.conf does not list $u"
 done
 ok "readonly-units.conf lists the seven timers that write to the card, logrotate, fstrim and e2scrub_all among them"
+grep -q -x digirig-zero-mixer.service "$repo/deploy/readonly-units.conf" || fail "readonly-units.conf does not list digirig-zero-mixer.service"
+ok "readonly-units.conf lists Digirig Zero's own mixer service, which writes to the card (bridge-levels does its work)"
 
 # --- a refused fstab ---
 root2="$tmp/root2"

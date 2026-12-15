@@ -28,7 +28,9 @@
 # qFT8 uses the sound card directly and needs no sound server (bench,
 # 2026-12-01). The rest of the environment is passed on to qFT8 unchanged.
 # The bridge accepts connections from the local network only (--local-only
-# is always given).
+# is always given). The Digirig Zero hat's serial ports, /dev/ttySC0 and
+# /dev/ttySC1, are offered with --serial-port when they are there
+# (LINK705_ROOT is put in front of the path for that check, in the tests).
 #
 # Which address qFT8 listens on: before every start this script asks
 # $LINK705_LIB/tailscale-bind bridge. When it exits 0 and prints one line, an
@@ -236,10 +238,20 @@ if [ -n "${RUNTIME_DIRECTORY:-}" ]; then
     echo "qft8-bridge-run: could not write $RUNTIME_DIRECTORY/bind" >&2
 fi
 
+# The Digirig Zero hat's serial ports have no /dev/serial/by-id name, and
+# qFT8 does not find them by itself: each one that is there is offered with
+# --serial-port, radio A's (ttySC0) first. Opening one raises its RTS, which
+# keys that radio while the hat's DIP 7 is ON (README, "Digirig Zero hat").
+port_args=()
+for p in /dev/ttySC0 /dev/ttySC1; do
+  [ ! -e "${LINK705_ROOT:-}$p" ] || port_args+=(--serial-port "$p")
+done
+
 # Started with job control on, so that it leads its own process group. With
 # job control on, bash leaves standard input as it is (as exec did).
 set -m
-./qFT8 --bridge --tx-volume "$volume" --name "$name" --local-only ${bind_args[@]+"${bind_args[@]}"} &
+./qFT8 --bridge --tx-volume "$volume" --name "$name" --local-only ${bind_args[@]+"${bind_args[@]}"} \
+  ${port_args[@]+"${port_args[@]}"} &
 pid=$!; group=$pid
 set +m
 # A signal between the check above and this line found no group to pass it

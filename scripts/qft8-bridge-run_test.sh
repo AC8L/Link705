@@ -66,6 +66,18 @@ want=$'--bridge\n--tx-volume\n10\n--name\nlink705\n--local-only'
 [[ "$(cat "$args" 2>/dev/null)" == "$want" ]] || fail "exact arguments: got $(tr '\n' ' ' < "$args")"
 ok "starts with the exact arguments; no QFT8_BRIDGE_NAME: the card's own name, link705"
 
+setup hat
+mkdir -p "$tmp/root/dev"; : > "$tmp/root/dev/ttySC0"; : > "$tmp/root/dev/ttySC1"
+run QFT8_TX_VOLUME=10 || fail "the hat's ports: launcher failed: $(cat "$err")"
+rm -f "$tmp/root/dev/ttySC0" "$tmp/root/dev/ttySC1"
+[[ "$(cat "$args")" == "$want"$'\n--serial-port\n/dev/ttySC0\n--serial-port\n/dev/ttySC1' ]] || fail "the hat's ports: got $(tr '\n' ' ' < "$args")"
+setup hat-a
+mkdir -p "$tmp/root/dev"; : > "$tmp/root/dev/ttySC0"
+run QFT8_TX_VOLUME=10 || fail "radio A's port: launcher failed: $(cat "$err")"
+rm -f "$tmp/root/dev/ttySC0"
+[[ "$(cat "$args")" == "$want"$'\n--serial-port\n/dev/ttySC0' ]] || fail "radio A's port only: got $(tr '\n' ' ' < "$args")"
+ok "the Digirig Zero hat's ports, when there, offered with --serial-port after the other arguments, ttySC0 first"
+
 setup empty-name
 run QFT8_TX_VOLUME=10 QFT8_BRIDGE_NAME= || fail "empty name: launcher failed: $(cat "$err")"
 [[ "$(sed -n 5p "$args")" == link705 ]] || fail "empty name: the name is '$(sed -n 5p "$args")'"

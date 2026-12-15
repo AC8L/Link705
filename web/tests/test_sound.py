@@ -1,5 +1,6 @@
 """The Sound page: every USB sound device's playback and capture levels and
-switches, saved through the sound helper, and qFT8's own transmit level."""
+switches, and the Digirig Zero hat's two radios, saved through the sound
+helper, and qFT8's own transmit level."""
 import html
 import re
 
@@ -14,7 +15,7 @@ NOTE = ("Playback is the sound going to the radio (the transmit level); capture 
         "100 % may be too much for a radio other than the TX-500MP: lower it with the radio on a "
         "dummy load; where qFT8 can set the device's level itself, qFT8's own transmit level below "
         "is the one to lower. Saved levels are kept across reboots.")
-DEFAULTS = ("A device whose levels were never saved is set to the card's defaults each time it is "
+DEFAULTS = ("A USB device whose levels were never saved is set to the card's defaults each time it is "
             "found: transmit (playback) 100 %, receive (capture) 100 %, Auto Gain Control off. "
             "Save makes the levels shown the ones kept from then on.")
 MONITOR = ("A device's monitor (the playback level of an input, which feeds the radio's receive "
@@ -25,7 +26,7 @@ TX_NOTE = ("qFT8 sets the playback level of the sound device it uses to this eac
            "transmitting, where the device lets it. Where it cannot (the LiNK500MP's sound chip is "
            "one), the device's own level above is what counts. The card's default is 100; qFT8's own "
            "usual is 70. Saving restarts the bridge if it is running.")
-NO_DEVICE = "No USB sound device is plugged in."
+NO_DEVICE = "No USB sound device is plugged in, and no Digirig Zero hat is fitted."
 CHANGED = "The sound devices have changed since the page was drawn. Look again."
 BAD_LEVEL = "A level is a whole number from 0 to 100."
 BAD_TX = "qFT8's transmit level is a whole number from 1 to 100."
@@ -260,6 +261,62 @@ def test_a_box_per_device_with_its_rows(client, card):
     # The second device: its own positions, from 0.
     assert field(other, "c0_name")["value"] == "Capture" and field(other, "c0_index")["value"] == "1"
     assert field(other, "c0_capture")["value"] == "42" and not field(other, "c0_cswitch").get("checked")
+
+
+def hat(tx_a=28, rx_a=0, tx_b=28, rx_b=0, **over):
+    """What `sound list` prints for the Digirig Zero hat."""
+    d = {"card": "DigirigZero", "name": "Digirig Zero (hat)", "usbid": "", "port": "", "hat": True,
+         "controls": [
+             {"name": "Radio A", "index": 0, "playback": tx_a, "capture": rx_a,
+              "playback_switch": None, "capture_switch": None, "monitor": False},
+             {"name": "Radio B", "index": 0, "playback": tx_b, "capture": rx_b,
+              "playback_switch": None, "capture_switch": None, "monitor": False}]}
+    d.update(over)
+    return d
+
+
+HAT_HINT = "DigirigZero · on the Pi's 40-pin header · radio A on the left channel, radio B on the right"
+HAT_NOTE = ("The card's defaults are for the TX-500MP, with the hat's DIP 8 OFF (its −20 dB input switch "
+            "on): transmit 75 % (−3 dB), receive 13 % (+3 dB).")
+
+
+def test_the_hat_is_a_box_with_radio_a_and_b(client, card):
+    card.sound_value = default_sound() + [hat(tx_b=83, rx_b=100)]
+    text = page(client.get("/sound"))
+    t = html.unescape(text)
+    assert t.index("USB PnP Sound Device") < t.index("Digirig Zero (hat)")
+    assert HAT_HINT in t and HAT_NOTE in t
+    assert "DigirigZero · USB port" not in t
+    assert t.count(HAT_NOTE) == 1
+    boxes = re.findall(r'<form method="post" action="/sound/save">(.*?)</form>', text, re.S)
+    assert len(boxes) == 2
+    h = boxes[1]
+    assert field(h, "card")["value"] == "DigirigZero"
+    assert (field(h, "c0_name")["value"], field(h, "c1_name")["value"]) == ("Radio A", "Radio B")
+    assert (field(h, "c0_playback")["value"], field(h, "c0_capture")["value"]) == ("28", "0")
+    assert (field(h, "c1_playback")["value"], field(h, "c1_capture")["value"]) == ("83", "100")
+    for sw in ("c0_pswitch", "c0_cswitch", "c1_pswitch", "c1_cswitch"):
+        assert field(h, sw) is None
+    assert h.count(PLAYBACK_HEAD) == 2 and h.count(CAPTURE_HEAD) == 2
+
+
+def test_a_usb_device_never_gets_the_hats_words(client, card):
+    card.sound_value = default_sound()
+    card.sound_value[0]["hat"] = "yes"
+    t = text_of(client.get("/sound"))
+    assert HAT_NOTE not in t and "Device · USB port 1-1.2" in t
+
+
+def test_a_save_of_the_hat_sends_its_two_radios(client, card):
+    card.sound_value = [hat()]
+    form = {"card": "DigirigZero", "c0_name": "Radio A", "c0_index": "0", "c0_playback": "50", "c0_capture": "25",
+            "c1_name": "Radio B", "c1_index": "0", "c1_playback": "28", "c1_capture": "0"}
+    r = client.post("/sound/save", data=form)
+    assert r.status_code == 200
+    assert card.named("sound_set") == [("sound_set", "DigirigZero", [
+        "Radio A\t0\tplayback\t50", "Radio A\t0\tcapture\t25",
+        "Radio B\t0\tplayback\t28", "Radio B\t0\tcapture\t0"])]
+    assert notice(page(r)) == ("ok", "Saved.")
 
 
 def test_a_control_with_nothing_settable_is_not_shown(client, card):

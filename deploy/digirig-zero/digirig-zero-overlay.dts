@@ -1,0 +1,131 @@
+// Digirig Zero HAT overlay, loaded by name from the HAT+ EEPROM (dt_blob "digirig-zero").
+// Build: dtc -@ -I dts -O dtb -o digirig-zero.dtbo digirig-zero-overlay.dts
+// SC16IS752 dual UART on SPI0, ES8388 codec on I2C1 + I2S (codec is clock master, MCLK from a 12.288 MHz oscillator).
+// The ES8388 needs snd-soc-es8328(-i2c), which the RPi kernel doesn't build yet: see software/es8328-dkms.
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	// CE0 belongs to the SC16IS752, not spidev
+	fragment@0 {
+		target-path = "spi0/spidev@0";
+		__overlay__ {
+			status = "disabled";
+		};
+	};
+
+	// SC16IS752 on SPI0 CE0 -> /dev/ttySC0 (radio A), /dev/ttySC1 (radio B)
+	fragment@1 {
+		target = <&spi0>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			sc16is752: sc16is752@0 {
+				compatible = "nxp,sc16is752";
+				reg = <0>;
+				spi-max-frequency = <4000000>;
+				clocks = <&sc16is752_xtal>;
+				interrupt-parent = <&gpio>;
+				interrupts = <24 2>;	// GPIO24, falling edge; R5 1K pull-up on the board
+				pinctrl-names = "default";
+				pinctrl-0 = <&sc16is752_irq>;
+				gpio-controller;
+				#gpio-cells = <2>;
+			};
+		};
+	};
+
+	// Y1 14.7456 MHz crystal
+	fragment@2 {
+		target-path = "/";
+		__overlay__ {
+			sc16is752_xtal: sc16is752_xtal {
+				compatible = "fixed-clock";
+				#clock-cells = <0>;
+				clock-frequency = <14745600>;
+			};
+		};
+	};
+
+	// GPIO24 as input, no internal pull (external 1K)
+	fragment@3 {
+		target = <&gpio>;
+		__overlay__ {
+			sc16is752_irq: sc16is752_irq {
+				brcm,pins = <24>;
+				brcm,function = <0>;
+				brcm,pull = <0>;
+			};
+		};
+	};
+
+	// X1 12.288 MHz oscillator -> ES8388 MCLK (48 kHz family, 256 fs)
+	fragment@4 {
+		target-path = "/";
+		__overlay__ {
+			es8388_mclk: es8388_mclk {
+				compatible = "fixed-clock";
+				#clock-cells = <0>;
+				clock-frequency = <12288000>;
+			};
+		};
+	};
+
+	// ES8388 on I2C1 at 0x10 (CE low). LOUT1/LIN1 = radio A, ROUT1/RIN1 = radio B
+	fragment@5 {
+		target = <&i2c1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			es8388: es8388@10 {
+				#sound-dai-cells = <0>;
+				compatible = "everest,es8388";
+				reg = <0x10>;
+				clocks = <&es8388_mclk>;
+				// one LRCK pin: the ADC must share it (needs software/es8328-dkms/es8388-shared-lrck.patch)
+				everest,shared-lrck;
+			};
+		};
+	};
+
+	// Pi I2S as clock consumer: the codec drives BCLK and LRCK
+	fragment@6 {
+		target = <&i2s_clk_consumer>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@7 {
+		target = <&sound>;
+		__overlay__ {
+			compatible = "simple-audio-card";
+			simple-audio-card,name = "DigirigZero";
+			simple-audio-card,format = "i2s";
+			simple-audio-card,bitclock-master = <&dailink_codec>;
+			simple-audio-card,frame-master = <&dailink_codec>;
+			// "Mic Bias Gen" is the ES8388's ADC bias generator (ADCPOWER bit 2): without it the ADC outputs nothing,
+			// and the driver only powers it for a mic path, so the line inputs claim it as a supply
+			simple-audio-card,widgets = "Line", "Radio In", "Line", "Radio Out";
+			simple-audio-card,routing = "LINPUT1", "Radio In", "RINPUT1", "Radio In", "Radio In", "Mic Bias Gen",
+						    "Radio Out", "LOUT1", "Radio Out", "ROUT1";
+			status = "okay";
+
+			// the codec's automatic BCLK is MCLK/4 = 64 fs: two 32-bit slots per frame, whatever the sample width
+			simple-audio-card,cpu {
+				sound-dai = <&i2s_clk_consumer>;
+				dai-tdm-slot-num = <2>;
+				dai-tdm-slot-width = <32>;
+			};
+			dailink_codec: simple-audio-card,codec {
+				sound-dai = <&es8388>;
+			};
+		};
+	};
+};

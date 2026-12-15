@@ -40,6 +40,7 @@ test-web:
 test-sh:
 	bash scripts/install-qft8_test.sh
 	bash scripts/qft8-bridge-run_test.sh
+	bash scripts/hat-lib_test.sh
 	bash scripts/bridge-env-update_test.sh
 	bash scripts/bridge-precheck_test.sh
 	bash scripts/qft8-bridge-unit_test.sh
@@ -71,6 +72,7 @@ test-sh:
 	bash scripts/mdns-name_test.sh
 	bash scripts/build-image_test.sh
 	bash scripts/build-workflow_test.sh
+	bash scripts/image-metadata_test.sh
 
 # The shell tests on Linux, in a Debian container, where flock is real (this
 # Mac has none, so card-lock_linux_test.sh skips here). The repository is

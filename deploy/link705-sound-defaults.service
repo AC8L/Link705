@@ -1,5 +1,5 @@
 [Unit]
-Description=Link-705: default sound levels for USB sound devices not saved by the owner
+Description=Link-705: default sound levels for USB sound devices and the Digirig Zero hat
 # Started by /etc/udev/rules.d/90-link705-sound-defaults.rules when a USB
 # sound device appears, at boot or when it is plugged in, and by
 # sound.target at boot. bridge-levels puts the card's defaults in force on

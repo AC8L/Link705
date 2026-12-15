@@ -55,6 +55,11 @@
 # partial), its playback side left as it is; the card is said in one line
 # and the exit is 1.
 #
+# The Digirig Zero hat, a sound card on the Pi's header and not USB, gets
+# its own defaults (for the TX-500MP) from hat-lib.sh (read from LINK705_LIB; see there): a
+# saved hat (its id DigirigZero in sound-saved) keeps its transmit and
+# receive levels, and only what the Sound page does not show is put back.
+#
 # LINK705_ROOT is put in front of /proc/asound and /etc/link705 (tests);
 # QFT8_AMIXER replaces /usr/bin/amixer (tests); card-lib.sh is read from
 # LINK705_LIB. Exit 0, or 1 when amixer failed for a card or a control (the
@@ -236,4 +241,17 @@ for dir in "$asound"/card*; do
     esac
   done
 done
+
+# The Digirig Zero hat (a sound card on the Pi's header, not USB): its own
+# defaults, from hat-lib.sh. Saved or not, what the Sound page does not show
+# (routing, cross-feed off); not saved, the transmit and receive levels too.
+if [ -r "$LINK705_LIB/hat-lib.sh" ]; then
+  QFT8_AMIXER=$amixer
+  . "$LINK705_LIB/hat-lib.sh"
+  if n=$(hat_card); then
+    if saved "$n" "$HAT_ID"; then hat_defaults "$n" saved || rc=1
+    else hat_defaults "$n" unsaved || rc=1
+    fi
+  fi
+fi
 exit "$rc"

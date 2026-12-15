@@ -131,7 +131,7 @@ fi
 run=${LINK705_RUN:-$R/run/link705}
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/helpers/tailscale.sh deploy/helpers/tailscale-bind.sh deploy/helpers/tailscale-watch.sh deploy/tailscale.version deploy/tailscale.sha256 deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
+for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/helpers/hat-lib.sh deploy/helpers/tailscale.sh deploy/helpers/tailscale-bind.sh deploy/helpers/tailscale-watch.sh deploy/tailscale.version deploy/tailscale.sha256 deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
   scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing: run this from the directory make card-install fills"
 done
@@ -252,7 +252,7 @@ files_part() {
   for f in "$src"/deploy/helpers/*; do
     b=$(basename "$f")
     case "$b" in
-      card-lib.sh) put "$f" "$lib/card-lib.sh" 644 ;;
+      card-lib.sh|hat-lib.sh) put "$f" "$lib/$b" 644 ;;
       *.sh|*.py) put "$f" "$lib/${b%.*}" 755 ;;
       *) die "deploy/helpers/$b is neither .sh nor .py" ;;
     esac

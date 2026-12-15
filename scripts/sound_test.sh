@@ -16,12 +16,16 @@ ok() { echo "ok - $1"; }
 root="$tmp/root"; etc="$root/etc/link705"; envfile="$etc/qft8-bridge.env"
 mkdir -p "$tmp/bin" "$tmp/lib" "$etc"
 cp "$repo/deploy/helpers/card-lib.sh" "$tmp/lib/card-lib.sh"
+cp "$repo/deploy/helpers/hat-lib.sh" "$tmp/lib/hat-lib.sh"
 
 # log <name>: the line a fake writes for its call.
 log='{ printf "%s" "$0" | sed "s|.*/||"; for a in "$@"; do printf " [%s]" "$a"; done; echo; } >> "'"$tmp"'/calls"'
 # The fake amixer. Each control of card N is a directory $tmp/mixer/N/c/<k>
 # holding: spec (the one argument amixer must be given for it), sget (what
-# amixer sget prints for it) and, to make its sset fail, fail.
+# amixer sget prints for it) and, to make its sset fail, fail. The Digirig
+# Zero hat's elements are files $tmp/hat/N/<element name>, their cget lines
+# (values last), answered by cget and rewritten by cset; a file
+# $tmp/hat-fail makes every cset fail.
 cat > "$tmp/bin/amixer" <<EOF
 #!/usr/bin/env bash
 $log
@@ -37,7 +41,14 @@ find_control() {
 case "\$1" in
   scontrols) cat "$tmp/mixer/\$card/scontrols" 2>/dev/null || exit 1 ;;
   sget) d=\$(find_control "\$2") || exit 1; cat "\$d/sget" ;;
-  -q) [ "\$2" = sset ] || exit 1
+  cget) f="$tmp/hat/\$card/\${2#name=}"; [ -f "\$f" ] || exit 1; cat "\$f" ;;
+  -q) if [ "\$2" = cset ]; then
+        f="$tmp/hat/\$card/\${3#name=}"
+        [ -f "\$f" ] && [ ! -e "$tmp/hat-fail" ] || exit 1
+        sed "s/^  : values=.*/  : values=\$4/" "\$f" > "\$f.new" && mv "\$f.new" "\$f"
+        exit 0
+      fi
+      [ "\$2" = sset ] || exit 1
       d=\$(find_control "\$3") || exit 1
       [ ! -e "\$d/fail" ] || { echo "amixer: Invalid command!" >&2; exit 1; } ;;
   *) exit 1 ;;
@@ -487,6 +498,61 @@ run tx-level 50
 [ "$(cat "$envfile")" = "$txenv" ] || fail "tx-level, lock held: the file changed"
 grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "tx-level, lock held: did something: $(calls)"
 ok "tx-level: with the lock held by another action, exit 1 and nothing written"
+
+# --- the Digirig Zero hat ---
+# Card 20, not USB, id DigirigZero: its two levels as hat-lib reads them.
+mkdir -p "$root/proc/asound/card20" "$tmp/hat/20"
+echo DigirigZero > "$root/proc/asound/card20/id"
+hint() { printf '  ; type=INTEGER,access=rw---R--,values=2,min=0,max=%s,step=0\n  : values=%s\n' "$2" "$3" > "$tmp/hat/20/$1"; }
+hat_vals() { sed -n 's/^  : values=//p' "$tmp/hat/20/$1"; }
+hint "Output 1 Playback Volume" 36 10,30; hint "Mic PGA Volume" 8 0,8
+reset; run list
+[ "$rc" -eq 0 ] || fail "list with the hat: exit $rc: $(cat "$tmp/err")"
+got=$(python3 -I -c '
+import json, sys
+cards = json.load(open(sys.argv[1]))
+h = cards[-1]
+print(h["card"], h["name"], repr(h["usbid"]), repr(h["port"]), h.get("hat"))
+for c in h["controls"]:
+    print(c["name"], c["index"], c["playback"], c["capture"], c["playback_switch"], c["capture_switch"], c["monitor"])
+print(sum(1 for c in cards if c["card"] == "DigirigZero"))
+' "$tmp/out")
+want="DigirigZero Digirig Zero (hat) '' '' True
+Radio A 0 28 0 None None False
+Radio B 0 83 100 None None False
+1"
+[ "$got" = "$want" ] || fail "list: the hat: $got"
+nothing_done "list with the hat"
+ok "list: the hat last, as Radio A and Radio B, each its transmit (playback) and receive (capture) level in percent, no switch, no monitor"
+
+reset; printf 'Device\n' > "$etc/sound-saved"
+lines 'Radio A|0|playback|50' 'Radio B|0|capture|25'
+run set DigirigZero
+[ "$rc" -eq 0 ] || fail "set on the hat: exit $rc: $(cat "$tmp/err")"
+[ "$(hat_vals "Output 1 Playback Volume")" = 18,30 ] && [ "$(hat_vals "Mic PGA Volume")" = 0,2 ] ||
+  fail "set on the hat: $(hat_vals "Output 1 Playback Volume") / $(hat_vals "Mic PGA Volume")"
+grep -q '^alsactl with the card rw$' "$tmp/calls" || fail "set on the hat: the levels not stored with the card open: $(calls)"
+[ "$(cat "$etc/sound-saved")" = "Device
+DigirigZero" ] || fail "set on the hat: sound-saved: $(cat "$etc/sound-saved")"
+ok "set on the hat: each radio's channel alone, by its exact value; stored with the card open; DigirigZero added to sound-saved"
+
+for bad in 'Radio C|0|playback|5' 'Radio A|1|playback|5' 'Radio A|0|playback-switch|on' 'Radio A|0|capture|101' 'Speaker|0|playback|5' \
+  "Radio A|0|playback|5|x"; do
+  hint "Output 1 Playback Volume" 36 10,30
+  reset; lines 'Radio B|0|playback|0' "$bad"; run set DigirigZero
+  [ "$rc" -eq 2 ] || fail "set on the hat, '$bad': exit $rc"
+  [ "$(hat_vals "Output 1 Playback Volume")" = 10,30 ] || fail "set on the hat, '$bad': the line before it was set"
+  nothing_done "set on the hat, '$bad'"
+done
+ok "set on the hat: another radio, index, part, a level over 100 or another control refused (exit 2) before anything is set"
+
+reset; : > "$tmp/hat-fail"; lines 'Radio A|0|playback|50'; run set DigirigZero
+[ "$rc" -eq 1 ] && grep -q 'could not set: Radio A transmit' "$tmp/err" || fail "set on the hat, a failing cset: exit $rc: $(cat "$tmp/err")"
+rm -f "$tmp/hat-fail"
+rm -rf "$root/proc/asound/card20"
+reset; lines 'Radio A|0|playback|50'; run set DigirigZero
+[ "$rc" -eq 2 ] || fail "set on a hat that is not there: exit $rc"
+ok "set on the hat: a failed cset is said (exit 1); a hat that is not there is refused (exit 2)"
 
 # --- the rest ---
 for a in '' bogus 'list x'; do

@@ -108,7 +108,7 @@ want usr/local/bin/benchprobe 755 "$src/bin/benchprobe"
 for f in "$repo"/deploy/helpers/*; do
   b=$(basename "$f")
   case "$b" in
-    card-lib.sh) want "$lib/card-lib.sh" 644 "$f" ;;
+    card-lib.sh|hat-lib.sh) want "$lib/$b" 644 "$f" ;;
     *.sh|*.py) want "$lib/${b%.*}" 755 "$f" ;;
     *) fail "table: deploy/helpers/$b is neither .sh nor .py" ;;
   esac
@@ -476,6 +476,8 @@ for u in logrotate.timer fstrim.timer e2scrub_all.timer apt-daily.timer apt-dail
   grep -q -x "$u" "$repo/deploy/readonly-units.conf" || fail "readonly-units.conf does not list $u"
 done
 ok "readonly-units.conf lists the seven timers that write to the card, logrotate, fstrim and e2scrub_all among them"
+grep -q -x digirig-zero-mixer.service "$repo/deploy/readonly-units.conf" || fail "readonly-units.conf does not list digirig-zero-mixer.service"
+ok "readonly-units.conf lists Digirig Zero's own mixer service, which writes to the card (bridge-levels does its work)"
 
 # --- a refused fstab ---
 root2="$tmp/root2"

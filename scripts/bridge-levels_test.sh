@@ -462,6 +462,59 @@ for r in "$tmp/none" "$tmp/nothing"; do
 done
 ok "no sound card at all (or no /proc/asound): exit 0, nothing said, amixer not run"
 
+# The Digirig Zero hat: a sound card that is not USB, id DigirigZero. Its own
+# fake amixer answers cget and cset from one file per element (values last).
+hroot="$tmp/hatroot"; hmix="$tmp/hatmix"
+mkdir -p "$hroot/proc/asound/card0" "$hroot/proc/asound/card1" "$hroot/etc/link705" "$hmix"
+echo DigirigZero > "$hroot/proc/asound/card0/id"; echo vc4hdmi > "$hroot/proc/asound/card1/id"
+cat > "$tmp/bin/hatamixer" <<EOF
+#!/usr/bin/env bash
+{ printf 'amixer'; for a in "\$@"; do printf ' [%s]' "\$a"; done; echo; } >> "$tmp/calls"
+[ "\$1 \$2" = "-c 0" ] || exit 1
+shift 2; [ "\$1" != -q ] || shift
+f="$hmix/\${2#name=}"; [ -f "\$f" ] || exit 1
+case "\$1" in
+  cget) cat "\$f" ;;
+  cset) sed "s/^  : values=.*/  : values=\$3/" "\$f" > "\$f.new" && mv "\$f.new" "\$f" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod 755 "$tmp/bin/hatamixer"
+hint() { printf '  ; type=INTEGER,access=rw---R--,values=2,min=0,max=%s,step=0\n  : values=%s\n' "$2" "$3" > "$hmix/$1"; }
+hat_state() {
+  hint "Output 1 Playback Volume" 36 30,30; hint "Output 2 Playback Volume" 36 0,0; hint "Mic PGA Volume" 8 6,6
+  hint "PCM Volume" 192 152,152; hint "Capture Digital Volume" 192 192,192
+  for m in "Left PGA Mux" "Right PGA Mux"; do
+    printf "  ; type=ENUMERATED,access=rw------,values=1,items=2\n  ; Item #0 'Line 1'\n  ; Item #1 'Line 2'\n  : values=1\n" > "$hmix/$m"
+  done
+  for s in "Left Mixer Right Playback Switch" "Right Mixer Left Playback Switch" "Left Mixer Left Bypass Switch" \
+    "Left Mixer Right Bypass Switch" "Right Mixer Left Bypass Switch" "Right Mixer Right Bypass Switch"; do
+    printf '  ; type=BOOLEAN,access=rw------,values=1\n  : values=on\n' > "$hmix/$s"
+  done
+}
+hval() { sed -n 's/^  : values=//p' "$hmix/$1"; }
+hrun() {
+  : > "$tmp/calls"
+  env LINK705_ROOT="$hroot" LINK705_LIB="$here/../deploy/helpers" QFT8_AMIXER="$tmp/bin/hatamixer" \
+    bash "$script" >"$tmp/out" 2>"$tmp/err"; rc=$?
+}
+hat_state; hrun
+[ "$rc" -eq 0 ] || fail "the hat, not saved: exit $rc: $(cat "$tmp/err")"
+[ "$(hval "Output 1 Playback Volume")" = 27,27 ] && [ "$(hval "Mic PGA Volume")" = 1,1 ] && [ "$(hval "PCM Volume")" = 192,192 ] &&
+  [ "$(hval "Left PGA Mux")" = 0 ] && [ "$(hval "Right Mixer Right Bypass Switch")" = off ] || fail "the hat, not saved: not at its defaults"
+grep -q -x 'hat: DigirigZero: Output 1 Playback Volume set to 27,27 (was 30,30)' "$tmp/out" || fail "the hat: the change not said: $(cat "$tmp/out")"
+grep -q -e '\[1\]' "$tmp/calls" && fail "the hat run touched card 1"
+hrun; [ ! -s "$tmp/out" ] && ! grep -q cset "$tmp/calls" || fail "the hat at its defaults: something set again: $(cat "$tmp/out")"
+ok "the hat, not saved: the card's defaults put in force, each change said; a second run sets nothing; no other card touched"
+
+hat_state; printf 'Device\nDigirigZero\n' > "$hroot/etc/link705/sound-saved"; hrun
+[ "$rc" -eq 0 ] || fail "the hat, saved: exit $rc"
+[ "$(hval "Output 1 Playback Volume")" = 30,30 ] && [ "$(hval "Mic PGA Volume")" = 6,6 ] || fail "the hat, saved: the owner's levels changed"
+[ "$(hval "PCM Volume")" = 192,192 ] && [ "$(hval "Left Mixer Right Playback Switch")" = off ] && [ "$(hval "Right PGA Mux")" = 0 ] ||
+  fail "the hat, saved: routing and cross-feed not put back"
+ok "the hat, saved: its transmit and receive levels kept; routing, cross-feed and the hidden levels still put back"
+rm -f "$hroot/etc/link705/sound-saved"
+
 grep -v '^[[:space:]]*#' "$script" | grep -q -E '\b(eval|benchprobe|alsactl)\b|/dev/tty|/dev/serial' && fail "the script names eval, benchprobe, alsactl or a serial port"
 grep -q -x -F 'amixer=${QFT8_AMIXER:-/usr/bin/amixer}' "$script" || fail "the script does not run /usr/bin/amixer"
 grep -v '^[[:space:]]*#' "$script" | grep -q -E 'write_atomic|card_open|mktemp|\btee\b' && fail "the script writes something"

@@ -13,13 +13,18 @@
 
 {% if devices is not none %}
 <p class="note">Playback is the sound going to the radio (the transmit level); capture is the sound coming from it. Too much playback distorts the signal on the air. The card's default of 100 % may be too much for a radio other than the TX-500MP: lower it with the radio on a dummy load; where qFT8 can set the device's level itself, qFT8's own transmit level below is the one to lower. Saved levels are kept across reboots.</p>
-<p class="note">A device whose levels were never saved is set to the card's defaults each time it is found: transmit (playback) 100 %, receive (capture) 100 %, Auto Gain Control off. Save makes the levels shown the ones kept from then on.</p>
+<p class="note">A USB device whose levels were never saved is set to the card's defaults each time it is found: transmit (playback) 100 %, receive (capture) 100 %, Auto Gain Control off. Save makes the levels shown the ones kept from then on.</p>
 <p class="note">A device's monitor (the playback level of an input, which feeds the radio's receive sound back into the transmit sound) is not used here: the card keeps it off.</p>
-{% if not devices %}<div class="box"><p>No USB sound device is plugged in.</p></div>{% endif %}
+{% if not devices %}<div class="box"><p>No USB sound device is plugged in, and no Digirig Zero hat is fitted.</p></div>{% endif %}
 {% for d in devices %}
 <div class="box">
   <div class="name">{{ d.name }}</div>
+  {% if d.hat %}
+  <p class="hint">{{ d.card }} · on the Pi's 40-pin header · radio A on the left channel, radio B on the right</p>
+  <p class="note">The card's defaults are for the TX-500MP, with the hat's DIP 8 OFF (its −20 dB input switch on): transmit 75 % (−3 dB), receive 13 % (+3 dB). Transmit goes from −30 dB (0 %) to +6 dB (100 %) in 1 dB steps: 83 % is 0 dB, and a handheld wants about 28 % (−20 dB). Receive goes from 0 dB (0 %) to +24 dB (100 %) in 3 dB steps. Lower the transmit level with the radio on a dummy load.</p>
+  {% else %}
   <p class="hint">{{ d.card }} · USB port {{ d.port }}</p>
+  {% endif %}
   {% if d.rows %}
   <form method="post" action="/sound/save">
     <input type="hidden" name="card" value="{{ d.card }}">

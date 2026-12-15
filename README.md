@@ -27,7 +27,7 @@
   <tr valign="top">
     <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page: the bridge switched on, Tailscale switched on with the bridge listening on Tailscale only, the address (covered), password and bridge name to enter in qFT8, and the reboot, shut down and factory reset buttons"></a></td>
     <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="190" alt="The Wi-Fi page of a card that is a Wi-Fi Client: the switch between Access Point and Wi-Fi Client, the networks found nearby with the fields for a network's name and password, and the saved networks"></a></td>
-    <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page: playback and capture levels of a USB sound device, and qFT8's own transmit level"></a></td>
+    <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page with the Digirig Zero hat: what its levels mean, the transmit and receive levels of radio A and of radio B (B at the TX-500MP's 75 % and 13 %), and qFT8's own transmit level"></a></td>
   </tr>
   <tr>
     <th>Tailscale</th>
@@ -36,7 +36,7 @@
   </tr>
   <tr valign="top">
     <td align="center"><a href="docs/screenshots/Tailscale.png"><img src="docs/screenshots/Tailscale.png" width="190" alt="The Tailscale page: the installed, the latest and the tested version of Tailscale, and the card's state in its Tailscale network: connected, its name and address (covered), key expiry off, the bridge listening on Tailscale only, the pages answering through Tailscale only"></a></td>
-    <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, and the Remove button"></a></td>
+    <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, the version the card was tested with and a note that the installed one is newer, and the Remove button"></a></td>
     <td align="center"><a href="docs/screenshots/SSH.png"><img src="docs/screenshots/SSH.png" width="190" alt="The SSH page of a card that has joined Tailscale: SSH answers only at the card's Tailscale address (covered) and only while Tailscale is connected; SSH is on for the login pi, with the button Switch SSH off"></a></td>
   </tr>
 </table>
@@ -45,10 +45,11 @@
 |---|---|
 | **Main** | The bridge's switch and status, the **Tailscale** switch, the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager, and it signs the card out of Tailscale and removes Tailscale. Every file it removes that held a secret is overwritten first, and it asks the SD card to drop its unused space; whether old data can then still be read is up to the SD card, so flash the card again before giving it to someone else (the page says so when the card could not ask). |
 | **Wi-Fi** | Switch the card between Access Point (its own network) and Wi-Fi Client (a network nearby); rename the card's own network or change its password; join and forget saved networks. |
-| **Sound** | Transmit and receive levels of every USB sound device, with defaults for a device you have not saved, kept across reboots. |
+| **Sound** | Transmit and receive levels of every USB sound device and of the Digirig Zero hat, with defaults for a device you have not saved, kept across reboots. |
 | **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
 | **Tailscale** | Shown only while the Tailscale switch on the Main page is on. Install or update Tailscale, with a progress bar; join your Tailscale network once, with a sign-in link; see the card's state, its name and the address to type into qFT8. |
 | **SSH** | The **SSH login** of a card flashed from the image (SSH is off until you generate a password there). Shown on a card flashed from the image, and on any card that has joined Tailscale, where it says that SSH answers only at the card's Tailscale address. |
+| **Digirig Zero hat** | Not a page of its own: fit the [hat](#digirig-zero-hat) and the card finds it at boot. The Sound page shows it as one box with the transmit and receive levels of radio A and radio B, with defaults for the TX-500MP, and the bridge offers its serial ports to qFT8: `/dev/ttySC0` for radio A, `/dev/ttySC1` for radio B. |
 
 Every page answers at `http://10.42.0.1` on the card's own network. On
 another network, use the address the Main page shows for the card (its
@@ -419,6 +420,88 @@ on the bench]; press "Generate" there for a password of the card's own, or
 > setup the radio then transmits continuously. See
 > [`docs/pi-setup.md`](docs/pi-setup.md), "Client settings".
 
+## Digirig Zero hat
+
+The image carries the drivers for the **Digirig Zero**, a Raspberry Pi hat
+from [Digirig](https://digirig.net) with a sound card and two serial ports
+for two radios (radio A and radio B). It is not on sale yet. Link705's
+support for it was built and tested on an early prototype (Rev 0.1),
+**generously donated by Denis, K0TX, of [Digirig](https://digirig.net)**.
+Thank you, Denis!
+
+<table>
+  <tr valign="top">
+    <td align="center" width="50%"><a href="docs/screenshots/digirig-zero/hat-top.jpg"><img src="docs/screenshots/digirig-zero/hat-top.jpg" width="400" alt="The Digirig Zero prototype, Rev 0.1, from above: port A and port B, each with its eight DIP switches, a serial jack and an audio and PTT jack, the table of DIP settings printed between them, and the 13.8 V power socket"></a><br><sub>The prototype, Rev 0.1: port A and port B, each with its DIP switches</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/digirig-zero/hat-stack.jpg"><img src="docs/screenshots/digirig-zero/hat-stack.jpg" width="400" alt="The hat on a Raspberry Pi Zero 2 W, which sits on a UPS module with its battery"></a><br><sub>On a Raspberry Pi Zero 2 W, above a UPS module</sub></td>
+  </tr>
+  <tr valign="top">
+    <td align="center"><a href="docs/screenshots/digirig-zero/hat-with-tx500mp.jpg"><img src="docs/screenshots/digirig-zero/hat-with-tx500mp.jpg" width="300" alt="A Lab599 TX-500MP on 7.074 MHz in DIG mode, with the Pi, the hat and the UPS module in front of it, its cables plugged into the hat"></a><br><sub>With the Lab599 TX-500MP on 7.074 MHz</sub></td>
+    <td align="center"><a href="docs/screenshots/digirig-zero/hat-at-work.jpg"><img src="docs/screenshots/digirig-zero/hat-at-work.jpg" width="400" alt="The hat with a radio's two cables plugged in and its green LED lit"></a><br><sub>Plugged in and running</sub></td>
+  </tr>
+</table>
+
+### On the card
+
+Fit the hat with the card switched off. A hat with a programmed EEPROM
+(every hat from Digirig so far) is found at boot; there is nothing to switch
+on.
+
+- **Sound page:** the hat is one box, *Digirig Zero (hat)*, with a row for
+  radio A and one for radio B: the transmit level (the codec's Output 1) and
+  the receive level (its Mic PGA) of each. Until you save them, they are set
+  at every start to the card's defaults for the TX-500MP: transmit 75 %
+  (−3 dB), receive 13 % (+3 dB), with the hat's DIP 8 OFF. A handheld wants
+  much less transmit, about 28 % (−20 dB, Digirig's own default). Routing
+  and cross-feed are kept as Digirig sets them, whatever is saved, so radio
+  A and B stay apart.
+- **The bridge** offers the hat's serial ports to qFT8: `/dev/ttySC0` for
+  radio A and `/dev/ttySC1` for radio B. It leaves them closed until a
+  client picks one. qFT8 opens the whole sound card: what it transmits goes
+  out on both radios' sockets, and what it receives is the mix of both
+  inputs. With one radio, leave the other port's sockets unplugged.
+- **DIP switches for the TX-500MP** (Digirig's getting-started sheet):
+  positions 1, 2 and 6 ON (the TX-500 mode), **position 7 OFF**, and
+  position 8 OFF (the −20 dB input attenuator, which the default receive
+  level expects). With 7
+  ON, opening the serial port raises RTS and keys the radio, and Linux
+  raises RTS at every open. qFT8 keys the TX-500 by CAT, so it needs 7 OFF.
+  Set positions 1 to 6 only as Digirig's sheet lists: another combination
+  can damage the hat.
+
+On a card set up with `install.sh` (way B), install Digirig's own software
+for the driver first; then run Link705's `install.sh`, which switches off
+Digirig's mixer service (it writes to the card, which is read-only) and puts
+the same defaults in force itself.
+
+### Setting up qFT8
+
+On your device, in qFT8's settings:
+
+1. **Radio connection** (the gear next to *Radio configuration*): choose
+   **qFT8 bridge**, pick the card under *Bridge*, and type the password from
+   the card's Main page. Once it says *Connected*, choose the **radio port
+   on the bridge**: `/dev/ttySC0` for radio A, `/dev/ttySC1` for radio B.
+2. **Radio:** choose the radio by hand. For the TX-500MP that is **CAT:
+   Lab599 TX-500MP**.
+3. **Audio devices:** `DigirigZero [default]` for both the microphone and
+   the audio output. qFT8 finds it by itself.
+4. **Transmit level:** set it on the card's **Sound page**. qFT8's own
+   transmit level does not reach the hat's codec.
+
+<table>
+  <tr>
+    <th>Radio connection</th>
+    <th>Radio and audio</th>
+  </tr>
+  <tr valign="top">
+    <td align="center" width="50%"><a href="docs/screenshots/digirig-zero/qft8-bridge-port.png"><img src="docs/screenshots/digirig-zero/qft8-bridge-port.png" width="280" alt="qFT8's Radio connection: the qFT8 bridge, the card link705digirig1 with its address covered, its password, connected, and the radio port on the bridge /dev/ttySC1, named when the bridge was started"></a></td>
+    <td align="center" width="50%"><a href="docs/screenshots/digirig-zero/qft8-radio-and-audio.png"><img src="docs/screenshots/digirig-zero/qft8-radio-and-audio.png" width="280" alt="qFT8's Settings: the radio chosen by hand, CAT: Lab599 TX-500MP, and the microphone and audio output DigirigZero [default], found automatically"></a></td>
+  </tr>
+</table>
+
+The pictures come from the bench: the TX-500MP on radio B (`/dev/ttySC1`),
+with the hat's DIP 8 OFF.
+
 ## Tested with
 
 - Raspberry Pi Zero 2 W, Raspberry Pi OS Lite (64-bit, Debian 13 "trixie")
@@ -427,6 +510,8 @@ on the bench]; press "Generate" there for a password of the card's own, or
 - qFT8 3.42 as the bridge on the card, with the qFT8 3.41 app on an iPhone
 - qFT8 3.46 as the bridge on the card, with qFT8 on a Mac, on the Wi-Fi and
   through Tailscale 1.106.5 (version 1.1, 2026-12-13)
+- The Digirig Zero hat (prototype Rev 0.1) with the TX-500MP on radio B and
+  qFT8 3.47 as the bridge (version 1.2-Beta1, 2026-12-15)
 
 Other radios that qFT8 supports over USB should work the same way, since the
 card passes them through untouched. Reports of what works with your radio are
@@ -435,7 +520,9 @@ not been tried.
 
 ## Status
 
-**1.1.** The qFT8 bridge appliance is the part that is ready. The
+**1.2-Beta1.** Adds the [Digirig Zero hat](#digirig-zero-hat); radio A
+(`/dev/ttySC0`) has not been tried with a radio yet. The qFT8 bridge
+appliance is the part that is ready. The
 repository also holds `link705d`, the start of an **Icom IC-705 network
 emulator** that will let apps written for the IC-705 (such as RadioMail for
 Winlink) use other radios. It is under construction and hidden on the card

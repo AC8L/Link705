@@ -20,6 +20,20 @@ captures/
 *.pcapng
 *.wav
 
+# Photos straight from a phone or camera carry where and when they were
+# taken: commit only a copy made for the web (scripts/image-metadata.py checks)
+docs/screenshots/DigiRig Zero/
+IMG_*.jpg
+IMG_*.jpeg
+IMG_*.JPG
+IMG_*.JPEG
+*.heic
+*.HEIC
+*.heif
+*.HEIF
+*.dng
+*.DNG
+
 # Secrets and local settings
 *.env
 !deploy/*.env.example

@@ -109,6 +109,9 @@ Four units in `deploy/`: `link705-tailscaled` (tailscaled, from `/opt/tailscale/
 - `make build` - cross-build for linux/arm64 into `bin/linux-arm64/`
 - `make image` - build the SD card image into `dist/` in Docker (`image/docker-build.sh`)
 - `make sync-public` - copy the public part of the maintainer's working tree to the public repository (`scripts/sync-public.sh`)
+
+Pictures: a photo straight from a phone carries where, when and with what it was taken. Commit only a copy made for the web, resized and without that metadata; the originals stay out of git (`.gitignore` names phone file names, HEIC, HEIF and DNG). `scripts/image-metadata.py FILE...` names what a picture carries (GPS position, camera, lens, serial number, date taken, author); `make test` runs it over every picture git tracks, and `scripts/sync-public.sh` refuses to copy anything while one carries it.
+
 - `make card-install` - set up the card from a stock Raspberry Pi OS Lite system, or bring it up to date; safe to run again, also on a read-only card (`PI ?= pi@link705.local`; a card with this version answers at `<bridge name>.local`, so `make PI=pi@<bridge-name>.local card-install`)
 - `make deploy` - build, install `link705d` and `benchprobe` on the Pi and restart `link705d` if it is running
 - `make logs` - follow the daemon's journal on the Pi

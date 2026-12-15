@@ -27,7 +27,7 @@
   <tr valign="top">
     <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page: the bridge switched on, Tailscale switched on with the bridge listening on Tailscale only, the address (covered), password and bridge name to enter in qFT8, and the reboot, shut down and factory reset buttons"></a></td>
     <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="190" alt="The Wi-Fi page of a card that is a Wi-Fi Client: the switch between Access Point and Wi-Fi Client, the networks found nearby with the fields for a network's name and password, and the saved networks"></a></td>
-    <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page with the Digirig Zero hat: what its levels mean, the transmit and receive levels of radio A and of radio B (B at the TX-500MP's 75 % and 13 %), and qFT8's own transmit level"></a></td>
+    <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page with a USB radio (a QMX, whose controls are switches) and the Digirig Zero hat: what its levels mean, radio A at Digirig's 28 % and 0 %, radio B at the TX-500MP's 75 % and 13 %, and qFT8's own transmit level"></a></td>
   </tr>
   <tr>
     <th>Tailscale</th>
@@ -36,7 +36,7 @@
   </tr>
   <tr valign="top">
     <td align="center"><a href="docs/screenshots/Tailscale.png"><img src="docs/screenshots/Tailscale.png" width="190" alt="The Tailscale page: the installed, the latest and the tested version of Tailscale, and the card's state in its Tailscale network: connected, its name and address (covered), key expiry off, the bridge listening on Tailscale only, the pages answering through Tailscale only"></a></td>
-    <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, the version the card was tested with and a note that the installed one is newer, and the Remove button"></a></td>
+    <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, and the Remove button"></a></td>
     <td align="center"><a href="docs/screenshots/SSH.png"><img src="docs/screenshots/SSH.png" width="190" alt="The SSH page of a card that has joined Tailscale: SSH answers only at the card's Tailscale address (covered) and only while Tailscale is connected; SSH is on for the login pi, with the button Switch SSH off"></a></td>
   </tr>
 </table>
@@ -511,7 +511,7 @@ with the hat's DIP 8 OFF.
 - qFT8 3.46 as the bridge on the card, with qFT8 on a Mac, on the Wi-Fi and
   through Tailscale 1.106.5 (version 1.1, 2026-12-13)
 - The Digirig Zero hat (prototype Rev 0.1) with the TX-500MP on radio B and
-  qFT8 3.47 as the bridge (version 1.2-Beta1, 2026-12-15)
+  qFT8 3.47 as the bridge (version 1.2, 2026-12-15)
 
 Other radios that qFT8 supports over USB should work the same way, since the
 card passes them through untouched. Reports of what works with your radio are
@@ -520,7 +520,7 @@ not been tried.
 
 ## Status
 
-**1.2-Beta1.** Adds the [Digirig Zero hat](#digirig-zero-hat); radio A
+**1.2.** Adds the [Digirig Zero hat](#digirig-zero-hat); radio A
 (`/dev/ttySC0`) has not been tried with a radio yet. The qFT8 bridge
 appliance is the part that is ready. The
 repository also holds `link705d`, the start of an **Icom IC-705 network

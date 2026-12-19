@@ -253,9 +253,12 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 
 ### Updating a card
 
-From version 1.3 the card updates itself from the latest release. Open the
-**Update** tab (the version at the foot of every page links to it): it shows
-the card's version, the latest release and its notes. Press **Update to X.Y**
+From version 1.3 the card updates itself from the latest release. Updates
+are off on a fresh card: switch **Updates** on at the bottom of the Main page
+(the last row, under Tailscale). The **Update** tab then appears, and the
+version at the foot of every page links to it. Switched off, the tab is gone
+and the card looks nothing up. The Update tab shows the card's version, the
+latest release and its notes. Press **Update to X.Y**
 and confirm once. The card puts the radio in standby, downloads the release's
 update file, checks it against the release's `SHA256SUMS`, installs it and
 restarts. Your settings stay: Wi-Fi, qFT8, the bridge password, Tailscale and
@@ -263,9 +266,11 @@ the mode. A power cut during the install is finished at the next boot.
 
 - Only newer releases are offered. To go back, flash an older image.
 - Betas (versions such as `1.3-beta2`, marked pre-release on the release page)
-  are offered only to a card that is already on a beta. A card on a beta is
-  offered the next beta or the release, whichever is newer; once it is on the
-  release it no longer sees betas. To join the betas, flash a beta's image.
+  are offered while the **Betas** switch on the Update tab is on. It is off on
+  a card on a release and on on a card on a beta, until you change it. With
+  it on, the card is offered the newest beta or release; with it off, the
+  newest release only. Switching Betas off on a beta card does not take it
+  back: it is offered the next release that is newer than its beta.
 - A release built on another Raspberry Pi OS than the card's says it needs a
   fresh flash.
 - A card on 1.2 or older has no Update tab: flash the new image once, or run
@@ -585,10 +590,11 @@ not been tried.
 
 ## Status
 
-**1.3-beta1**, a beta of 1.3. Adds the [TCI Server](#tci-server) and
-[updates from the card's Update tab](#updating-a-card). Betas are offered
-only to a card already on a beta: a card on 1.2 flashes this image to join
-them. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its radio A
+**1.3-beta2**, a beta of 1.3. Adds the [TCI Server](#tci-server) and
+[updates from the card's Update tab](#updating-a-card), switched on at the
+bottom of the Main page, with a Betas switch on the Update tab. A card on
+1.3-beta1 updates to it from its Update tab, then shows Updates off until it
+is switched on again; a card on 1.2 flashes this image. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its radio A
 (`/dev/ttySC0`) has not been tried with a radio yet. The qFT8 bridge
 appliance is the part that is ready. The
 repository also holds `link705d`, the start of an **Icom IC-705 network

@@ -1,7 +1,28 @@
 #!/usr/bin/env bash
-# update check|start|run|resume: the card's own Link705 software, updated from
-# the Link705 release page (github.com/AC8L/Link705). The pages run check and
-# start through sudo with a fixed verb; run and resume are run by their units.
+# update check|start|run|resume|on|off|betas-on|betas-off: the card's own Link705 software,
+# updated from the Link705 release page (github.com/AC8L/Link705). The pages
+# run check, start, on, off, betas-on and betas-off through sudo with a fixed
+# verb; run and resume are run by their units.
+#
+#   on     the switch on the Main page: /etc/link705/updates says "on" (644,
+#          root), written with the card open. Exit 0, or 1 when it could not
+#          be saved.
+#   off    removes that file, with the card open. Refused (exit 2, nothing
+#          changed) while an update is in progress: its unit active, its
+#          marker on the card (an install cut short, finished at the next
+#          boot) or update.lock held. Off is the card's state without the
+#          file, as on a fresh card and after a factory reset.
+#          While updates are off, check and start are refused (exit 2,
+#          "updates are switched off"), and run refuses to begin a new
+#          update; an update cut short (the marker) is still finished, by
+#          resume and run, whatever the switch says.
+#   betas-on, betas-off  the Update page's Betas switch:
+#          /etc/link705/update-betas says "on" or "off" (644, root), written
+#          with the card open. Without it (a fresh card, a factory reset) a
+#          card on a beta follows betas and any other card does not. The
+#          answer check saved is emptied, as it was for the other choice:
+#          look the latest release up again. Refused (exit 2, nothing
+#          changed) while an update is in progress (its unit, update.lock).
 #
 #   check  looks up the newest release this card follows and remembers the
 #          answer in $LINK705_RUN/update-latest: three lines,
@@ -14,11 +35,11 @@
 #          Prints the version. A release version is 1 to 4 groups of 1 to 4
 #          digits joined by dots, with or without -beta<k> after them (k from
 #          1 to 99, no leading zero, lower case): 1.3, 1.3.1, 1.3-beta2. The
-#          tag is v<version>-build.<n>. A card on a beta (its version before
-#          any +label has -beta) follows betas and releases; any other card
-#          releases only. A card on a release asks the GitHub API for
+#          tag is v<version>-build.<n>. A card whose Betas switch is on (see
+#          betas-on) follows betas and releases; any other card releases
+#          only. A card that follows releases only asks the GitHub API for
 #          releases/latest (never a pre-release, however many betas came
-#          after it); a card on a beta asks for the list releases?per_page=20
+#          after it); a card that follows betas asks for the list releases?per_page=20
 #          (the answer at most 1 MiB either way). Drafts, tags that break the
 #          rule and pre-releases whose version is not a beta (an rc, an alpha)
 #          are passed over; a beta version is a beta whether or not it is
@@ -128,7 +149,17 @@ cut_short="the update was cut short and its copy is damaged; press Update again"
 free_mb=${UPDATE_FREE_MB:-200}
 case "$free_mb" in ''|*[!0-9]*) free_mb=200 ;; esac
 
-usage() { echo "usage: update check|start|run|resume" >&2; exit 2; }
+usage() { echo "usage: update check|start|run|resume|on|off|betas-on|betas-off" >&2; exit 2; }
+betas_file="$LINK705_ROOT/etc/link705/update-betas"
+switch_file="$LINK705_ROOT/etc/link705/updates"
+off_said="updates are switched off: switch them on on the Main page"
+# switched_on: the switch file's first line is "on" (a plain file only).
+switched_on() {
+  local l=""
+  [ -f "$switch_file" ] && [ ! -L "$switch_file" ] || return 1
+  { IFS= read -r l < "$switch_file"; } 2>/dev/null
+  [ "$l" = on ]
+}
 
 is_version() { [[ "$1" =~ ^[0-9]{1,4}(\.[0-9]{1,4}){0,3}(-beta[1-9][0-9]?)?$ ]]; }
 
@@ -225,18 +256,29 @@ print(v); print(tag); print("file" if have else "nofile")
 ' "$1" "$2" "$3"
 }
 
+# follows_betas: the Betas switch: its file's first line "on" or "off" (a
+# plain file only); without one, on for a card on a beta (its version before
+# any +label has -beta) and off for any other.
+follows_betas() {
+  local l="" mine
+  if [ -f "$betas_file" ] && [ ! -L "$betas_file" ]; then
+    { IFS= read -r l < "$betas_file"; } 2>/dev/null
+    case "$l" in on) return 0 ;; off) return 1 ;; esac
+  fi
+  mine=$(card_version) || return 1
+  mine=${mine%%+*}
+  is_version "$mine" && [[ "$mine" == *-beta* ]]
+}
+
 # lookup: asks the release page for its releases and keeps the newest the
 # card follows (betas only on a card on a beta). Sets answer (the three
 # lines) and leaves the notes in $notes_file; fails without an answer.
 answer=""
 lookup() {
-  local j="" n="" url=$api channel=release mine
+  local j="" n="" url=$api channel=release
   local proto=(--proto =https --proto-redir =https)
   answer=""
-  if mine=$(card_version); then
-    mine=${mine%%+*}
-    if is_version "$mine" && [[ "$mine" == *-beta* ]]; then channel=beta; url=$api_list; fi
-  fi
+  if follows_betas; then channel=beta; url=$api_list; fi
   if mkdir -p "$LINK705_RUN" 2>/dev/null; then
     j=$(mktemp "$LINK705_RUN/update-api.XXXXXX" 2>/dev/null) && n=$(mktemp "$LINK705_RUN/update-notes.XXXXXX" 2>/dev/null) \
       || { rm -f "$j" "$n"; return 1; }
@@ -252,6 +294,7 @@ lookup() {
 }
 
 check() {
+  switched_on || { echo "update: $off_said" >&2; return 2; }
   if lookup; then
     put_line "$latest_file" "$answer" || { echo "update: could not save the answer in $latest_file" >&2; return 1; }
     printf '%s\n' "${answer%%$'\n'*}"
@@ -327,6 +370,7 @@ refuse() { echo "update: $1" >&2; exit 2; }
 
 start() {
   local card
+  switched_on || refuse "$off_said"
   [ "$(card_kind)" = image ] || refuse "this card was set up with the installer: update it with the installer: $installer_cmd"
   read_latest || refuse "look the latest release up first"
   [ "$rel_file" = file ] || refuse "this release has no update file"
@@ -362,6 +406,57 @@ start() {
 }
 
 # ---- resume ----
+
+# ---- on, off ----
+
+switch_on() {
+  . "$LINK705_LIB/card-lib.sh"
+  card_open || { echo "update: the card could not be made writable; updates were not switched on" >&2; exit 1; }
+  if ! { mkdir -p "${switch_file%/*}" && printf 'on\n' | write_atomic "$switch_file" 0644 root:root; }; then
+    card_close
+    echo "update: the switch could not be saved" >&2; exit 1
+  fi
+  card_close || { echo "update: the card could not be made read-only again (a reboot puts that right)" >&2; exit 1; }
+  exit 0
+}
+
+switch_off() {
+  . "$LINK705_LIB/card-lib.sh"
+  mkdir -p "$LINK705_RUN" 2>/dev/null || { echo "update: cannot make $LINK705_RUN" >&2; exit 1; }
+  { exec 7>>"$lock_file"; } 2>/dev/null || { echo "update: cannot open the lock file" >&2; exit 1; }
+  flock -n 7 || refuse "an update is in progress; switch updates off when it is done"
+  if mode_running "$unit" || [ -e "$marker" ] || [ -L "$marker" ]; then
+    refuse "an update is in progress; switch updates off when it is done"
+  fi
+  [ -e "$switch_file" ] || [ -L "$switch_file" ] || exit 0
+  card_open || { echo "update: the card could not be made writable; updates were not switched off" >&2; exit 1; }
+  rm -f "$switch_file"
+  if [ -e "$switch_file" ] || [ -L "$switch_file" ]; then
+    card_close
+    echo "update: the switch could not be removed" >&2; exit 1
+  fi
+  card_close || { echo "update: the card could not be made read-only again (a reboot puts that right)" >&2; exit 1; }
+  exit 0
+}
+
+betas() {
+  local want=$1
+  . "$LINK705_LIB/card-lib.sh"
+  mkdir -p "$LINK705_RUN" 2>/dev/null || { echo "update: cannot make $LINK705_RUN" >&2; exit 1; }
+  { exec 7>>"$lock_file"; } 2>/dev/null || { echo "update: cannot open the lock file" >&2; exit 1; }
+  flock -n 7 || refuse "an update is in progress; change this when it is done"
+  mode_running "$unit" && refuse "an update is in progress; change this when it is done"
+  card_open || { echo "update: the card could not be made writable; the Betas switch was not changed" >&2; exit 1; }
+  if ! { mkdir -p "${betas_file%/*}" && printf '%s\n' "$want" | write_atomic "$betas_file" 0644 root:root; }; then
+    card_close
+    echo "update: the Betas switch could not be saved" >&2; exit 1
+  fi
+  card_close || { echo "update: the card could not be made read-only again (a reboot puts that right)" >&2; exit 1; }
+  # The answer looked up was for the other choice.
+  put_line "$latest_file" ""
+  rm -f "$notes_file"
+  exit 0
+}
 
 resume() {
   if [ -e "$marker" ] || [ -L "$marker" ]; then
@@ -573,6 +668,7 @@ run_update() {
     members_inside "$file" && unpack "$file" || die "$cut_short"
     [ "$(manifest version)" = "$rel_version" ] || die "$cut_short"
   else
+    switched_on || die "updates are switched off; nothing was installed"
     [ "$(card_kind)" = image ] || die "this card was set up with the installer: update it with the installer: $installer_cmd"
     read_latest || die "look the latest release up first"
     [ "$rel_file" = file ] || die "this release has no update file"
@@ -710,6 +806,10 @@ main() {
     start) start ;;
     run) run_update ;;
     resume) resume ;;
+    on) switch_on ;;
+    off) switch_off ;;
+    betas-on) betas on ;;
+    betas-off) betas off ;;
     *) usage ;;
   esac
   exit 1

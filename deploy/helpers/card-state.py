@@ -785,7 +785,9 @@ def update():
     from update-latest's three lines (version, tag, file or nofile); a tag
     that does not fit the release rule, or a missing third line, gives ""
     and False. installer_card: no image-info, so update.sh refuses it.
-    pending: the marker of an install cut short."""
+    pending: the marker of an install cut short. switch: the Main page's
+    Updates switch (update_switch). betas: the Update tab's Betas switch
+    (update_betas)."""
     latest, age = fetch_latest("update-latest", rule=release_version)
     lines = (read_small(os.path.join(RUN, "update-latest"), 256) or "").split("\n")
     tag, has_file = "", False
@@ -802,7 +804,30 @@ def update():
             "fetch": word, "fetch_reason": reason,
             "fetch_bytes": fetch_bytes("/var/lib/link705/staging-update", UPDATE_FILE_RE),
             "fetch_total": fetch_total("update.size"),
-            "pending": os.path.lexists(under_root("/var/lib/link705/update-pending"))}
+            "pending": os.path.lexists(under_root("/var/lib/link705/update-pending")),
+            "switch": update_switch(), "betas": update_betas(mine)}
+
+
+def update_betas(mine):
+    """The Update tab's Betas switch, as update.sh's follows_betas reads it:
+    /etc/link705/update-betas, a plain file whose first line is "on" or
+    "off"; without one (or with anything else), on for a card on a beta and
+    off for any other."""
+    path = under_root("/etc/link705/update-betas")
+    if plain_file(path):
+        word = first_line(read_small(path, 64))
+        if word in ("on", "off"):
+            return word == "on"
+    base = release_version((mine or "").split("+")[0])
+    return "-beta" in base
+
+
+def update_switch():
+    """The Main page's Updates switch: on when /etc/link705/updates is a
+    plain file whose first line is "on" (update.sh's switched_on); off
+    without it, as on a fresh card."""
+    path = under_root("/etc/link705/updates")
+    return plain_file(path) and first_line(read_small(path, 64)) == "on"
 
 
 UPDATE_FILE_RE = re.compile(r"link705-.*-update\.tar\.gz")
@@ -1256,7 +1281,8 @@ NO_TAILSCALE = {"switch": False, "installed": False, "version": "", "tested": ""
 
 NO_UPDATE = {"version": "", "latest": "", "tag": "", "has_file": False, "latest_age": None,
              "notes": "", "newer": False, "installer_card": False, "fetch": "", "fetch_reason": "",
-             "fetch_bytes": None, "fetch_total": None, "pending": False}
+             "fetch_bytes": None, "fetch_total": None, "pending": False, "switch": False,
+             "betas": False}
 
 
 def safely(fn, empty, *args):

@@ -57,11 +57,11 @@ def default_state():
         "qft8": {"installed": True, "fetch": "done", "fetch_reason": "", "version": "3.39",
                  "previous": "", "tested": "3.39", "latest": "3.39", "latest_age": 30,
                  "unpacked": True, "fetch_bytes": None, "fetch_total": None, "present": True},
-        # An up-to-date card made from the image.
+        # An up-to-date card made from the image, with updates switched on.
         "update": {"version": "1.3", "latest": "1.3", "tag": "v1.3-build.1", "has_file": True,
                    "latest_age": 30, "notes": "", "newer": False, "installer_card": False,
                    "fetch": "", "fetch_reason": "", "fetch_bytes": None, "fetch_total": None,
-                   "pending": False},
+                   "pending": False, "switch": True, "betas": False},
         "network": {"on": "ap", "name": "Link-705", "mode": "ap", "ap_name": "Link-705",
                     "ap_password": "abcdefgh", "ap_default_password": True,
                     "saved": [{"id": HOME_UUID, "ssid": "HomeWiFi", "active": False}],
@@ -129,6 +129,12 @@ class FakeCard:
 
     def update_start(self):
         return self._call("update_start")
+
+    def update_switch(self, want):
+        return self._call("update_switch", want)
+
+    def update_betas(self, want):
+        return self._call("update_betas", want)
 
     def qft8_back(self):
         return self._call("qft8_back")

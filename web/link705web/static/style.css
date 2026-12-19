@@ -73,6 +73,9 @@ h2 { margin: 0 0 4px; font-size: 12px; font-weight: 700; text-transform: upperca
 .kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
 .kv > :last-child { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; text-align: right;
   overflow-wrap: anywhere; }
+.kv.betas { align-items: center; }
+.kv.betas > :last-child { display: flex; align-items: center; gap: 8px; font: inherit; text-align: left; }
+.kv.betas form { flex: none; }
 .field { display: block; flex: 1; font-size: 12.5px; color: #51647a; font-weight: 600; }
 .field input, .field select { display: block; width: 100%; margin-top: 3px; border: 1px solid #8fa9c0;
   border-radius: 6px; padding: 8px 9px; background: #fff; color: #14263a; font: inherit;

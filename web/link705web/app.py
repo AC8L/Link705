@@ -354,6 +354,24 @@ def sign_in_link(t):
     return ""
 
 
+def update_on(state):
+    """Whether the Main page's Updates switch is on: the Update tab, its
+    addresses and the footer's link are there only then."""
+    return bool(state) and (state.get("update") or {}).get("switch") is True
+
+
+def update_row(up):
+    """The Main page's Updates row: (on, the words after "Updates are On")."""
+    on = up.get("switch") is True
+    if not on:
+        return on, ""
+    if up.get("fetch") in UPDATE_BUSY:
+        return on, "updating"
+    if up.get("newer") and up.get("has_file") and not up.get("installer_card"):
+        return on, "%s is available" % up.get("latest")
+    return on, ""
+
+
 def tailscale_row(t):
     """The Main page's row: (whether the switch is on, whether the dot is
     green, the words after "Tailscale is On"), and the hint lines."""
@@ -707,6 +725,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         return {"emulator_ready": emulator_ready, "version": read_card_version(version_file), "callsign": CALLSIGN,
                 "copyright_year": COPYRIGHT_YEAR,
                 "tailscale_on": bool(state) and tailscale_part(state)["switch"] is True,
+                "update_on": update_on(state),
                 "ssh_tab": bool(state) and ssh_page_offered(state)}
 
     def head_of(state):
@@ -786,8 +805,13 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             if request.path.startswith("/tailscale/") and request.path != "/tailscale/switch" \
                     and tailscale_part(g.get("state") or {})["switch"] is not True:
                 return not_found(_error)
+            # Nor the Update tab's, while updates are off.
+            if request.path.startswith("/update/") and request.path != "/update/switch" \
+                    and not update_on(g.get("state")):
+                return not_found(_error)
             for prefix, page in (("/wifi/", "/wifi"), ("/sound/", "/sound"),
-                                 ("/qft8/", "/qft8"), ("/update/", "/update"), ("/initialize/", "/initialize"),
+                                 ("/qft8/", "/qft8"), ("/update/switch", "/"), ("/update/", "/update"),
+                                 ("/initialize/", "/initialize"),
                                  ("/tailscale/switch", "/"), ("/tailscale/", "/tailscale"),
                                  ("/bridge-name", "/")):
                 if request.path.startswith(prefix):
@@ -833,6 +857,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             shown=shown_modes(state, emulator_ready),
             default_login_user=default_login_user(state),
             ts=ts, ts_row=tailscale_row(ts), ts_bound=bool(tailscale_address(ts["bridge_bind"])),
+            up_row=update_row(state.get("update") or {}),
             busy=fetch_busy(state), notice=notice, password=password,
             ssh=state.get("ssh") or {}, typed_name=typed_name), status
 
@@ -1326,8 +1351,37 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def update_refused(text):
         return update_page({"kind": "error", "text": text}, 400)
 
+    def update_wanted():
+        """The Update tab's own addresses are there only while updates are on."""
+        if not update_on(g.state):
+            abort(404)
+
+    @app.post("/update/switch")
+    def update_switch():
+        want = request.form.get("to", "")
+        if want not in ("on", "off"):
+            return refused("Unknown choice. Updates are switched on or off.")
+        result = card.update_switch(want)
+        return main_page(None if result.ok else notice_for(result), fresh=True)
+
+    @app.post("/update/betas")
+    def update_betas():
+        update_wanted()
+        want = request.form.get("to", "")
+        if want not in ("on", "off"):
+            return update_refused("Unknown choice. Betas are switched on or off.")
+        if g.state["update"].get("fetch") in UPDATE_BUSY:
+            return update_refused(UPDATE_BUSY_REFUSAL)
+        result = card.update_betas(want)
+        if result.ok:
+            # The answer looked up was for the other choice: look again.
+            card.update_check()  # a failure is shown in the state
+        fresh_state()
+        return update_page(None if result.ok else notice_for(result))
+
     @app.get("/update")
     def update():
+        update_wanted()
         if g.state["update"].get("fetch") not in UPDATE_BUSY and needs_lookup(g.state, "update"):
             card.update_check()  # its answer is in the state; a failure is shown there too
             fresh_state()
@@ -1335,12 +1389,14 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
 
     @app.post("/update/check")
     def update_check():
+        update_wanted()
         result = card.update_check()
         fresh_state()
         return update_page(None if result.ok else notice_for(result))
 
     @app.post("/update/start")
     def update_start():
+        update_wanted()
         up = g.state["update"]
         # The helper makes these refusals too; the page makes them first, as it
         # does for qFT8, so nothing is asked of the card that cannot happen.

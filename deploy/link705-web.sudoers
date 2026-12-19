@@ -27,7 +27,12 @@ link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale off
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale connect
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale check
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale start-install
-# update: the two verbs the Update tab uses, fixed here. "update run" and
-# "update resume" are for the unit and the boot, not for the pages.
+# update: the verbs the Update tab and the Main page's Updates switch use,
+# fixed here. "update run" and "update resume" are for the unit and the boot,
+# not for the pages.
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update check
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update start
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update on
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update off
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update betas-on
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update betas-off

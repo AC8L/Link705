@@ -49,7 +49,10 @@
 #      emptied (the directory stays), its marker update-pending, and the run
 #      files update-latest, update-notes, update.status, update.size and
 #      update-install.err (update.lock, a lock file, and base-os, part of
-#      the image, stay)
+#      the image, stay); and the Main page's Updates switch
+#      (/etc/link705/updates): updates are off again, as on a fresh card;
+#      and the Update tab's Betas switch (/etc/link705/update-betas): the
+#      default by the card's version again
 #   5. the stored sound levels removed, and the list of sound devices the
 #      owner saved (/etc/link705/sound-saved) emptied, as a fresh install
 #      leaves it: every USB sound device gets the card's default levels again
@@ -546,7 +549,10 @@ factory qft8-bridge.env.example "$settings" 644 root:root || r=1
 factory config.example.json "$config" 640 root:link705 || r=1
 # The TCI server's settings: its radio chosen on the Initialize page goes.
 factory tci.env.example "$etc/tci.env" 644 root:root || r=1
-# An update's leftovers (never an update in progress: refused above).
+# An update's leftovers (never an update in progress: refused above), and
+# its switch: off, as on a fresh card.
+remove_file "$etc/updates" || r=1
+remove_file "$etc/update-betas" || r=1
 remove_file "$LINK705_ROOT/var/lib/link705/update-pending" || r=1
 for n in update-latest update-notes update.status update.size update-install.err; do
   remove_file "$LINK705_RUN/$n" || r=1

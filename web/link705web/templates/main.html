@@ -73,6 +73,19 @@
   </td>
   {{ switch("tci", modes.tci, not tci.chosen) }}
 </tr>
+{# The emulator is hidden until it is built. #}
+{% if emulator_ready %}
+<tr class="mode" id="emulator">
+  {{ status(modes.emulator) }}
+  <td>
+    <div class="name">IC-705 Emulator</div>
+    {{ state_line("Emulator", shown.emulator, "") }}
+    <div class="hint">for RadioMail</div>
+    {% if modes.emulator == "failed" %}<div class="reason">{{ modes.emulator_error or "failed" }}</div>{% endif %}
+  </td>
+  {{ switch("emulator", modes.emulator, not emulator_ready) }}
+</tr>
+{% endif %}
 {# Tailscale: its own row, switched like the bridge. The row does not say
    how to connect: the box "Enter in qFT8 on the client" does, and it alone.
    Which network a card that has joined is in is said here while that box's
@@ -103,19 +116,20 @@
   </td>
   {{ toggle("/tailscale/switch", "to", "off" if ts_on else "on", ts_on, false) }}
 </tr>
-{# The emulator is hidden until it is built. #}
-{% if emulator_ready %}
-<tr class="mode" id="emulator">
-  {{ status(modes.emulator) }}
+{# Updates: always the last row, under Tailscale. While it is on, the Update
+   tab is there and the card can update itself from the Link705 release page;
+   off (a fresh card, a factory reset) hides the tab. #}
+{% set up_on, up_more = up_row %}
+<tr class="mode" id="updates">
+  {{ status('active' if up_on else 'inactive') }}
   <td>
-    <div class="name">IC-705 Emulator</div>
-    {{ state_line("Emulator", shown.emulator, "") }}
-    <div class="hint">for RadioMail</div>
-    {% if modes.emulator == "failed" %}<div class="reason">{{ modes.emulator_error or "failed" }}</div>{% endif %}
+    <div class="name">Updates</div>
+    <div class="state {{ 'on' if up_on else 'off' }}">Updates are {{ 'On' if up_on else 'Off' }}{% if up_more %}<span class="more"> · {{ up_more }}</span>{% endif %}</div>
+    <div class="hint">update the card from the Link705 release page</div>
+    {% if up_on %}<div class="hint">see the <a href="/update">Update page</a>.</div>{% endif %}
   </td>
-  {{ switch("emulator", modes.emulator, not emulator_ready) }}
+  {{ toggle("/update/switch", "to", "off" if up_on else "on", up_on, false) }}
 </tr>
-{% endif %}
 </table>
 {% if emulator_ready %}
 <p class="note">Only one holds the radio: switching one on switches the others off. All off = standby. The choice is kept across reboots.</p>

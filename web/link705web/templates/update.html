@@ -19,7 +19,6 @@
       {{ "Betas are offered as well as releases." if up.betas else "Only releases are offered." }}</span>
   </div>
 </div>
-{% if up.notes and up.newer and not busy %}<div class="notes">{{ up.notes }}</div>{% endif %}
 
 {% if busy %}
 <p class="notice wait">{{ busy_line }}</p>

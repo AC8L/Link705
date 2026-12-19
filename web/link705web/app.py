@@ -801,14 +801,14 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         guard has already run, so a foreign Host never gets here. The address
         is fixed by this program; nothing of the request is carried over."""
         if request.method in ("GET", "HEAD"):
-            # The Tailscale buttons' addresses are not there while it is off.
+            # The Tailscale buttons' addresses lead to the Main page while it
+            # is off, and the Update tab's while updates are off.
             if request.path.startswith("/tailscale/") and request.path != "/tailscale/switch" \
                     and tailscale_part(g.get("state") or {})["switch"] is not True:
-                return not_found(_error)
-            # Nor the Update tab's, while updates are off.
+                return redirect("/", 303)
             if request.path.startswith("/update/") and request.path != "/update/switch" \
                     and not update_on(g.get("state")):
-                return not_found(_error)
+                return redirect("/", 303)
             for prefix, page in (("/wifi/", "/wifi"), ("/sound/", "/sound"),
                                  ("/qft8/", "/qft8"), ("/update/switch", "/"), ("/update/", "/update"),
                                  ("/initialize/", "/initialize"),
@@ -1352,9 +1352,13 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         return update_page({"kind": "error", "text": text}, 400)
 
     def update_wanted():
-        """The Update tab's own addresses are there only while updates are on."""
+        """The Update tab's own addresses are there only while updates are on.
+        Off, they lead to the Main page, drawn afresh (Sardar's call): an
+        Update page that refreshes itself while the card restarts must not
+        end on an error when the new version has updates switched off.
+        Nothing is done."""
         if not update_on(g.state):
-            abort(404)
+            abort(redirect("/", 303))
 
     @app.post("/update/switch")
     def update_switch():
@@ -1518,9 +1522,11 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         return tailscale_page(None if result.ok else notice_for(result))
 
     def tailscale_wanted():
-        """The Tailscale page's own addresses are there only while it is on."""
+        """The Tailscale page's own addresses are there only while it is on;
+        off, they lead to the Main page and nothing is done, as the Update
+        tab's."""
         if tailscale_part(g.state)["switch"] is not True:
-            abort(404)
+            abort(redirect("/", 303))
         return tailscale_part(g.state)
 
     @app.get("/tailscale")

@@ -257,9 +257,8 @@ From version 1.3 the card updates itself from the latest release. Updates
 are off on a fresh card: switch **Updates** on at the bottom of the Main page
 (the last row, under Tailscale). The **Update** tab then appears, and the
 version at the foot of every page links to it. Switched off, the tab is gone
-and the card looks nothing up. The Update tab shows the card's version, the
-latest release and its notes. Press **Update to X.Y**
-and confirm once. The card puts the radio in standby, downloads the release's
+and the card looks nothing up. The Update tab shows the card's version and
+the latest release. Press **Update to X.Y** and confirm once. The card puts the radio in standby, downloads the release's
 update file, checks it against the release's `SHA256SUMS`, installs it and
 restarts. Your settings stay: Wi-Fi, qFT8, the bridge password, Tailscale and
 the mode. A power cut during the install is finished at the next boot.
@@ -590,11 +589,12 @@ not been tried.
 
 ## Status
 
-**1.3-beta2**, a beta of 1.3. Adds the [TCI Server](#tci-server) and
+**1.3-beta3**, a beta of 1.3. Adds the [TCI Server](#tci-server) and
 [updates from the card's Update tab](#updating-a-card), switched on at the
 bottom of the Main page, with a Betas switch on the Update tab. A card on
-1.3-beta1 updates to it from its Update tab, then shows Updates off until it
-is switched on again; a card on 1.2 flashes this image. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its radio A
+1.3-beta1 or 1.3-beta2 updates to it from its Update tab (a card coming from
+1.3-beta1 then shows Updates off until it is switched on again); a card on
+1.2 flashes this image. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its radio A
 (`/dev/ttySC0`) has not been tried with a radio yet. The qFT8 bridge
 appliance is the part that is ready. The
 repository also holds `link705d`, the start of an **Icom IC-705 network
@@ -608,8 +608,9 @@ Pi (tested only in an arm64 container). Reports are welcome.
 ## How the image is built
 
 Every merge to `main` builds the image on GitHub Actions and publishes it as
-a [release](https://github.com/AC8L/Link705/releases): one file, the image,
-with its SHA-256 in the release notes. Every pull request builds it too
+a [release](https://github.com/AC8L/Link705/releases): the image, the update
+file that cards on 1.3 or later install from their Update tab, and
+`SHA256SUMS`. Every pull request builds it too
 and attaches it to the run. The workflow uses the same
 [`image/build-image.sh`](image/build-image.sh) as way C.
 

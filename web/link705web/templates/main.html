@@ -186,6 +186,7 @@
   </form>
   <form method="post" action="/bridge-password" class="row">
     <input type="hidden" name="action" value="set">
+    <input type="hidden" name="once" value="{{ once }}">
     <label class="field">Your own password
       <input type="text" name="password" minlength="8" maxlength="64" autocomplete="off"
         autocapitalize="none" spellcheck="false"{{ ' disabled' if not qft8.installed }}>

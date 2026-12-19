@@ -232,8 +232,16 @@ class Client:
     def get(self, path, **kw):
         return self.open("GET", path, **kw)
 
-    def post(self, path, **kw):
-        return self.open("POST", path, **kw)
+    def post(self, path, raw=False, **kw):
+        """A form, as a browser sends it: a form's answer leads to its
+        one-time address (/shown/...), which is followed, as the browser
+        does, with the same Host. raw: the form's own answer, not followed."""
+        r = self.open("POST", path, **kw)
+        where = r.headers.get("Location", "")
+        if raw or r.status_code != 303 or not where.startswith("/shown/"):
+            return r
+        host = (kw.get("headers") or {}).get("Host")
+        return self.get(where, headers={"Host": host} if host else None)
 
 
 @pytest.fixture

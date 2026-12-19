@@ -17,11 +17,13 @@ request is handled and read again after an action that may have changed it.
 import json
 import os
 import re
+import secrets
 import stat
+import threading
 import time
 from urllib.parse import urlsplit
 
-from flask import Flask, abort, g, redirect, render_template, request
+from flask import Flask, Response, abort, g, redirect, render_template, request
 
 from .card import TIMED_OUT, Card, CardError
 from .grid import maidenhead
@@ -129,6 +131,39 @@ HEADERS = {
     "Referrer-Policy": "same-origin",
     "Content-Security-Policy": "default-src 'self'",
 }
+
+# A form's answer is never the result of a form in the browser's history: a
+# reload, Back or a restored tab would send that form again (on 2026-12-19 it
+# switched GPS off on a card nobody had touched). The answer is kept here and
+# the form is answered with 303 See Other to /shown/<token>, which hands it
+# out once; that address loaded again leads to the form's own page. Pages that
+# show a password stay the form's own answer (a password is never in an
+# address, a cookie or a redirect); the bridge password's New and Set take a
+# one-time token instead, so that a resent form changes nothing.
+KEEP_S = 60            # an answer not fetched by then is gone
+USED_S = 15 * 60       # a used address leads to its form's page this long
+KEPT_MAX = 64
+ONCE_S = 60 * 60       # a bridge password token is good this long
+ONCE_MAX = 512
+STALE_FORM = "This page was out of date: nothing was changed. Try again."
+now = time.monotonic
+
+# The page a form's address belongs to: where its address leads when loaded
+# by the browser (a GET), and where a used /shown/ address leads.
+FORM_PAGES = (("/wifi/", "/wifi"), ("/sound/", "/sound"),
+              ("/qft8/", "/qft8"), ("/update/switch", "/"), ("/update/", "/update"),
+              ("/initialize/", "/initialize"), ("/tci/", "/tci"),
+              ("/tailscale/switch", "/"), ("/tailscale/", "/tailscale"),
+              ("/gps/switch", "/"), ("/timeserver/switch", "/"), ("/gps/", "/gps"),
+              ("/bridge-name", "/"), ("/ssh", "/ssh"))
+
+
+def form_page(path):
+    """The page of the form at path: "/" when no other is its own."""
+    for prefix, page in FORM_PAGES:
+        if path.startswith(prefix):
+            return page
+    return "/"
 
 
 def host_name(value):
@@ -924,6 +959,69 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     app.jinja_env.trim_blocks = True
     app.jinja_env.lstrip_blocks = True
     card = Card() if card is None else card
+    # The kept answers (token: host, page, until, body, status; body None once
+    # shown) and the bridge password's one-time tokens (token: until).
+    kept, onces, lock = {}, {}, threading.Lock()
+
+    def prune(store, most, t):
+        for token in [k for k, v in store.items() if (v["until"] if isinstance(v, dict) else v) < t]:
+            del store[token]
+        while len(store) >= most:
+            del store[next(iter(store))]
+
+    def once_token():
+        """A one-time token for the bridge password's New and Set forms."""
+        token = secrets.token_urlsafe(24)
+        with lock:
+            prune(onces, ONCE_MAX, now())
+            onces[token] = now() + ONCE_S
+        return token
+
+    def once_spend(token):
+        """True for a token given out and not yet used; it is used now."""
+        with lock:
+            until = onces.pop(token, None) if isinstance(token, str) else None
+        return until is not None and until >= now()
+
+    def keep_answer(response):
+        """A form's answer kept for its one-time address, and 303 to it. Not
+        for a request the guard refused, an address that is not a form, a page
+        that shows a password (g.direct), a redirect, a page that is not
+        there (404: a form of a hidden page runs nothing) or a server failure."""
+        rule = request.url_rule
+        status = response.status_code
+        if (request.method != "POST" or not g.get("passed") or g.get("direct")
+                or rule is None or "POST" not in (rule.methods or ())
+                or response.mimetype != "text/html" or 300 <= status < 400
+                or status in (404, 405) or status >= 500):
+            return response
+        token = secrets.token_urlsafe(24)
+        t = now()
+        with lock:
+            prune(kept, KEPT_MAX, t)
+            kept[token] = {"host": host_name(request.headers.get("Host")), "page": form_page(request.path),
+                           "until": t + KEEP_S, "body": response.get_data(), "status": status}
+        return redirect("/shown/" + token, 303)
+
+    @app.get("/shown/<token>")
+    def shown(token):
+        """A form's answer, handed out once, under the Host the form came
+        from. Used, late, unknown or another Host's: the form's own page (or
+        the Main page), where the card's state is read afresh. No state is
+        read here: the Host is checked against the form's own."""
+        t = now()
+        with lock:
+            entry = kept.get(token)
+            if entry is None or entry["host"] != host_name(request.headers.get("Host")):
+                return redirect("/", 303)
+            body, status = entry["body"], entry["status"]
+            if body is not None and t <= entry["until"] and request.method == "GET":
+                entry.update(body=None, until=t + USED_S)
+                return Response(body, status, mimetype="text/html")
+            if body is not None and t > entry["until"]:
+                del kept[token]
+                return redirect("/", 303)
+            return redirect(entry["page"], 303)
 
     @app.context_processor
     def pages_know_the_emulator():
@@ -959,6 +1057,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def guard():
         if request.endpoint == "static":
             return None  # the style sheet is the same for everyone
+        if request.endpoint == "shown":
+            return None  # checks the form's own Host itself, and reads no state
         host = host_name(request.headers.get("Host"))
         if request.method == "POST":
             source = request.headers.get("Origin") or request.headers.get("Referer")
@@ -977,6 +1077,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             g.state = None
             return message("Refused", "These pages answer only under the card's own names. "
                            "Open them under one of these:", 403, with_state=False, names=hosts)
+        g.passed = True
         return None
 
     @app.errorhandler(CardError)
@@ -1027,19 +1128,12 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             if request.path.startswith("/gps/") and request.path != "/gps/switch" \
                     and not gps_part(g.get("state") or {})["switch"]:
                 return redirect("/", 303)
-            for prefix, page in (("/wifi/", "/wifi"), ("/sound/", "/sound"),
-                                 ("/qft8/", "/qft8"), ("/update/switch", "/"), ("/update/", "/update"),
-                                 ("/initialize/", "/initialize"), ("/tci/", "/tci"),
-                                 ("/tailscale/switch", "/"), ("/tailscale/", "/tailscale"),
-                                 ("/gps/switch", "/"), ("/timeserver/switch", "/"), ("/gps/", "/gps"),
-                                 ("/bridge-name", "/")):
-                if request.path.startswith(prefix):
-                    return redirect(page, 303)
-            return redirect("/", 303)
+            return redirect(form_page(request.path), 303)
         return message("Not possible", WRONG_METHOD, 405, tabs=True)
 
     @app.after_request
     def headers(response):
+        response = keep_answer(response)
         for k, v in HEADERS.items():
             response.headers[k] = v
         return response
@@ -1048,7 +1142,10 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         """The Main page. typed_name: what was typed into the bridge's name,
         drawn in its field again. fresh: an action may have changed the state,
         so it is read again. It is also read again when a mode has failed, this
-        time clearing the failure, because this page now shows its reason once."""
+        time clearing the failure, because this page now shows its reason once.
+        password: drawn this once, as the form's own answer (g.direct)."""
+        if password:
+            g.direct = True
         modes = g.state.get("modes", {})
         if fresh or "failed" in (modes.get("bridge"), modes.get("emulator"), modes.get("tci")):
             try:
@@ -1078,12 +1175,13 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             gps_row=gps_row(state), ts_row_time=timeserver_row(state), gps_name=gps_name(state),
             ts=ts, ts_row=tailscale_row(ts), ts_bound=bool(tailscale_address(ts["bridge_bind"])),
             up_row=update_row(state.get("update") or {}),
-            busy=fetch_busy(state), notice=notice, password=password,
+            busy=fetch_busy(state), notice=notice, password=password, once=once_token(),
             ssh=state.get("ssh") or {}, typed_name=typed_name), status
 
     def confirm(title, text, button, fields, tab="main", back="/"):
-        """A page that asks first. back: where Cancel goes."""
-        return render_template("confirm.html", tab=tab, head=head_of(g.state),
+        """A page that asks first. back: where Cancel goes. Its form goes to
+        the button's own address, wherever the page is shown (/shown/...)."""
+        return render_template("confirm.html", tab=tab, head=head_of(g.state), action=request.path,
                                title=title, text=text, button=button, fields=fields, back=back)
 
     def refused(text):
@@ -1136,7 +1234,11 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
                            "qFT8 makes a new password and the old one stops working. "
                            "Every client that holds the old password has to be given the new one. "
                            "The bridge is stopped for this and started again if it was running.",
-                           "Make a new password", {"action": "new"})
+                           "Make a new password", {"action": "new", "once": once_token()})
+        if action in ("new", "set") and not once_spend(request.form.get("once")):
+            # This form sent again (a reload of its answer), or from a page
+            # too old: nothing is changed.
+            return main_page({"kind": "error", "text": STALE_FORM}, 400)
         if action == "set":
             result = card.bridge_password("set", request.form.get("password", ""))
         else:
@@ -1153,6 +1255,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         SSH password just made, drawn this once, in this answer only. fresh:
         an action may have changed the state, so it is read again (a plain
         read: a failed mode is left for the Main page to show)."""
+        if ssh_password:
+            g.direct = True  # the password page is the form's own answer
         if fresh:
             try:
                 fresh_state()
@@ -1322,7 +1426,10 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         """The page shows one side: "ap" (the card's own network) or "client"
         (the networks to join). The switch only asks for the other side
         (?as=ap, ?as=client): nothing is saved by it. side says which one an
-        answer to a form shows; without either, the side the card is on."""
+        answer to a form shows; without either, the side the card is on.
+        show_ap_password: the password page is the form's own answer."""
+        if show_ap_password:
+            g.direct = True
         net = g.state["network"]
         client_mode = net.get("mode") == "client"
         asked = side or request.args.get("as")

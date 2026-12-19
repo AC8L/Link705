@@ -748,12 +748,15 @@ not been tried.
 
 ## Status
 
-**1.3-beta5**, a beta of 1.3. Adds the [TCI Server](#tci-server), with
+**1.3-beta6**, a beta of 1.3. Adds the [TCI Server](#tci-server), with
 its TCI tab and automatic detection of the radio,
 [updates from the card's Update tab](#updating-a-card), switched on at the
 bottom of the Main page, with a Betas switch on the Update tab, and
-[GPS and a time server](#gps-and-the-time-server), switched on from the Main page. A card on
-1.3-beta1 to 1.3-beta4 updates to it from its Update tab (a card
+[GPS and a time server](#gps-and-the-time-server), switched on from the Main page.
+Beta 6 stops the browser from sending a form again: before it, a reload,
+Back or a restored tab could repeat an earlier switch (on the bench, GPS was
+switched off by moving between pages). A card on
+1.3-beta1 to 1.3-beta5 updates to it from its Update tab (a card
 coming from 1.3-beta1 then shows Updates off until it is switched on again);
 a card on 1.2 flashes this image. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its Radio A
 (`/dev/ttySC0`) has not been tried with a radio yet. The qFT8 bridge

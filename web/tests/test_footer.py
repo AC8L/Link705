@@ -32,7 +32,7 @@ def footer_of(r):
     text = r.get_data(as_text=True)
     found = FOOTER.findall(text)
     assert len(found) == 1, found
-    return text, found[0]
+    return text, re.sub(r"<[^>]+>", "", found[0])  # the words; the version is a link to /update
 
 
 def test_every_page_ends_with_the_strip(card, tmp_path):
@@ -70,12 +70,17 @@ def test_the_first_line_is_the_version(card, tmp_path):
     assert footer_of(app_with(card, f).get("/"))[1] == "ver 2.0+rc_1 AC8L ©2026"
 
 
-def test_the_version_is_read_once_when_the_program_starts(card, tmp_path):
+def test_the_version_is_read_for_every_page(card, tmp_path):
+    # An install by hand (make card-install) changes the file under the
+    # running program: the next page shows the new version.
     f = tmp_path / "version"
     f.write_text("1.0-Beta1\n")
     client = app_with(card, f)
-    f.write_text("9.9\n")
     assert footer_of(client.get("/"))[1] == "ver 1.0-Beta1 AC8L ©2026"
+    f.write_text("9.9\n")
+    assert footer_of(client.get("/"))[1] == "ver 9.9 AC8L ©2026"
+    f.unlink()
+    assert footer_of(client.get("/"))[1] == "AC8L ©2026"
 
 
 def test_a_directory_in_place_of_the_file_is_no_version(card, tmp_path):
@@ -86,7 +91,7 @@ def test_the_repositorys_version_passes_the_programs_check():
     from link705web.app import CARD_VERSION_RE
     first = (REPO / "VERSION").read_bytes().split(b"\n")[0].decode("ascii")
     assert CARD_VERSION_RE.fullmatch(first), first
-    assert first == "1.2"
+    assert first == "1.3-beta1"
 
 
 def test_the_callsign_and_year_are_constants_of_the_program():

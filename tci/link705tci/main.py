@@ -1,0 +1,166 @@
+"""The TCI server program: settings from the environment, then serve until stopped.
+
+Run by link705-tci.service as `python3 -m link705tci`, with its settings in
+the environment (/etc/link705/tci.env):
+
+  CAT_DRIVER        lab599 (the TX-500MP, built-in driver) or hamlib (rigctld)
+  CAT_DEVICE        lab599: the radio's CAT serial port
+  CAT_BAUD          lab599: its baud rate (9600)
+  RIGCTLD_PORT      hamlib: rigctld's port on 127.0.0.1 (default 4532); the
+                    unit starts rigctld with the radio's model, port and baud
+  TCI_AUDIO_DEVICE  the radio's sound device for arecord and aplay
+                    (e.g. plughw:CARD=Device,DEV=0)
+  TCI_DEVICE_NAME   the radio's name, sent to clients
+  TCI_BIND          the address to listen on; empty: every address (clients
+                    from outside the local network are refused in any case)
+  TCI_PORT          default 40001
+  TCI_MAX_TX_SECONDS  the key-down limit, 1 to 600, default 180
+  TCI_TX_BUFFER_MS  transmit audio asked for ahead of time (the lead), 20 to
+                    500 ms, default 300; aplay holds twice that
+  HAMLIB_DIGU       hamlib: the Hamlib mode for TCI's digu: PKTUSB (default),
+  HAMLIB_DIGL       PKTLSB (digl's default), USB or LSB, or none to leave the
+                    mode out (the radio profile's; the QMX+ needs
+                    HAMLIB_DIGU=PKTLSB and HAMLIB_DIGL=none)
+
+On SIGTERM or SIGINT the server closes: a keyed radio is unkeyed first.
+"""
+import asyncio
+import logging
+import os
+import signal
+import socket
+import sys
+from dataclasses import dataclass
+
+from . import audio
+from .cat_rigctl import DATA_CHOICES
+from .catbase import CatError
+from .server import Server, Settings
+
+
+class ConfigError(ValueError):
+    pass
+
+
+@dataclass
+class Config:
+    driver: str
+    cat_device: str
+    cat_baud: int
+    rigctld_port: int
+    audio_device: str
+    device_name: str
+    bind: str
+    port: int
+    max_tx: float
+    silence: float
+    tx_buffer_ms: int
+    program: str = "Link705"
+    vfo_limits: tuple = (100000, 56000000)
+    hamlib_digu: object = "PKTUSB"   # a Hamlib mode name, or None: not offered
+    hamlib_digl: object = "PKTLSB"
+
+
+def _number(env, key, default, lo, hi):
+    raw = env.get(key, "").strip()
+    if raw == "":
+        return default
+    try:
+        v = int(raw)
+    except ValueError:
+        raise ConfigError(f"{key} must be a whole number, not {raw!r}") from None
+    if not lo <= v <= hi:
+        raise ConfigError(f"{key} must be from {lo} to {hi}, not {v}")
+    return v
+
+
+def _data_mode(env, key, default):
+    raw = env.get(key, "").strip().upper() or default
+    if raw == "NONE":
+        return None
+    if raw not in DATA_CHOICES:
+        raise ConfigError(f"{key} must be one of {', '.join(DATA_CHOICES)} or none, not {raw!r}")
+    return raw
+
+
+def config(env):
+    driver = env.get("CAT_DRIVER", "").strip()
+    if driver not in ("lab599", "hamlib"):
+        raise ConfigError(f"CAT_DRIVER must be lab599 or hamlib, not {driver!r}")
+    device = env.get("CAT_DEVICE", "").strip()
+    baud = 0
+    if driver == "lab599":
+        if not device:
+            raise ConfigError("CAT_DEVICE is empty: the radio's CAT serial port is needed")
+        baud = _number(env, "CAT_BAUD", 9600, 1200, 115200)
+    digu = _data_mode(env, "HAMLIB_DIGU", "PKTUSB")
+    digl = _data_mode(env, "HAMLIB_DIGL", "PKTLSB")
+    if digu and digu == digl:
+        raise ConfigError(f"HAMLIB_DIGU and HAMLIB_DIGL are both {digu}: they must differ")
+    sound = env.get("TCI_AUDIO_DEVICE", "").strip()
+    if not sound:
+        raise ConfigError("TCI_AUDIO_DEVICE is empty: the radio's sound device is needed")
+    return Config(
+        driver=driver, cat_device=device, cat_baud=baud,
+        rigctld_port=_number(env, "RIGCTLD_PORT", 4532, 1, 65535),
+        hamlib_digu=digu, hamlib_digl=digl,
+        audio_device=sound,
+        device_name=env.get("TCI_DEVICE_NAME", "").strip() or "radio",
+        bind=env.get("TCI_BIND", "").strip(),
+        port=_number(env, "TCI_PORT", 40001, 1, 65535),
+        max_tx=float(_number(env, "TCI_MAX_TX_SECONDS", 180, 1, 600)),
+        silence=1.0,
+        tx_buffer_ms=_number(env, "TCI_TX_BUFFER_MS", 300, 20, 500),
+    )
+
+
+def make_cat(c):
+    if c.driver == "lab599":
+        from .cat_lab599 import Lab599
+        from .serialport import open_port
+        return Lab599(open_port(c.cat_device, c.cat_baud))
+    from .cat_rigctl import RigctlLink
+    return RigctlLink(lambda: socket.create_connection(("127.0.0.1", c.rigctld_port), timeout=2),
+                      digu=c.hamlib_digu, digl=c.hamlib_digl)
+
+
+async def serve(c, cat, log):
+    server = Server(Settings(host=c.bind or None, port=c.port, program=c.program,
+                             device=c.device_name, vfo_limits=c.vfo_limits,
+                             silence=c.silence, max_tx=c.max_tx,
+                             tx_lead=c.tx_buffer_ms / 1000),
+                    cat,
+                    capture=lambda: audio.Capture(audio.arecord_argv(c.audio_device)),
+                    playback=lambda: audio.Playback(audio.aplay_argv(c.audio_device,
+                                                                     c.tx_buffer_ms)))
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    await server.start()
+    await stop.wait()
+    log.info("stopping")
+    await server.close()
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(message)s")
+    log = logging.getLogger("link705-tci")
+    try:
+        c = config(os.environ)
+        cat = make_cat(c)
+    except (ConfigError, OSError) as e:
+        log.error("link705-tci: %s", e)
+        return 1
+    if c.driver == "lab599":
+        try:
+            log.info("radio: %s, ID %s", c.device_name, cat.identify())
+        except CatError as e:
+            log.error("link705-tci: %s", e)
+            return 1
+    try:
+        cat.unkey()                     # whatever happened before, start in receive
+    except CatError as e:
+        log.warning("could not send the radio to receive at start: %s", e)
+    asyncio.run(serve(c, cat, log))
+    return 0

@@ -166,7 +166,7 @@ def unit_state(unit):
 
 def modes(clear_failed):
     out = {}
-    for key, unit in (("bridge", "qft8-bridge"), ("emulator", "link705d")):
+    for key, unit in (("bridge", "qft8-bridge"), ("emulator", "link705d"), ("tci", "link705-tci")):
         state, systemd_failed = unit_state(unit)
         error = ""
         if state == "failed":
@@ -176,8 +176,8 @@ def modes(clear_failed):
                 run("systemctl", "reset-failed", unit)
         out[key] = state
         out[key + "_error"] = error
-    return {"bridge": out["bridge"], "emulator": out["emulator"],
-            "bridge_error": out["bridge_error"], "emulator_error": out["emulator_error"]}
+    return {k: out[k] for k in ("bridge", "emulator", "tci", "bridge_error", "emulator_error",
+                                "tci_error")}
 
 
 def card_state():
@@ -307,6 +307,10 @@ def parse_model(mid, text):
         "bauds": [b for b in map(plain_int, kv.get("BAUDS", "").split()) if b is not None],
         "qft8_radio_type": kv.get("QFT8_RADIO_TYPE", ""),
         "notes": [v for _, v in notes],
+        # The TCI server's driver for this radio ("" when TCI cannot serve it),
+        # and whether the emulator's radio-save can use the profile at all.
+        "tci_driver": kv.get("TCI_DRIVER", ""),
+        "emulator": bool(kv.get("ID_COMMAND")),
     }
 
 
@@ -328,6 +332,21 @@ def bridge_settings():
         if sep and not key.lstrip().startswith("#"):
             values[key] = value
     return values
+
+
+def tci_settings():
+    """The TCI server's radio, from /etc/link705/tci.env (the Initialize page
+    writes it): its profile, port and baud, and whether one is chosen (the
+    server does not start without)."""
+    values = {}
+    for line in (read_text(under_root("/etc/link705/tci.env")) or "").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.lstrip().startswith("#"):
+            values[key] = value
+    return {"model": values.get("TCI_RADIO", ""), "cat_device": values.get("CAT_DEVICE", ""),
+            "cat_baud": plain_int(values.get("CAT_BAUD", "")),
+            "chosen": values.get("CAT_DRIVER", "") in ("lab599", "hamlib")
+            and bool(values.get("CAT_DEVICE"))}
 
 
 def radio(config, models):
@@ -355,12 +374,22 @@ def radio(config, models):
 
 def short_label(name, serial_len=8):
     """A label of at most 40 characters: the product, then the first 8 characters
-    of the serial number (by-id names end in _<serial>-ifNN...)."""
+    of the serial number (by-id names end in _<serial>-ifNN...). A last word with
+    no digit is not a serial number (the QRP Labs QMX+ names none): such a name
+    is shown whole, cut at a word."""
     base = re.sub(r"-if\d+(-port\d+)?$", "", name)
     base = re.sub(r"^(usb|pci|platform)-", "", base)
-    m = re.match(r"^(.*)_([0-9A-Za-z]{8,})$", base) if name.startswith("usb-") else None
+    m = re.match(r"^(.*)_((?=[A-Za-z]*\d)[0-9A-Za-z]{8,})$", base) if name.startswith("usb-") else None
     if not m:
-        return base[:40]
+        if not name.startswith("usb-"):
+            return base[:40]
+        label = ""
+        for w in base.replace("_", " ").split():
+            nxt = (label + " " + w) if label else w
+            if len(nxt) > 40:
+                break
+            label = nxt
+        return label or base[:40]
     product, serial = m.group(1).replace("_", " "), m.group(2)[:serial_len]
     words = product.split()
     # Leave out the maker's name when the model word (letters and digits) follows it.
@@ -379,7 +408,7 @@ def short_label(name, serial_len=8):
     return (label or " ".join(words)[:room]) + tail
 
 
-def ports(config):
+def ports(config, tci=None):
     result = []
     seen = set()
     for index, directory in enumerate(SERIAL_DIRS):
@@ -395,8 +424,8 @@ def ports(config):
                 result.append({"path": path, "label": short_label(name), "present": True})
             seen.add(real)
     listed = {p["path"] for p in result}
-    for key in ("cat_device", "gps_device"):
-        v = config.get(key)
+    saved = [config.get("cat_device"), config.get("gps_device"), (tci or {}).get("cat_device")]
+    for v in saved:
         if not (isinstance(v, str) and v) or v in listed:
             continue
         real = os.path.realpath(v)
@@ -558,17 +587,18 @@ def first_line(text):
     return (text or "").split("\n")[0]
 
 
-def fetch_latest(name="qft8-latest", limit=None):
+def fetch_latest(name="qft8-latest", limit=None, rule=None):
     """The latest version qft8-fetch check looked up (tailscale-latest for
     Tailscale), and how many seconds ago (None when it has never been looked
-    up since the card started). With a limit, read with read_small."""
+    up since the card started). With a limit, read with read_small. rule:
+    what counts as a version (the qFT8 rule, version, when not given)."""
     path = os.path.join(RUN, name)
     try:
         age = max(0, int(time.time() - os.stat(path).st_mtime))
     except OSError:
         return "", None
     text = read_text(path) if limit is None else read_small(path, limit)
-    return version(first_line(text)), age
+    return (rule or version)(first_line(text)), age
 
 
 def qft8_unpacked(installed, in_use):
@@ -701,6 +731,81 @@ def qft8():
             "latest": latest, "latest_age": age, "unpacked": qft8_unpacked(installed, in_use),
             "fetch_bytes": fetch_bytes(), "fetch_total": fetch_total(),
             "present": qft8_present()}
+
+
+CARD_VERSION_RE = re.compile(r"[A-Za-z0-9._+-]{1,24}")
+# A release version, as update.sh's is_version: the qFT8 rule's numbers,
+# with or without -beta<k> after them (k 1 to 99, no leading zero).
+RELEASE_RE = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}(?:-beta[1-9][0-9]?)?")
+TAG_RE = re.compile(r"v([0-9]{1,4}(?:\.[0-9]{1,4}){0,3}(?:-beta[1-9][0-9]?)?)-build\.[0-9]{1,6}")
+NOTES_LIMIT = 8192
+
+
+def card_version():
+    """The card's version, as the pages read it: the first line of
+    /usr/local/share/link705/version when it is 1 to 24 of A-Z a-z 0-9 . - _ +,
+    else "". Only a plain file is read."""
+    text = read_small(under_root("/usr/local/share/link705/version"), 4096)
+    first = first_line(text)
+    return first if CARD_VERSION_RE.fullmatch(first) else ""
+
+
+def padded(v):
+    key = list(version_key(v))
+    return key + [0] * (4 - len(key))
+
+
+def release_version(text):
+    return text if isinstance(text, str) and RELEASE_RE.fullmatch(text) else ""
+
+
+def release_key(v):
+    """The order of release versions: the numbers, then a release after its
+    betas (a release is beta 100; 99 at most), then the beta number."""
+    nums, _, beta = v.partition("-beta")
+    return padded(nums) + [int(beta) if beta else 100]
+
+
+def newer(release, card):
+    """update.sh's is_newer: the release is after the card's version (what is
+    before a +) in release_key's order, or the two are the same and the
+    card's version has a +label. A card version that is not a release
+    version is not older than anything."""
+    base = card.split("+")[0]
+    if not release_version(release) or not release_version(base):
+        return False
+    a, b = release_key(release), release_key(base)
+    if a != b:
+        return a > b
+    return "+" in card
+
+
+def update():
+    """The update's part, for the Update tab. latest, tag and has_file come
+    from update-latest's three lines (version, tag, file or nofile); a tag
+    that does not fit the release rule, or a missing third line, gives ""
+    and False. installer_card: no image-info, so update.sh refuses it.
+    pending: the marker of an install cut short."""
+    latest, age = fetch_latest("update-latest", rule=release_version)
+    lines = (read_small(os.path.join(RUN, "update-latest"), 256) or "").split("\n")
+    tag, has_file = "", False
+    if latest:
+        if len(lines) > 1 and TAG_RE.fullmatch(lines[1]):
+            tag = lines[1]
+        has_file = bool(tag) and len(lines) > 2 and lines[2] == "file"
+    word, reason = fetch_status("update.status", "link705-update.service")
+    mine = card_version()
+    return {"version": mine, "latest": latest, "tag": tag, "has_file": has_file,
+            "latest_age": age, "notes": read_small(os.path.join(RUN, "update-notes"), NOTES_LIMIT) or "",
+            "newer": newer(latest, mine) if latest else False,
+            "installer_card": not os.path.exists(under_root("/usr/local/share/link705/image-info")),
+            "fetch": word, "fetch_reason": reason,
+            "fetch_bytes": fetch_bytes("/var/lib/link705/staging-update", UPDATE_FILE_RE),
+            "fetch_total": fetch_total("update.size"),
+            "pending": os.path.lexists(under_root("/var/lib/link705/update-pending"))}
+
+
+UPDATE_FILE_RE = re.compile(r"link705-.*-update\.tar\.gz")
 
 
 def plain_file(path):
@@ -1149,6 +1254,11 @@ NO_TAILSCALE = {"switch": False, "installed": False, "version": "", "tested": ""
                 "web_only": False}
 
 
+NO_UPDATE = {"version": "", "latest": "", "tag": "", "has_file": False, "latest_age": None,
+             "notes": "", "newer": False, "installer_card": False, "fetch": "", "fetch_reason": "",
+             "fetch_bytes": None, "fetch_total": None, "pending": False}
+
+
 def safely(fn, empty, *args):
     try:
         return fn(*args)
@@ -1160,6 +1270,7 @@ def main():
     clear = "--clear-failed" in sys.argv[1:]
     config = safely(load_config, {})
     models = safely(load_models, [])
+    tci = safely(tci_settings, {"model": "", "cat_device": "", "cat_baud": None, "chosen": False})
     own = safely(own_bridge_name, "link705")
     state = {
         "card": safely(card_state, "rw"),
@@ -1167,9 +1278,10 @@ def main():
         "radio": safely(radio, {"model": "", "cat_device": "", "cat_baud": 9600,
                                 "gps_device": "", "check": ""}, config, models),
         "models": models,
-        "ports": safely(ports, [], config),
-        "modes": safely(modes, {"bridge": "inactive", "emulator": "inactive",
-                                "bridge_error": "", "emulator_error": ""}, clear),
+        "ports": safely(ports, [], config, tci),
+        "modes": safely(modes, {"bridge": "inactive", "emulator": "inactive", "tci": "inactive",
+                                "bridge_error": "", "emulator_error": "", "tci_error": ""}, clear),
+        "tci": tci,
         "bridge": safely(bridge, {"name": own, "name_own": own, "name_set": False,
                                   "has_password": False, "tx_volume": None}),
         "qft8": safely(qft8, {"installed": False, "fetch": "", "fetch_reason": "", "version": "",
@@ -1183,6 +1295,7 @@ def main():
                                     "ap_default_password": False, "saved": [], "nearby": [],
                                     "mdns": None}),
     }
+    state["update"] = safely(update, dict(NO_UPDATE))
     state["tailscale"] = safely(tailscale, dict(NO_TAILSCALE))
     login_user = safely(default_login, None)
     state["default_login"] = login_user is not None

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Tests for stage-card.sh: the staged directory has every file that
+# install-card.sh requires (its list is read from that script, so the two
+# cannot drift), no Python caches, the version asked for, and an existing
+# destination is refused. Also that install.sh and image/build-image.sh stage
+# through the script and no longer copy deploy/ themselves.
+set -u
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$here/.."
+script="$here/stage-card.sh"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $1" >&2; exit 1; }
+ok() { echo "ok - $1"; }
+
+[ -f "$script" ] || fail "scripts/stage-card.sh is missing"
+
+mkdir -p "$tmp/bin"
+for p in link705d benchprobe capdump; do printf '#!/bin/sh\n' > "$tmp/bin/$p"; done
+
+bash "$script" "$repo" "$tmp/stage" "$tmp/bin"; rc=$?
+[ "$rc" -eq 0 ] || fail "staging exited $rc, not 0"
+
+# The list continues on following lines until the one ending in "; do".
+req=$(awk '/^for f in VERSION/ { on=1 } on { print; if ($0 ~ /; do$/) exit }' "$repo/scripts/install-card.sh" |
+  sed -e 's/^for f in //' -e 's/; do$//' -e 's/ \\$//' | tr '\n' ' ')
+[ -n "$req" ] || fail "install-card.sh's required-files list was not found"
+n=0
+for f in $req; do
+  [ -f "$tmp/stage/$f" ] || fail "$f is required by install-card.sh and is not staged"
+  n=$((n + 1))
+done
+[ "$n" -gt 10 ] || fail "only $n required files read from install-card.sh"
+ok "every one of the $n files install-card.sh requires is staged"
+
+[ -f "$tmp/stage/bin/capdump" ] || fail "bin/ lacks capdump from BIN_DIR"
+ok "every file of BIN_DIR is in bin/"
+
+[ -z "$(find "$tmp/stage" \( -name __pycache__ -o -name .pytest_cache \))" ] || fail "a Python cache is staged"
+ok "no __pycache__ or .pytest_cache"
+
+cmp -s "$repo/VERSION" "$tmp/stage/VERSION" || fail "VERSION is not the repository's"
+bash "$script" "$repo" "$tmp/stage2" "$tmp/bin" 1.3+abc1234 || fail "staging with a version text failed"
+[ "$(cat "$tmp/stage2/VERSION")" = "1.3+abc1234" ] || fail "VERSION is not 1.3+abc1234: $(cat "$tmp/stage2/VERSION")"
+ok "VERSION is the repository's, or the text given"
+
+bash "$script" "$repo" "$tmp/stage" "$tmp/bin" 2>/dev/null; rc=$?
+[ "$rc" -eq 2 ] || fail "an existing destination: exit $rc, not 2"
+bash "$script" "$repo" 2>/dev/null; rc=$?
+[ "$rc" -eq 2 ] || fail "missing arguments: exit $rc, not 2"
+bash "$script" "$repo" "$tmp/stage3" "$tmp/nobin" 2>/dev/null; rc=$?
+[ "$rc" -eq 2 ] || fail "a BIN_DIR that is not a directory: exit $rc, not 2"
+[ ! -e "$tmp/stage3" ] || fail "a refused run made the destination"
+ok "an existing destination, missing arguments and no BIN_DIR are refused (exit 2)"
+
+for f in install.sh image/build-image.sh; do
+  grep -q 'scripts/stage-card.sh' "$repo/$f" || fail "$f does not call scripts/stage-card.sh"
+  ! grep -q 'cp -a .*deploy' "$repo/$f" || fail "$f still copies deploy itself"
+done
+ok "install.sh and build-image.sh stage through stage-card.sh"

@@ -69,7 +69,7 @@ SOUND_USER_UNITS="pipewire.socket pipewire-pulse.socket wireplumber.service pipe
 AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 
 # The units the files part installs, and the ones the system part enables.
-# Neither mode (qft8-bridge, link705d) is enabled or disabled here: a new card
+# No mode (qft8-bridge, link705d, link705-tci) is enabled or disabled here: a new card
 # starts in standby, and a card with a mode chosen keeps it. The qFT8
 # download (link705-qft8-fetch) and removal (link705-qft8-remove) are
 # installed but not enabled: the buttons on the qFT8 page start them, and the
@@ -83,16 +83,20 @@ AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 # at all (its lock is written at the join only, by the watcher). Tailscale is
 # not removed from the pages, so the removal unit of an earlier build
 # (OLD_UNITS) is taken away; the live part's daemon-reload tells systemd.
-UNITS="qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch"
+# The card's update (link705-update) is installed but not enabled: the Update
+# page starts it. Its resume (link705-update-resume) is enabled: at boot it
+# finishes an update that was cut short, and does nothing otherwise.
+UNITS="qft8-bridge link705d link705-tci link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume"
 OLD_UNITS="link705-tailscale-remove"
-ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults"
+ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults link705-update-resume"
 
 # The packages the system part makes sure of.
 # dnsmasq-base hands out addresses on the card's own network, avahi-daemon
 # answers for <bridge name>.local (mdns-name tells it the name), curl
-# fetches qFT8, and nftables (nft) holds the card's packet filter once it
-# has joined Tailscale (without nft no join is made).
-PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon nftables"
+# fetches qFT8, nftables (nft) holds the card's packet filter once it
+# has joined Tailscale (without nft no join is made), and libhamlib-utils is
+# rigctld and rigctl, the TCI server's way to a radio other than the TX-500MP.
+PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon nftables libhamlib-utils"
 SOUND_PACKAGES="pipewire-audio pulseaudio-utils"
 
 usage() { echo "install-card: usage: install-card.sh [--root DIR] [--files-only | --no-live]" >&2; exit 2; }
@@ -132,6 +136,7 @@ run=${LINK705_RUN:-$R/run/link705}
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/helpers/hat-lib.sh deploy/digirig-zero-mixer-off.conf deploy/helpers/tailscale.sh deploy/helpers/tailscale-bind.sh deploy/helpers/tailscale-watch.sh deploy/tailscale.version deploy/tailscale.sha256 deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
+  tci/link705tci/__main__.py deploy/link705-tci.service deploy/tci.env.example \
   scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing: run this from the directory make card-install fills"
 done
@@ -141,6 +146,7 @@ share="$R/usr/local/share/link705"
 web="$R/opt/link705/web"
 settings="$R/etc/link705/qft8-bridge.env"
 config="$R/etc/link705/config.json"
+tci_env="$R/etc/link705/tci.env"
 sudo_rule="$R/etc/sudoers.d/link705-web"
 # The rule waits under a name sudo ignores (it holds a dot) until visudo has
 # passed it: a file in /etc/sudoers.d that sudo cannot read breaks sudo for
@@ -271,13 +277,13 @@ files_part() {
   dir "$share" 755
   dir "$share/radios" 755
   for f in "$src"/deploy/radios/*; do put "$f" "$share/radios/$(basename "$f")" 644; done
-  # The two settings examples stay on the card as the factory copies, which
+  # The three settings examples stay on the card as the factory copies, which
   # factory-reset puts back.
-  for name in qft8.sha256 qft8.version tailscale.sha256 tailscale.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json; do
+  for name in qft8.sha256 qft8.version tailscale.sha256 tailscale.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json tci.env.example; do
     put "$src/deploy/$name" "$share/$name" 644
   done
-  # The card's version (the repository's VERSION), shown at the bottom of the pages.
-  put "$src/VERSION" "$share/version" 644
+  # The card's version is not written here: it is the run's very last action
+  # (see the end of this file).
 
   # The web program: web/link705web only, without what Python or pytest left
   # behind. Files no longer shipped are removed; the system part compiles it.
@@ -292,6 +298,16 @@ files_part() {
   while IFS= read -r f; do
     [ -e "$src/web/link705web/$f" ] || { rm -f "$web/link705web/$f"; echo "removed $web/link705web/${f#./}"; }
   done < <(cd "$web/link705web" && find . -name __pycache__ -prune -o -type f -print)
+
+  # The TCI server (tci/link705tci, the standard library only), which
+  # tci-run starts from $lib/tci. Files no longer shipped are removed.
+  dir "$lib/tci" 755
+  dir "$lib/tci/link705tci" 755
+  for f in "$src"/tci/link705tci/*.py; do put "$f" "$lib/tci/link705tci/$(basename "$f")" 644; done
+  for f in "$lib"/tci/link705tci/*.py; do
+    [ -e "$f" ] || continue
+    [ -e "$src/tci/link705tci/$(basename "$f")" ] || { rm -f "$f"; echo "removed $f"; }
+  done
 
   for name in $UNITS; do put "$src/deploy/$name.service" "$R/etc/systemd/system/$name.service" 644; done
   for name in $OLD_UNITS; do
@@ -313,6 +329,7 @@ files_part() {
 
   dir "$R/var/lib/link705" 755
   dir "$R/var/lib/link705/staging" 755
+  dir "$R/var/lib/link705/staging-update" 755
   echo "files: $updated installed or updated, $kept already up to date"
 
   # The settings: made once and then kept. bridge-env-update also adds the
@@ -327,6 +344,13 @@ files_part() {
   fi
   bash "$lib/bridge-env-update" "$settings" "$src/deploy/qft8-bridge.env.example" "$config"
   [ "$(mode_of "$settings")" = 644 ] || chmod 644 "$settings"
+  # The TCI server's settings: made once (no radio chosen), then kept.
+  if [ -e "$tci_env" ]; then
+    echo "kept $tci_env"
+  else
+    install -m 644 "$src/deploy/tci.env.example" "$tci_env"
+    echo "made $tci_env from the example"
+  fi
 
   # The sound devices the owner saved: made once and then kept. Fresh (and in
   # the image), empty: every USB sound device gets the card's default levels.
@@ -547,14 +571,15 @@ system_part() {
   chown root:root "$R/usr/local/sbin/remount" "$sudo_rule" "$tmpfiles"
   for u in $UNITS; do chown root:root "$R/etc/systemd/system/$u.service"; done
   chown root:root "$udev_rule"
-  chown root:root "$R/etc/link705" "$settings"
+  chown root:root "$R/etc/link705" "$settings" "$tci_env"
+  chmod 644 "$tci_env"
   [ -L "$sound_saved" ] || [ ! -f "$sound_saved" ] || chown root:root "$sound_saved"
   chmod 644 "$settings"
   chown root:link705 "$config"
   chmod 640 "$config"
 
   # The card will be read-only: compile the web program now.
-  python3 -m compileall -q "$web"
+  python3 -m compileall -q "$web" "$lib/tci"
 
   for u in $ENABLED_UNITS; do systemctl enable "$u.service"; done
   # An earlier install enabled the qFT8 download at every boot; it no longer
@@ -713,6 +738,7 @@ live_part() {
   # program; a stopped one stays stopped.
   live_step systemctl try-restart qft8-bridge
   live_step systemctl try-restart link705d
+  live_step systemctl try-restart link705-tci
   # The card answers at <bridge name>.local now, without a reboot: the unit
   # runs mdns-name, which tells avahi the name. Never fatal.
   systemctl restart link705-mdns-name.service ||
@@ -758,3 +784,9 @@ if [ "$live_failed" = yes ]; then
   echo "install-card: everything is installed, but a step of the live part failed (see above)" >&2
   exit 1
 fi
+# The card's version (the repository's VERSION), shown at the bottom of the
+# pages: written last, only once every part that ran has succeeded. A run that
+# fails leaves the earlier version, so that the card does not claim to be up
+# to date and an update can be tried again. The image build (--no-live) gets
+# it here too.
+put "$src/VERSION" "$share/version" 644

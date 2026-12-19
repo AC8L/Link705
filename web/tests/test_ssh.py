@@ -470,7 +470,7 @@ def test_the_tab_is_last_on_every_page_where_the_page_exists(client, card, ssh, 
 def test_the_tab_follows_the_initialize_tab_too(make_client, card):
     card.state_value["ssh"] = dict(ON)
     text = page(make_client(emulator_ready=True).get("/initialize"))
-    assert [label for _, label in tabs(text)] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8", "SSH"]
+    assert [label for _, label in tabs(text)] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8", "Update", "SSH"]
 
 
 @pytest.mark.parametrize("lock", ["", "192.168.1.5", "100.128.0.1", "all"])

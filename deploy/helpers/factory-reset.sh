@@ -21,6 +21,9 @@
 # SSH access and the identity of a card its owner set up with the installer.
 #
 # In this order, going on after a step that fails and counting it:
+#   0. before anything, even the locks: an update in progress
+#      (link705-update.service active) refuses the reset: exit 1, "an update
+#      is in progress", nothing removed, no restart.
 #   1. standby (set-mode): the bridge stopped and no longer enabled. If that
 #      fails, or the bridge still runs, the reset stops here: exit 1,
 #      nothing removed, no restart.
@@ -41,7 +44,12 @@
 #      wifi-mode, tailscale and radio-check removed; the
 #      bridge's settings and config.json replaced by the factory copies in
 #      /usr/local/share/link705, with the owner and mode the installer gives
-#      them (a missing factory copy leaves that file as it is)
+#      them (a missing factory copy leaves that file as it is); and an
+#      update's leftovers: its staging /var/lib/link705/staging-update
+#      emptied (the directory stays), its marker update-pending, and the run
+#      files update-latest, update-notes, update.status, update.size and
+#      update-install.err (update.lock, a lock file, and base-os, part of
+#      the image, stay)
 #   5. the stored sound levels removed, and the list of sound devices the
 #      owner saved (/etc/link705/sound-saved) emptied, as a fresh install
 #      leaves it: every USB sound device gets the card's default levels again
@@ -191,6 +199,13 @@ if [ -n "$LINK705_ROOT" ]; then boot_mount=${LINK705_BOOT:-}; else boot_mount=${
 
 busy() { echo "factory-reset: another action is in progress; try again in a moment" >&2; exit 1; }
 
+# An update installing the card's software (link705-update.service) is not
+# interrupted: nothing is done, not even the locks.
+if mode_running link705-update.service; then
+  echo "factory-reset: an update is in progress; try again when it is done; nothing was removed" >&2
+  exit 1
+fi
+
 # qFT8's lock (as qft8-fetch takes it, on descriptor 7), held to the end: no
 # install, update or removal of qFT8 can run during the reset. Then the radio
 # lock, tried before anything is changed, and let go again because set-mode
@@ -211,6 +226,10 @@ if ! "$LINK705_LIB/set-mode" standby 7>&- </dev/null; then
 fi
 if mode_running qft8-bridge; then
   echo "factory-reset: the bridge is still running; nothing was removed" >&2
+  exit 1
+fi
+if mode_running link705-tci; then
+  echo "factory-reset: the TCI server is still running; nothing was removed" >&2
   exit 1
 fi
 radio_lock; case $? in
@@ -516,7 +535,7 @@ remove_file "$etc/radio-check" || r=1
 # (Every file of these names is removed or replaced here or later, so an
 # overwritten leftover that is another name of the file itself does no harm.)
 if ! linked_dir "$etc"; then
-  for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check; do
+  for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env; do
     for f in "$etc/$n".??????; do
       [ -e "$f" ] || [ -L "$f" ] || continue
       remove_file "$f" wipe || r=1
@@ -525,6 +544,20 @@ if ! linked_dir "$etc"; then
 fi
 factory qft8-bridge.env.example "$settings" 644 root:root || r=1
 factory config.example.json "$config" 640 root:link705 || r=1
+# The TCI server's settings: its radio chosen on the Initialize page goes.
+factory tci.env.example "$etc/tci.env" 644 root:root || r=1
+# An update's leftovers (never an update in progress: refused above).
+remove_file "$LINK705_ROOT/var/lib/link705/update-pending" || r=1
+for n in update-latest update-notes update.status update.size update-install.err; do
+  remove_file "$LINK705_RUN/$n" || r=1
+done
+us="$LINK705_ROOT/var/lib/link705/staging-update"
+if [ -d "$us" ] && ! linked_dir "$us"; then
+  n_walked=0
+  walk_clean "$us" "the update's staging" "the update's staging" strict || r=1
+  find "$us" -xdev -mindepth 1 -depth -type d -exec rmdir -- {} + 2>/dev/null
+  [ -z "$(ls -A "$us" 2>/dev/null)" ] || { echo "factory-reset: the update's staging could not be emptied" >&2; r=1; }
+fi
 step "$r" "settings as shipped" "the settings were not all put back as shipped"
 
 # 5. sound: the levels, and the list of devices whose levels the owner saved,

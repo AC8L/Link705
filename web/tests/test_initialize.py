@@ -256,23 +256,31 @@ def test_port_hint_only_when_a_port_is_present(client, card):
     assert hint not in page(client.get("/initialize"))
 
 
-# While the emulator is not built, the page is hidden with it: no tab, and
-# its three routes answer 404 without calling a helper. The bridge needs no
-# radio settings (2026-12-01).
+# While the emulator is not built, its part of the page is hidden with it:
+# the page shows only the TCI server's radio, and the emulator's two routes
+# answer 404 without calling a helper. The bridge needs no radio settings
+# (2026-12-01).
 
 HIDDEN = "This page comes back with the IC-705 emulator."
 
 
 @pytest.mark.parametrize("path", ["/", "/wifi", "/qft8"])
-def test_no_initialize_tab_until_the_emulator_is_built(make_client, path):
+def test_the_initialize_tab_is_there_for_the_tci_server(make_client, path):
     text = page(make_client().get(path))
-    assert '<nav class="tabs">' in text
-    assert ">Initialize<" not in text and 'href="/initialize"' not in text
+    assert 'href="/initialize"' in text and ">Initialize<" in text
 
 
-@pytest.mark.parametrize("method, path", [("GET", "/initialize"), ("POST", "/initialize/find"),
-                                          ("POST", "/initialize/save")])
-def test_initialize_answers_404_until_the_emulator_is_built(make_client, card, method, path):
+def test_without_the_emulator_the_page_has_only_the_tci_radio(make_client):
+    r = make_client().get("/initialize")
+    assert r.status_code == 200
+    text = page(r)
+    assert "Radio for the TCI Server" in text
+    assert 'action="/initialize/save"' not in text and 'name="gps_port"' not in text
+    assert "IC-705 Emulator" not in text
+
+
+@pytest.mark.parametrize("method, path", [("POST", "/initialize/find"), ("POST", "/initialize/save")])
+def test_the_emulators_routes_answer_404_until_it_is_built(make_client, card, method, path):
     card.results["find_ports"] = Result(True, "cat %s\n" % CAT, "")
     card.results["radio_save"] = Result(True, "answered\n", "")
     r = make_client().open(method, path, data={"model": "tx500mp", "radio_port": CAT,
@@ -281,7 +289,6 @@ def test_initialize_answers_404_until_the_emulator_is_built(make_client, card, m
     text = page(r)
     assert HIDDEN in text
     assert '<nav class="tabs">' in text and 'href="/"' in text
-    assert ">Initialize<" not in text
     assert 'name="radio_port"' not in text
     assert [c for c in card.calls if c[0] != "state"] == []
 

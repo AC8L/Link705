@@ -119,6 +119,14 @@ class Card:
     def qft8_check(self) -> Result:
         return self._run("qft8-fetch", "check")
 
+    def update_check(self) -> Result:
+        return self._run("update", "check")
+
+    def update_start(self) -> Result:
+        """Starts the update (its unit) and returns at once; the Update tab
+        shows it while it runs."""
+        return self._run("update", "start")
+
     def qft8_back(self) -> Result:
         return self._run("qft8-fetch", "back", timeout=self.PASSWORD_TIMEOUT)
 
@@ -155,6 +163,9 @@ class Card:
 
     def radio_save(self, model: str, radio_port: str, baud: int, gps_port: str) -> Result:
         return self._run("radio-save", model, radio_port, str(baud), gps_port or "none")
+
+    def tci_save(self, model: str, radio_port: str, baud: int) -> Result:
+        return self._run("tci-save", model, radio_port, str(baud))
 
     def find_ports(self) -> Result:
         return self._run("find-ports")

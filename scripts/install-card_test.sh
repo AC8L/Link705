@@ -29,6 +29,7 @@ printf 'link705d stand-in\n' > "$src/bin/link705d"
 printf 'benchprobe stand-in\n' > "$src/bin/benchprobe"
 cp -R "$repo/deploy" "$src/deploy"
 cp -R "$repo/web/link705web" "$src/web/link705web"
+mkdir -p "$src/tci" && cp -R "$repo/tci/link705tci" "$src/tci/link705tci" && rm -rf "$src/tci/link705tci/__pycache__"
 mkdir -p "$src/web/link705web/__pycache__" "$src/web/link705web/.pytest_cache" "$src/web/tests"
 echo stale > "$src/web/link705web/__pycache__/app.cpython-313.pyc"
 echo stale > "$src/web/link705web/.pytest_cache/x"
@@ -153,7 +154,7 @@ done || exit 1
   want "opt/link705/web/link705web/${d#./}" 755
 done || exit 1
 for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults \
-  link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch; do
+  link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume; do
   want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
 done
 # Tailscale is not removed from the pages: its removal unit is not installed.
@@ -184,6 +185,7 @@ want etc/tmpfiles.d/link705.conf 644
 [ "$(grep -v '^#' "$root/etc/tmpfiles.d/link705.conf")" = 'd /run/link705 0755 root root -' ] ||
   fail "table: tmpfiles line: $(cat "$root/etc/tmpfiles.d/link705.conf")"
 want var/lib/link705/staging 755
+want var/lib/link705/staging-update 755
 ok "every row of the table is in place with its mode, equal to its source"
 
 # --- what goes and what does not ---
@@ -270,13 +272,18 @@ printf '%s\n' "$rules" | grep -q -x "$ts_prefix" && fail "sudo: a line names the
 for v in reset save lock-ssh ssh-filter filter up restore set-name install remove start-remove update; do
   printf '%s\n' "$rules" | grep -q -E "/tailscale $v( |\$)" && fail "sudo: a line names tailscale $v"
 done
-others=$(printf '%s\n' "$rules" | grep -v -E '/tailscale( |$)')
-[ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 10 ] || fail "sudo: not ten other rules: $others"
+# The update helper's lines are fixed the same way: check and start, no other.
+up_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update'
+up_rules=$(printf '%s\n' "$rules" | grep -E '/update( |$)')
+up_want=$(for v in check start; do echo "$up_prefix $v"; done)
+[ "$up_rules" = "$up_want" ] || fail "sudo: the update helper's lines are not exactly check and start: $up_rules"
+others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|update)( |$)')
+[ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 11 ] || fail "sudo: not eleven other rules: $others"
 printf '%s\n' "$others" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
   fail "sudo: a line of another form: $(printf '%s\n' "$others" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
 names=$(printf '%s\n' "$others" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
-[ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login wifi " ] || fail "sudo: helpers named: $names"
-for n in $names tailscale; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
+[ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login tci-save wifi " ] || fail "sudo: helpers named: $names"
+for n in $names tailscale update; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
 # The real visudo, if the machine has one (the fake is first on PATH).
 real_visudo=$(PATH=${PATH#"$tmp/bin:"} command -v visudo 2>/dev/null || true)
 if [ -n "$real_visudo" ]; then
@@ -552,8 +559,9 @@ mv "$tmp/VERSION.away" "$src/VERSION"
 [ "$rc" -eq 1 ] || fail "no VERSION: exit $rc"
 grep -q 'VERSION is missing' "$tmp/err" || fail "no VERSION: not said: $(cat "$tmp/err")"
 [ -e "$root12/usr/local/bin/link705d" ] && fail "no VERSION: files were installed all the same"
-grep -q -E '^	rsync .*VERSION .*\$\(CARD_INSTALL_DIR\)/VERSION' "$repo/Makefile" || fail "card-install does not copy VERSION to the Pi"
-ok "a missing VERSION stops the installer before anything is installed; card-install copies it to the Pi"
+recipe_ci=$(awk '$1 == "card-install:" { on = 1; next } on && /^\t/ { print; next } on { exit }' "$repo/Makefile")
+case "$recipe_ci" in *'scripts/stage-card.sh'*) ;; *) fail "card-install does not stage (VERSION included) with stage-card.sh";; esac
+ok "a missing VERSION stops the installer before anything is installed; card-install stages it with stage-card.sh"
 
 # --- provision-pi.sh is retired ---
 [ -e "$repo/scripts/provision-pi.sh" ] && fail "scripts/provision-pi.sh still exists"
@@ -570,6 +578,7 @@ recipe() { awk -v t="$1:" '$1 == t { on = 1; next } on && /^\t/ { print; next } 
 recipe deploy | grep -q -F '$(CARD_RUN) sudo $$r sh -c "install -m 0755 '"'"'"$$d"'"'"'/* /usr/local/bin/ && systemctl try-restart link705d"' || fail "deploy: copy and restart are not inside one opened card: $(recipe deploy)"
 [ "$(recipe use-bridge)" = '	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode bridge' ] || fail "use-bridge: $(recipe use-bridge)"
 [ "$(recipe use-link705d)" = '	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode emulator' ] || fail "use-link705d: $(recipe use-link705d)"
+[ "$(recipe use-tci)" = '	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode tci' ] || fail "use-tci: $(recipe use-tci)"
 grep -q -x 'QFT8_STAGING = /var/lib/link705/staging-manual' "$repo/Makefile" || fail "bridge-install: does not stage in staging-manual"
 ok "make deploy copies and restarts in one opened card; use-bridge and use-link705d go through set-mode; bridge-install stages apart from qft8-fetch"
 
@@ -664,7 +673,7 @@ grep -q -x 'under-clean  card=rw,noatime' "$tmp/calls" || fail "full run: under-
 ok "the first boot's files under the in-memory mounts are cleaned once per run (under-clean), in the files part, with the card open"
 
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl restart link705-mdns-name.service|"
+want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl restart link705-mdns-name.service|"
 [ "$live" = "$want_live" ] || fail "live part: calls were $live"
 grep -q -x "no sound card is named in $sys/etc/link705/qft8-bridge.env: sound levels left as they are" "$tmp/out" ||
   fail "live part, no sound card named: the skip is not said plainly: $(cat "$tmp/out")"
@@ -695,7 +704,7 @@ fresh_sys; mkdir -p "$sys/etc/link705"; filled_settings "$sys/etc/link705/qft8-b
 full
 [ "$rc" -eq 0 ] || fail "filled settings: exit $rc: $(cat "$tmp/err")"
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl restart link705-mdns-name.service|" ] ||
+[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl restart link705-mdns-name.service|" ] ||
   fail "filled settings: live calls were $live"
 ok "the live part on a card whose settings name the sound card: the transmit and receive levels set then stored, between nmcli reload and the pages' restart"
 
@@ -727,18 +736,20 @@ for u in link705-web link705-net link705-mdns-name; do
   grep -q -x "systemctl enable $u.service" "$tmp/calls" || fail "system: $u not enabled: $(calls)"
 done
 grep -q -E '^systemctl enable( .*)? link705-qft8-(fetch|remove)' "$tmp/calls" && fail "system: the qFT8 download or removal is enabled: $(calls)"
+grep -q -x 'systemctl enable link705-update-resume.service' "$tmp/calls" || fail "system: the update's resume at boot is not enabled: $(calls)"
+grep -q -E '^systemctl enable( .*)? link705-update\.service' "$tmp/calls" && fail "system: the update itself is enabled: $(calls)"
 grep -q -x 'systemctl disable link705-qft8-fetch.service' "$tmp/calls" || fail "system: the qFT8 download an earlier install enabled is not disabled: $(calls)"
 grep -q -E '^systemctl start( .*)? link705-qft8-fetch|qft8-fetch (run|start)' "$tmp/calls" && fail "system: a download was started: $(calls)"
 grep -q -E '^systemctl (enable|disable|mask|unmask)( .*)? (qft8-bridge|link705d)(\.service)?( |$)' "$tmp/calls" && fail "system: a mode was enabled or disabled: $(calls)"
 grep -q -x 'useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin link705web' "$tmp/calls" || fail "system: link705web not made as a system user: $(calls)"
 grep -q -x 'usermod -G  link705web' "$tmp/calls" || fail "system: link705web's supplementary groups not emptied: $(calls)"
 grep -E '^usermod ' "$tmp/calls" | grep 'link705web' | grep -v -q -x 'usermod -G  link705web' && fail "system: link705web given a group: $(grep link705web "$tmp/calls")"
-grep -q -x "python3 -m compileall -q $sys/opt/link705/web" "$tmp/calls" || fail "system: the web program was not compiled: $(calls)"
+grep -q -x "python3 -m compileall -q $sys/opt/link705/web $sys/usr/local/lib/link705/tci" "$tmp/calls" || fail "system: the web program and the TCI server were not compiled: $(calls)"
 for p in dnsmasq-base curl avahi-daemon nftables; do
   grep -q -x "dpkg-query -W -f=\${Status} $p" "$tmp/calls" || fail "system: $p is not in the package list: $(grep '^dpkg-query' "$tmp/calls")"
   grep '^apt-get install' "$tmp/calls" | grep -q " $p\( \|$\)" || fail "system: $p not installed: $(grep '^apt-get' "$tmp/calls")"
 done
-ok "the pages and the network choice are enabled, the qFT8 download is not (and is disabled if an earlier install enabled it), no download is started, no mode is touched, link705web has no supplementary groups, the pages are compiled; dnsmasq-base, curl, avahi-daemon and nftables are installed"
+ok "the pages, the network choice and the update's resume at boot are enabled, the update itself and the qFT8 download are not (and is disabled if an earlier install enabled it), no download is started, no mode is touched, link705web has no supplementary groups, the pages are compiled; dnsmasq-base, curl, avahi-daemon and nftables are installed"
 
 # A card where the disable fails (an older systemd, a unit it does not know): never fatal.
 fresh_sys
@@ -974,6 +985,44 @@ grep -q -x 'systemctl enable link705-sound-defaults.service' "$tmp/calls" || fai
 [ -f "$sys/etc/udev/rules.d/90-link705-sound-defaults.rules" ] && [ -f "$sys/etc/link705/sound-saved" ] || fail "--no-live: the rule or sound-saved not installed"
 [ "$(cat "$tmp/opts")" = ro,noatime ] || fail "--no-live: the card was left writable"
 ok "--no-live makes none of the live part's calls: the udev rule and the sound defaults' unit are installed and enabled, udev is not told, and nothing is started"
+
+# The card's version is written last, only when every part that ran has
+# succeeded: a run that fails leaves the earlier version, so that the card
+# does not claim the new one and an update can be tried again.
+vfile="$sys/usr/local/share/link705/version"
+# old_card: a card whose earlier install left version 0.9-old.
+old_card() { fresh_sys; mkdir -p "$(dirname "$vfile")"; echo 0.9-old > "$vfile"; }
+cp "$tmp/bin/python3" "$tmp/python3.saved"
+printf '#!/bin/sh\ncase "$1 $2" in "-m compileall") printf "%%s\\n" "python3 $*" >> "%s/calls"; exit 1 ;; esac\nexec "%s" "$@"\n' \
+  "$tmp" "$real_python" > "$tmp/bin/python3"
+for args in "" "--no-live"; do
+  old_card
+  # shellcheck disable=SC2086
+  full $args
+  [ "$rc" -ne 0 ] || fail "version, system part fails ($args): exit 0"
+  grep -q '^python3 -m compileall' "$tmp/calls" || fail "version, system part fails ($args): compileall not reached: $(calls)"
+  [ "$(cat "$vfile")" = 0.9-old ] || fail "version, system part fails ($args): the version is now '$(cat "$vfile")'"
+  [ "$(cat "$tmp/opts")" = ro,noatime ] || fail "version, system part fails ($args): the card was left writable"
+done
+cp "$tmp/python3.saved" "$tmp/bin/python3"
+old_card; : > "$tmp/live-fails"
+full
+[ "$rc" -ne 0 ] || fail "version, live part fails: exit 0"
+[ "$(cat "$vfile")" = 0.9-old ] || fail "version, live part fails: the version is now '$(cat "$vfile")'"
+rm -f "$tmp/live-fails"
+old_card; : > "$tmp/web-dead"
+full
+[ "$rc" -ne 0 ] || fail "version, pages down: exit 0"
+[ "$(cat "$vfile")" = 0.9-old ] || fail "version, pages down: the version is now '$(cat "$vfile")'"
+rm -f "$tmp/web-dead"
+for args in "" "--no-live"; do
+  old_card
+  # shellcheck disable=SC2086
+  full $args
+  [ "$rc" -eq 0 ] || fail "version, success ($args): exit $rc: $(cat "$tmp/err")"
+  cmp -s "$repo/VERSION" "$vfile" && [ "$(mode "$vfile")" = 644 ] || fail "version, success ($args): the new version is not written 0644: '$(cat "$vfile")'"
+done
+ok "a run whose system part fails (with or without --no-live), whose live part fails, or whose pages are down leaves the earlier version; a run that succeeds writes the new one 0644"
 
 fresh_sys
 : > "$tmp/visudo-refuses"

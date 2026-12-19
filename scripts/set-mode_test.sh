@@ -28,29 +28,43 @@ printf '#!/bin/sh\necho "bridge-precheck" >> "%s/calls"\nif [ -e "%s/precheck-fa
 printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$tmp/bin/timeout"
 printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$tmp/bin/runuser"
 printf '#!/bin/sh\necho "bridge-radio $* $QFT8_RX_COMMAND" >> "%s/calls"\n' "$tmp" > "$tmp/lib/bridge-radio"
-chmod 0755 "$tmp/bin/"* "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio"
+printf '#!/bin/sh\necho "tci-precheck" >> "%s/calls"\nif [ -e "%s/tci-precheck-fails" ]; then echo "tci-precheck: no radio chosen for TCI" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tci-precheck"
+chmod 0755 "$tmp/bin/"* "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio" "$tmp/lib/tci-precheck"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$tmp/root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
-reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
+reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/tci-precheck-fails" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
 calls() { tr '\n' '|' < "$tmp/calls"; }
 run() { bash "$repo/deploy/helpers/$1.sh" "${@:2}" >"$tmp/out" 2>"$tmp/err"; }
 
 reset
 run set-mode bridge || fail "bridge: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|bridge-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now link705d|systemctl enable qft8-bridge|flock 9|sync |mount -o remount,ro /|systemctl reset-failed qft8-bridge|systemctl restart qft8-bridge|'
+want='flock -n 8|bridge-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now link705d|systemctl disable --now link705-tci|systemctl enable qft8-bridge|flock 9|sync |mount -o remount,ro /|systemctl reset-failed qft8-bridge|systemctl restart qft8-bridge|'
 [ "$(calls)" = "$want" ] || fail "bridge: calls were: $(calls)"
-ok "bridge: radio lock, precheck, card open only for link705d off and the bridge enabled, then closed, then the bridge started"
+ok "bridge: radio lock, precheck, card open only for link705d and TCI off and the bridge enabled, then closed, then the bridge started"
 
 reset
 run set-mode emulator || fail "emulator: exit $?"
-want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl enable link705d|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705d|systemctl start link705d|'
+want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705-tci|systemctl enable link705d|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705d|systemctl start link705d|'
 [ "$(calls)" = "$want" ] || fail "emulator: calls were: $(calls)"
-ok "emulator: card open only for the bridge off and link705d enabled, then closed, then link705d started"
+ok "emulator: card open only for the bridge and TCI off and link705d enabled, then closed, then link705d started"
 
 reset
 run set-mode standby || fail "standby: exit $?"
-want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|flock 9|sync |mount -o remount,ro /|'
+want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-tci|flock 9|sync |mount -o remount,ro /|'
 [ "$(calls)" = "$want" ] || fail "standby: calls were: $(calls)"
-ok "standby: both off with the card open, then closed"
+ok "standby: all three off with the card open, then closed"
+
+reset
+run set-mode tci || fail "tci: exit $?: $(cat "$tmp/err")"
+want='flock -n 8|tci-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl enable link705-tci|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
+[ "$(calls)" = "$want" ] || fail "tci: calls were: $(calls)"
+ok "tci: radio lock, its precheck, card open only for the bridge and link705d off and TCI enabled, then closed, then TCI started"
+
+reset; : > "$tmp/tci-precheck-fails"
+run set-mode tci; rc=$?
+[ "$rc" -eq 1 ] || fail "tci precheck refusal: exit $rc"
+grep -q 'no radio chosen for TCI' "$tmp/err" || fail "tci precheck message not on stderr: $(cat "$tmp/err")"
+grep -q -E '^(systemctl|mount)' "$tmp/calls" && fail "tci precheck refusal changed things: $(calls)"
+ok "tci precheck refuses: exit 1, message on stderr, nothing changed"
 
 # With the settings naming an RX command: in emulator and standby, the radio
 # is returned to receive once the stops have returned (the bridge unit's own
@@ -58,14 +72,14 @@ ok "standby: both off with the card open, then closed"
 # right after the bridge's stop, in standby right after the second stop, the
 # emulator's. Not in bridge.
 mkdir -p "$tmp/root/etc/link705"
-for m in emulator standby; do
+for m in emulator standby tci; do
   reset
   printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/x\nQFT8_CAT_BAUD=38400\nQFT8_RX_COMMAND=RX;\n' > "$tmp/root/etc/link705/qft8-bridge.env"
   run set-mode "$m" || fail "RX after the stop, $m: exit $?: $(cat "$tmp/err")"
-  # emulator: after the bridge's stop, before the emulator is enabled;
-  # standby: after both stops, so the port is free whichever held it.
-  last='systemctl disable --now qft8-bridge'
-  [ "$m" = standby ] && last='systemctl disable --now link705d'
+  # After every stop, so the port is free whichever held it; before the
+  # wanted mode is enabled.
+  last='systemctl disable --now link705-tci'
+  [ "$m" = tci ] && last='systemctl disable --now link705d'
   stop=$(grep -n -x "$last" "$tmp/calls" | cut -d: -f1)
   rx=$(grep -n -x 'bridge-radio rx RX;' "$tmp/calls" | cut -d: -f1)
   [ -n "$stop" ] && [ -n "$rx" ] || fail "RX after the stop, $m: calls were: $(calls)"
@@ -76,20 +90,20 @@ reset
 printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/x\nQFT8_CAT_BAUD=38400\nQFT8_RX_COMMAND=RX;\n' > "$tmp/root/etc/link705/qft8-bridge.env"
 run set-mode bridge || fail "RX, bridge: exit $?: $(cat "$tmp/err")"
 grep -q '^bridge-radio' "$tmp/calls" && fail "RX, bridge: the radio was sent RX: $(calls)"
-for m in emulator standby; do
+for m in emulator standby tci; do
   reset
   printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/x\nQFT8_CAT_BAUD=38400\nQFT8_RX_COMMAND=\n' > "$tmp/root/etc/link705/qft8-bridge.env"
   run set-mode "$m" || fail "no RX command, $m: exit $?"
   grep -q '^bridge-radio' "$tmp/calls" && fail "no RX command, $m: something was sent: $(calls)"
 done
 rm -f "$tmp/root/etc/link705/qft8-bridge.env"
-ok "emulator returns the radio to receive right after the bridge's stop, standby right after both stops; bridge does not; with no RX command nothing is sent"
+ok "emulator, standby and tci return the radio to receive right after the last stop; bridge does not; with no RX command nothing is sent"
 
-for m in bridge emulator; do
+for m in bridge emulator tci; do
   reset; : > "$tmp/rf-fails"
   run set-mode "$m" || fail "reset-failed fails, $m: exit $?: $(cat "$tmp/err")"
   grep -q 'not loaded' "$tmp/err" && fail "reset-failed fails, $m: its message was shown: $(cat "$tmp/err")"
-  grep -q -x -E 'systemctl (restart qft8-bridge|start link705d)' "$tmp/calls" || fail "reset-failed fails, $m: not started: $(calls)"
+  grep -q -x -E 'systemctl (restart qft8-bridge|start link705d|restart link705-tci)' "$tmp/calls" || fail "reset-failed fails, $m: not started: $(calls)"
   [ "$(cat "$tmp/opts")" = ro ] || fail "reset-failed fails, $m: card left writable"
 done
 ok "reset-failed that fails (a unit systemd has not loaded, as in standby) is ignored: bridge and emulator still start"
@@ -141,12 +155,12 @@ for a in reboot poweroff; do
 done
 ok "power: when systemd-run fails, systemctl reboot or poweroff at once"
 
-for m in bridge emulator standby; do
+for m in bridge emulator standby tci; do
   reset; : > "$tmp/radio-busy"
   run set-mode "$m"; rc=$?
   [ "$rc" -eq 1 ] || fail "busy, $m: exit $rc"
   grep -q 'set-mode: another action is in progress; try again in a moment' "$tmp/err" || fail "busy, $m: message: $(cat "$tmp/err")"
-  grep -q -E '^(systemctl|mount|findmnt|bridge-precheck)' "$tmp/calls" && fail "busy, $m: did something: $(calls)"
+  grep -q -E '^(systemctl|mount|findmnt|bridge-precheck|tci-precheck)' "$tmp/calls" && fail "busy, $m: did something: $(calls)"
 done
 ok "radio busy: exit 1, 'another action is in progress', nothing checked, stopped or opened"
 

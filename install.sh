@@ -131,16 +131,16 @@ for r in json.load(open(sys.argv[1])):
   go_ok "$go" || die "the Go just installed ($("$go" env GOVERSION)) is older than $want"
 fi
 
-# The layout install-card.sh expects, as make card-install makes it.
+# The programs are built into a directory of their own, then
+# scripts/stage-card.sh makes the layout install-card.sh expects, as make
+# card-install does (it refuses a directory that exists, so the build does not
+# go into the stage itself).
 stage=$work/stage
-mkdir -p "$stage/bin" "$stage/web" "$stage/scripts"
+mkdir -p "$work/bin"
 say "building the programs with $("$go" env GOVERSION) (a few minutes on a Pi Zero 2 W the first time)"
 (cd "$src" && CGO_ENABLED=0 GOTOOLCHAIN=local GOCACHE="$cache/go-build" GOMODCACHE="$cache/mod" GOPATH="$cache/gopath" \
-  "$go" build -trimpath -o "$stage/bin/" ./cmd/...) || die "the build failed"
-cp -a "$src/deploy" "$stage/deploy"
-cp -a "$src/web/link705web" "$stage/web/link705web"
-cp -a "$src/VERSION" "$stage/VERSION"
-for f in install-card.sh install-qft8.sh bridge-env-update.sh watch-cat.sh; do cp -a "$src/scripts/$f" "$stage/scripts/$f"; done
+  "$go" build -trimpath -o "$work/bin/" ./cmd/...) || die "the build failed"
+bash "$src/scripts/stage-card.sh" "$src" "$stage" "$work/bin" || die "could not stage the files"
 
 say "installing Link705 $(tr -d '[:space:]' < "$stage/VERSION")"
 bash "$stage/scripts/install-card.sh"

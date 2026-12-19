@@ -1,0 +1,15 @@
+[Unit]
+Description=Link-705: finish an update that was cut short
+# At every boot. Without the marker /var/lib/link705/update-pending it does
+# nothing. With it (the power was cut, or the card stopped, while an update
+# was installing) it starts link705-update.service, which installs from the
+# copy kept on the card and switches on the mode the card had before the
+# update. Nothing is looked up or downloaded.
+After=link705-net.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/link705/update resume
+
+[Install]
+WantedBy=multi-user.target

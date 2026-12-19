@@ -50,3 +50,10 @@ ok "the public artifact name (link705-image) and keep times (1 and 7 days) are a
 
 grep -q -e '--build-label' "$wf" || fail "the image step never passes --build-label"
 ok "the image step passes --build-label in a private repository"
+
+# The release carries the update file and SHA256SUMS next to the image.
+grep -q 'gh release create "\$tag" "dist/\$image" "dist/\$update" dist/SHA256SUMS' "$wf" || fail "the release does not attach the image, the update file and SHA256SUMS"
+grep -q 'update=\$(cd dist && ls \*-update\.tar\.gz)' "$wf" || fail "the release step does not find the update file"
+grep -q 'SHA-256 of the update file' "$wf" || fail "the release notes lack the SHA-256 of the update file"
+job image | grep -q 'update=\$(cd dist && ls \*-update\.tar\.gz)' || fail "the private run's summary does not name the update file"
+ok "the release attaches the image, the update file and SHA256SUMS; the notes and the private summary name the update file"

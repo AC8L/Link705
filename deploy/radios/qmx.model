@@ -1,0 +1,9 @@
+NAME=QRP Labs QMX+
+DEFAULT_BAUD=115200
+BAUDS=115200
+SOUND_CARD=Transceiver
+TCI_DRIVER=hamlib
+HAMLIB_MODEL=2057
+HAMLIB_DIGU=PKTLSB
+HAMLIB_DIGL=none
+NOTE_1=For the TCI Server: the QMX+ (or QMX) on a USB port of the card. Its digital mode is what Hamlib calls PKTLSB; TCI's digu is sent as that.

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block refresh %}{% if busy %}<meta http-equiv="refresh" content="3; url=/update">{% endif %}{% endblock %}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+
+<div class="box first">
+  <h2>Link705 on this card</h2>
+  <div class="kv"><span>This card</span><span>{{ up.version or "unknown" }}</span></div>
+  {% set latest_text = (up.latest ~ ", looked up " ~ looked_up) if up.latest else "could not be looked up: is the card on a network with internet?" %}
+  <div class="kv"><span>Latest release</span>
+    {% if busy %}<span>{{ latest_text }}</span>
+    {% else %}<form method="post" action="/update/check">{{ latest_text }}
+      <button class="link">Check again</button></form>{% endif %}
+  </div>
+</div>
+{% if up.notes and up.newer and not busy %}<div class="notes">{{ up.notes }}</div>{% endif %}
+
+{% if busy %}
+<p class="notice wait">{{ busy_line }}</p>
+{% if up.fetch != "restarting" %}
+<div class="progress">{% if bar.value is not none %}<progress max="{{ bar.max }}" value="{{ bar.value }}"></progress>{% else %}<progress></progress>{% endif %}{% if bar.text %}<span>{{ bar.text }}</span>{% endif %}</div>
+<p class="note">This takes a few minutes. The radio is in standby until it is done, and the card restarts at the end.</p>
+{% if up.fetch == "installing" %}<p class="note">The pages stop for a few seconds while they are replaced: open this page again.</p>{% endif %}
+{% endif %}
+{% else %}
+{% if failed %}<p class="notice error">{{ failure }}</p>{% endif %}
+{% if fresh_flash %}<p class="note">Updating cannot change the card's Raspberry Pi OS. Flash the card with the release's image instead: see the <a href="{{ releases }}">release page</a>.</p>{% endif %}
+{% if up.pending %}<p class="note">An update was cut short. It is finished at the next start, or when you press Update.</p>{% endif %}
+{% if up.installer_card %}
+<p>This card was set up with the installer: update it with the installer:</p>
+<p class="cmd">{{ installer_cmd }}</p>
+{% elif not up.latest %}
+<p class="note">Look the latest release up first.</p>
+{% elif not up.newer %}
+<p>The card is up to date.</p>
+{% elif not up.has_file %}
+<p>Nothing to install: this release has no update file. See the <a href="{{ releases }}">release page</a>.</p>
+{% endif %}
+{% if offer %}
+<form method="post" action="/update/start"><button class="btn">Update to {{ up.latest }}</button></form>
+<p class="note">The radio is put in standby, the card installs {{ up.latest }} and restarts: a few minutes. Settings, Wi-Fi, qFT8, the bridge password and Tailscale are kept.</p>
+{% endif %}
+{% endif %}
+
+<p class="note">The card downloads the update from the Link705 release page when you press the button, and checks the download before it is used.</p>
+{% endblock %}

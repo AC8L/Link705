@@ -150,13 +150,16 @@ def card(tmp_path):
 
 
 TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network",
-       "default_login", "default_login_user", "ssh", "tailscale"}
+       "default_login", "default_login_user", "ssh", "tailscale", "tci", "update"}
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
-    "modes": {"bridge", "emulator", "bridge_error", "emulator_error"},
+    "modes": {"bridge", "emulator", "tci", "bridge_error", "emulator_error", "tci_error"},
+    "tci": {"model", "cat_device", "cat_baud", "chosen"},
     "bridge": {"name", "name_own", "name_set", "has_password", "tx_volume"},
     "qft8": {"installed", "fetch", "fetch_reason", "version", "previous", "tested", "latest",
              "latest_age", "unpacked", "fetch_bytes", "fetch_total", "present"},
+    "update": {"version", "latest", "tag", "has_file", "latest_age", "notes", "newer", "installer_card",
+               "fetch", "fetch_reason", "fetch_bytes", "fetch_total", "pending"},
     "network": {"on", "name", "mode", "ap_name", "ap_password", "ap_default_password", "saved", "nearby", "mdns"},
     "ssh": {"offered", "user", "on", "generated"},
     "tailscale": {"switch", "installed", "version", "tested", "latest", "latest_age", "fetch",
@@ -177,9 +180,10 @@ def test_shape(card):
     check_shape(s)
     assert s["models"][0] == {
         "id": "tx500mp", "name": "Lab599 TX-500MP", "default_baud": 9600, "bauds": [9600],
-        "qft8_radio_type": "TX-500",
-        "notes": ["On the radio, select DIG by hand. qFT8 never selects a mode with the TX-500 type.",
-                  "Never select a CW mode in qFT8. The radio transmits continuously in CW and CW-R."]}
+        "qft8_radio_type": "Lab599 TX-500MP",
+        "notes": ["In qFT8, choose the radio type Lab599 TX-500MP: it selects DIG on the radio itself.",
+                  "Never select a CW mode in qFT8. The radio transmits continuously in CW and CW-R."],
+        "tci_driver": "lab599", "emulator": True}
     # The intended name (the bridge's, here the card's own) and the system's
     # name while avahi gives none.
     assert s["hosts"] == ["link705.local"]
@@ -282,6 +286,15 @@ def test_ports(card):
     assert "cc29f111" not in by_path[cat]["label"]
     assert all(len(p["label"]) <= 40 for p in ports)
     assert "19768960" in by_path[str(card.by_id / Path(TEENSY_ID).name)]["label"]
+
+
+def test_a_port_without_a_serial_number_is_labelled_by_its_whole_name(card):
+    # The QRP Labs QMX+ names no serial number: its last word is not one.
+    qmx = card.port(card.by_id, "usb-QRP_Labs_QMX_Transceiver-if00", "ttyACM0")
+    long = card.port(card.by_id, "usb-Maker_A_Very_Long_Product_Name_That_Goes_On_And_On-if00", "ttyACM1")
+    by_path = {p["path"]: p["label"] for p in card.run()["ports"]}
+    assert by_path[qmx] == "QRP Labs QMX Transceiver"
+    assert by_path[long] == "Maker A Very Long Product Name That Goes"
 
 
 def test_saved_port_that_is_listed_is_not_repeated(card):
@@ -839,6 +852,46 @@ def test_radio_values_of_wrong_type_count_as_empty(card):
     assert card.run()["radio"]["cat_baud"] == 9600
     card.config(cat_baud=4800)
     assert card.run()["radio"]["cat_baud"] == 4800
+
+
+def test_tci_mode_and_its_error(card):
+    card.state("active.link705-tci", "failed\n")
+    card.state("journal", "tci-precheck: no radio is chosen for TCI: choose it on the Initialize page\n")
+    s = card.run()
+    assert s["modes"]["tci"] == "failed"
+    assert s["modes"]["tci_error"] == "tci-precheck: no radio is chosen for TCI: choose it on the Initialize page"
+    assert s["modes"]["bridge"] == "inactive"
+    assert "journalctl -u link705-tci -n 5 -o cat --no-pager" in card.calls()
+    card.run("--clear-failed")
+    assert "systemctl reset-failed link705-tci" in card.calls()
+    card.state("active.link705-tci", "active\n")
+    assert card.run()["modes"]["tci"] == "active"
+
+
+def test_tci_settings(card):
+    assert card.run()["tci"] == {"model": "", "cat_device": "", "cat_baud": None, "chosen": False}
+    write(card.root / "etc/link705/tci.env",
+          "# comment\nTCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\n"
+          "CAT_BAUD=115200\nTCI_AUDIO_DEVICE=plughw:CARD=Transceiver,DEV=0\nTCI_PORT=40001\n")
+    assert card.run()["tci"] == {"model": "qmx", "cat_device": "/dev/serial/by-id/usb-QMX",
+                                 "cat_baud": 115200, "chosen": True}
+    write(card.root / "etc/link705/tci.env", "TCI_RADIO=\nCAT_DRIVER=\nTCI_PORT=40001\n")
+    assert card.run()["tci"]["chosen"] is False
+
+
+def test_the_tci_port_is_listed_while_unplugged(card):
+    write(card.root / "etc/link705/tci.env", "CAT_DRIVER=hamlib\nCAT_DEVICE=%s/usb-QMX-if00\n" % card.by_id)
+    ports = card.run()["ports"]
+    assert [p["path"] for p in ports] == ["%s/usb-QMX-if00" % card.by_id]
+    assert ports[0]["present"] is False
+
+
+def test_models_name_their_tci_driver_and_whether_the_emulator_can_use_them(card):
+    write(card.root / "usr/local/share/link705/radios/qmx.model",
+          (REPO / "deploy/radios/qmx.model").read_text())
+    ms = {m["id"]: m for m in card.run()["models"]}
+    assert ms["qmx"]["tci_driver"] == "hamlib" and ms["qmx"]["emulator"] is False
+    assert ms["tx500mp"]["tci_driver"] == "lab599" and ms["tx500mp"]["emulator"] is True
 
 
 def test_models_sorted_and_parsed(card):
@@ -2125,3 +2178,141 @@ def test_a_joined_card_switched_off_starts_no_nft_at_all(card, switch):
     assert s["tailscale"]["ssh_only"] == "100.101.102.103"
     assert s["ssh"]["offered"] is True
     assert nft_calls(card) == []
+
+
+# --- the update part ---
+INFO = "usr/local/share/link705/image-info"
+CARD_VERSION = "usr/local/share/link705/version"
+
+
+def test_update_part_of_a_card_with_nothing_looked_up(card):
+    write(card.root / INFO, "x\n")
+    write(card.root / CARD_VERSION, "1.3\n")
+    u = card.run()["update"]
+    assert u == {"version": "1.3", "latest": "", "tag": "", "has_file": False, "latest_age": None,
+                 "notes": "", "newer": False, "installer_card": False, "fetch": "", "fetch_reason": "",
+                 "fetch_bytes": None, "fetch_total": None, "pending": False}
+
+
+@pytest.mark.parametrize("release,cardv,want", [
+    ("1.4", "1.3", True), ("1.3", "1.3", False), ("1.3", "1.3+abc1234", True), ("1.3", "1.4", False),
+    ("1.10", "1.9", True), ("1.3.1", "1.3", True), ("1.3", "1.3.0", False), ("1.4", "1.5+x", False),
+    ("1.4", "1.3+x", True), ("1.4", "bogus", False), ("", "1.3", False), ("1.4", "", False),
+    # Betas, as update.sh's is_newer: a release after its betas, betas in
+    # their order, nothing but -beta<k> (1 to 99, lower case).
+    ("1.3-beta1", "1.2", True), ("1.3", "1.3-beta2", True), ("1.3-beta2", "1.3-beta1", True),
+    ("1.3-beta1", "1.3-beta2", False), ("1.3-beta1", "1.3", False), ("1.3-beta2", "1.3-beta2", False),
+    ("1.3-beta2", "1.3-beta2+x", True), ("1.3-beta10", "1.3-beta9", True), ("1.3.0-beta1", "1.3-beta1", False),
+    ("1.3.1-beta1", "1.3", True), ("1.2.9", "1.3-beta1", False), ("1.3-Beta1", "1.2", False),
+    ("1.3-beta0", "1.2", False), ("1.3-beta100", "1.2", False), ("1.3-beta01", "1.2", False),
+    ("1.3", "1.3-Beta1", False)])
+def test_update_newer(card, release, cardv, want):
+    write(card.root / CARD_VERSION, cardv + "\n")
+    if release:
+        write(card.run_dir / "update-latest", "%s\nv%s-build.7\nfile\n" % (release, release))
+    assert card.run()["update"]["newer"] is want
+
+
+def test_update_latest_file_is_read_in_three_lines(card):
+    f = card.run_dir / "update-latest"
+    write(f, "1.4\nv1.4-build.12\nfile\n")
+    t = time.time() - 120
+    os.utime(f, (t, t))
+    u = card.run()["update"]
+    assert (u["latest"], u["tag"], u["has_file"]) == ("1.4", "v1.4-build.12", True)
+    assert 118 <= u["latest_age"] <= 125
+    write(f, "1.4\nv1.4-build.12\nnofile\n")
+    u = card.run()["update"]
+    assert (u["latest"], u["tag"], u["has_file"]) == ("1.4", "v1.4-build.12", False)
+    for text in ("1.4\nv1.4-build.x; rm\nfile\n",
+                 "1.4\n<b>\nfile\n", "1.4\n"):
+        write(f, text)
+        u = card.run()["update"]
+        assert u["tag"] == "", text
+        assert u["has_file"] is False, text
+    write(f, "")
+    u = card.run()["update"]
+    assert (u["latest"], u["tag"], u["has_file"]) == ("", "", False)
+    assert isinstance(u["latest_age"], int)
+
+
+def test_update_latest_file_with_a_beta(card):
+    f = card.run_dir / "update-latest"
+    write(f, "1.3-beta2\nv1.3-beta2-build.31\nfile\n")
+    u = card.run()["update"]
+    assert (u["latest"], u["tag"], u["has_file"]) == ("1.3-beta2", "v1.3-beta2-build.31", True)
+    for text in ("1.3-Beta2\nv1.3-Beta2-build.31\nfile\n", "1.3-rc1\nv1.3-rc1-build.31\nfile\n"):
+        write(f, text)
+        u = card.run()["update"]
+        assert (u["latest"], u["tag"], u["has_file"]) == ("", "", False), text
+
+
+def test_update_notes_are_bounded(card):
+    write(card.run_dir / "update-notes", "x" * 20000)
+    n = card.run()["update"]["notes"]
+    assert n == "" or len(n) <= 8192
+    write(card.run_dir / "update-notes", "Fixes\n- a\n")
+    assert card.run()["update"]["notes"] == "Fixes\n- a\n"
+
+
+def test_update_installer_card_is_one_without_image_info(card):
+    assert card.run()["update"]["installer_card"] is True
+    write(card.root / INFO, "x\n")
+    assert card.run()["update"]["installer_card"] is False
+
+
+def test_update_pending_is_the_marker(card):
+    assert card.run()["update"]["pending"] is False
+    write(card.root / "var/lib/link705/update-pending", "standby\n")
+    assert card.run()["update"]["pending"] is True
+
+
+def test_update_version_follows_the_card_version_rule(card):
+    assert card.run()["update"]["version"] == ""
+    write(card.root / CARD_VERSION, "1.3+abc1234\n")
+    assert card.run()["update"]["version"] == "1.3+abc1234"
+    write(card.root / CARD_VERSION, "1.3; rm -rf /\n")
+    assert card.run()["update"]["version"] == ""
+
+
+def test_update_killed_run_is_reported_failed(card):
+    status = card.run_dir / "update.status"
+    status.write_text("downloading\n")
+    card.state("active.link705-update.service", "inactive\n")
+    u = card.run()["update"]
+    assert (u["fetch"], u["fetch_reason"]) == ("failed", "interrupted")
+    card.state("active.link705-update.service", "active\n")
+    assert card.run()["update"]["fetch"] == "downloading"
+    status.write_text("failed: installing: no internet\n")
+    u = card.run()["update"]
+    assert (u["fetch"], u["fetch_reason"]) == ("failed", "installing: no internet")
+
+
+def test_update_progress_counts_the_update_file_in_its_staging(card):
+    staging = card.root / "var/lib/link705/staging-update"
+    write(staging / "link705-1.4-update.tar.gz", "x" * 10)
+    write(staging / "qFT8-v3.40-linux-arm64.tar.gz", "y" * 5)
+    write(card.run_dir / "update.size", "1000\n")
+    u = card.run()["update"]
+    assert (u["fetch_bytes"], u["fetch_total"]) == (10, 1000)
+
+
+def test_update_fallback_when_its_part_fails(card):
+    code = ("import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('card_state', sys.argv[1])\n"
+            "m = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(m)\n"
+            "def broken():\n"
+            "    raise RuntimeError('broken')\n"
+            "m.update = broken\n"
+            "m.main()\n")
+    env = {"PATH": "%s:/usr/bin:/bin" % card.fakes, "LINK705_ROOT": str(card.root),
+           "LINK705_RUN": str(card.run_dir),
+           "LINK705_SERIAL_DIRS": "%s %s" % (card.by_id, card.by_path)}
+    r = subprocess.run([sys.executable, "-B", "-c", code, str(SCRIPT)], env=env, capture_output=True,
+                       text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    s = json.loads(r.stdout)
+    check_shape(s)
+    assert s["update"]["fetch"] == "" and s["update"]["newer"] is False
+    assert s["update"]["installer_card"] is False and s["update"]["latest_age"] is None

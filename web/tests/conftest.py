@@ -37,20 +37,31 @@ def default_state():
                   "gps_device": GPS, "check": "answered"},
         "models": [{
             "id": "tx500mp", "name": "Lab599 TX-500MP", "default_baud": 9600, "bauds": [9600],
-            "qft8_radio_type": "TX-500",
-            "notes": ["On the radio, select DIG by hand. qFT8 never selects a mode with the TX-500 type.",
-                      "Never select a CW mode in qFT8. The radio transmits continuously in CW and CW-R."]}],
+            "qft8_radio_type": "Lab599 TX-500MP",
+            "notes": ["In qFT8, choose the radio type Lab599 TX-500MP: it selects DIG on the radio itself.",
+                      "Never select a CW mode in qFT8. The radio transmits continuously in CW and CW-R."],
+            "tci_driver": "lab599", "emulator": True}, {
+            "id": "qmx", "name": "QRP Labs QMX+", "default_baud": 115200, "bauds": [115200],
+            "qft8_radio_type": "", "notes": ["For the TCI Server: the QMX+ on a USB port."],
+            "tci_driver": "hamlib", "emulator": False}],
         "ports": [
             {"path": CAT, "label": "CP2102N USB to UART Bridge …709d3b5f", "present": True},
             {"path": GPS, "label": "CP2102N USB to UART Bridge …d2bb464d", "present": True},
         ],
-        "modes": {"bridge": "inactive", "emulator": "inactive",
-                  "bridge_error": "", "emulator_error": ""},
+        "modes": {"bridge": "inactive", "emulator": "inactive", "tci": "inactive",
+                  "bridge_error": "", "emulator_error": "", "tci_error": ""},
+        # No radio chosen for the TCI server yet: card-state's empty form.
+        "tci": {"model": "", "cat_device": "", "cat_baud": None, "chosen": False},
         "bridge": {"name": "TX-500MP", "name_own": "link705", "name_set": True,
                    "has_password": True, "tx_volume": 70},
         "qft8": {"installed": True, "fetch": "done", "fetch_reason": "", "version": "3.39",
                  "previous": "", "tested": "3.39", "latest": "3.39", "latest_age": 30,
                  "unpacked": True, "fetch_bytes": None, "fetch_total": None, "present": True},
+        # An up-to-date card made from the image.
+        "update": {"version": "1.3", "latest": "1.3", "tag": "v1.3-build.1", "has_file": True,
+                   "latest_age": 30, "notes": "", "newer": False, "installer_card": False,
+                   "fetch": "", "fetch_reason": "", "fetch_bytes": None, "fetch_total": None,
+                   "pending": False},
         "network": {"on": "ap", "name": "Link-705", "mode": "ap", "ap_name": "Link-705",
                     "ap_password": "abcdefgh", "ap_default_password": True,
                     "saved": [{"id": HOME_UUID, "ssid": "HomeWiFi", "active": False}],
@@ -113,6 +124,12 @@ class FakeCard:
     def qft8_check(self):
         return self._call("qft8_check")
 
+    def update_check(self):
+        return self._call("update_check")
+
+    def update_start(self):
+        return self._call("update_start")
+
     def qft8_back(self):
         return self._call("qft8_back")
 
@@ -145,6 +162,9 @@ class FakeCard:
 
     def radio_save(self, model, radio_port, baud, gps_port):
         return self._call("radio_save", model, radio_port, baud, gps_port)
+
+    def tci_save(self, model, radio_port, baud):
+        return self._call("tci_save", model, radio_port, baud)
 
     def find_ports(self):
         return self._call("find_ports")

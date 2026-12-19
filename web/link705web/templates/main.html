@@ -55,6 +55,24 @@
   </td>
   {{ switch("bridge", modes.bridge, bridge_block) }}
 </tr>
+{# The TCI server: the radio chosen on the Initialize page, for TCI
+   programs. It and the bridge use the same radio and sound card, so
+   switching one on switches the other off (set-mode). #}
+<tr class="mode" id="tci">
+  {{ status(shown.tci) }}
+  <td>
+    <div class="name">TCI Server</div>
+    {{ state_line("TCI", shown.tci, "switch it on to use the radio from a TCI program" if tci.chosen else "") }}
+    <div class="hint">for JTDX, WSJT-X Improved, MSHV and other TCI programs</div>
+    {% if tci.chosen %}
+    <div class="hint">{{ tci.model.name if tci.model else tci.model_id }}{% if tci.address %} · in the program, TCI server {{ tci.address }}{% endif %}</div>
+    {% else %}
+    <div class="hint">choose its radio on the <a href="/initialize">Initialize page</a>.</div>
+    {% endif %}
+    {% if modes.tci == "failed" %}<div class="reason">{{ modes.tci_error or "failed" }}</div>{% endif %}
+  </td>
+  {{ switch("tci", modes.tci, not tci.chosen) }}
+</tr>
 {# Tailscale: its own row, switched like the bridge. The row does not say
    how to connect: the box "Enter in qFT8 on the client" does, and it alone.
    Which network a card that has joined is in is said here while that box's
@@ -100,9 +118,9 @@
 {% endif %}
 </table>
 {% if emulator_ready %}
-<p class="note">Only one holds the radio. Switching one on switches the other off. Both off = standby. The choice is kept across reboots.</p>
+<p class="note">Only one holds the radio: switching one on switches the others off. All off = standby. The choice is kept across reboots.</p>
 {% else %}
-<p class="note">Off = standby: nothing holds the radio. The choice is kept across reboots.</p>
+<p class="note">Only one holds the radio: switching the bridge or TCI on switches the other off. Both off = standby. The choice is kept across reboots.</p>
 {% endif %}
 
 <div class="box">

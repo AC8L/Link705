@@ -26,10 +26,10 @@ CARD_INSTALL_DIR = /var/tmp/link705-install
 # writable). Use it as: ssh $(PI) '$(CARD_RUN) sudo $$r <command>'.
 CARD_RUN = r=/usr/local/lib/link705/card-run; [ -x $$r ] || r=;
 
-.PHONY: test test-sh test-web test-linux build card-install deploy logs probe bridge-fetch bridge-install \
-	use-bridge use-link705d bridge-logs bridge-password bridge-cat image sync-public
+.PHONY: test test-sh test-web test-tci test-linux build card-install deploy logs probe bridge-fetch bridge-install \
+	use-bridge use-link705d use-tci tci-logs bridge-logs bridge-password bridge-cat image update-file sync-public
 
-test: test-sh test-web
+test: test-sh test-web test-tci
 	go test ./...
 
 # The pages' tests need Flask and pytest, kept in a virtual environment.
@@ -37,7 +37,14 @@ test-web:
 	test -x .venv/bin/pytest || { python3 -m venv .venv && .venv/bin/pip install -q -r web/requirements-dev.txt; }
 	.venv/bin/pytest -q web/tests
 
+# The TCI server's tests: the standard library and pytest only.
+test-tci:
+	test -x .venv/bin/pytest || { python3 -m venv .venv && .venv/bin/pip install -q -r web/requirements-dev.txt; }
+	.venv/bin/pytest -q tci/tests
+
 test-sh:
+	bash scripts/stage-card_test.sh
+	bash scripts/make-update-file_test.sh
 	bash scripts/install-qft8_test.sh
 	bash scripts/qft8-bridge-run_test.sh
 	bash scripts/hat-lib_test.sh
@@ -51,9 +58,13 @@ test-sh:
 	bash scripts/card-lock_linux_test.sh
 	bash scripts/readonly-fstab_test.sh
 	bash scripts/set-mode_test.sh
+	bash scripts/tci-run_test.sh
+	bash scripts/tci-unit_test.sh
+	bash scripts/tci-save_test.sh
 	bash scripts/tailscale-bind_test.sh
 	bash scripts/bridge-password_test.sh
 	bash scripts/qft8-fetch_test.sh
+	bash scripts/update_test.sh
 	bash scripts/tailscale_test.sh
 	bash scripts/tailscaled-unit_test.sh
 	bash scripts/tailscale-watch_test.sh
@@ -91,13 +102,10 @@ build:
 # again.
 card-install: build
 	ssh $(PI) 'command -v rsync >/dev/null || { sudo apt-get update && sudo apt-get install -y rsync; }'
-	ssh $(PI) mkdir -p $(CARD_INSTALL_DIR)/web $(CARD_INSTALL_DIR)/scripts
-	rsync -a --delete bin/linux-arm64/ $(PI):$(CARD_INSTALL_DIR)/bin/
-	rsync -a --delete deploy/ $(PI):$(CARD_INSTALL_DIR)/deploy/
-	rsync -a --delete --exclude __pycache__ --exclude .pytest_cache web/link705web/ $(PI):$(CARD_INSTALL_DIR)/web/link705web/
-	rsync -a VERSION $(PI):$(CARD_INSTALL_DIR)/VERSION
-	rsync -a --delete scripts/install-card.sh scripts/install-qft8.sh scripts/bridge-env-update.sh \
-		scripts/watch-cat.sh $(PI):$(CARD_INSTALL_DIR)/scripts/
+	d=$$(mktemp -d) && trap 'rm -rf "$$d"' EXIT && \
+	scripts/stage-card.sh . "$$d/stage" bin/linux-arm64 && \
+	ssh $(PI) mkdir -p $(CARD_INSTALL_DIR) && \
+	rsync -a --delete "$$d/stage/" $(PI):$(CARD_INSTALL_DIR)/
 	ssh -t $(PI) "sudo bash $(CARD_INSTALL_DIR)/scripts/install-card.sh"
 
 # The copy and the restart run inside one opened card: a running link705d
@@ -142,6 +150,13 @@ use-bridge:
 use-link705d:
 	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode emulator
 
+# The TCI server, with the radio chosen on the Initialize page.
+use-tci:
+	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode tci
+
+tci-logs:
+	ssh $(PI) journalctl -u link705-tci -f -n 50
+
 bridge-logs:
 	ssh $(PI) journalctl -u qft8-bridge -f -n 50
 
@@ -166,6 +181,20 @@ bridge-cat:
 IMAGE_ARGS ?=
 image:
 	bash image/docker-build.sh $(IMAGE_ARGS)
+
+# Makes the update file in dist/ for the bench, without an image build:
+#   make update-file BASE_OS=<file with raspios= and kernels= lines> [UPDATE_VERSION=x.y.z]
+# The programs are built and staged as in the image build (UPDATE_VERSION is the
+# version the file carries, default VERSION); the file is
+# dist/link705-<version>-update.tar.gz, and is not checksummed or published.
+UPDATE_VERSION ?=
+update-file: build
+	@test -n "$(BASE_OS)" || { echo "usage: make update-file BASE_OS=<file> [UPDATE_VERSION=x.y.z]" >&2; exit 2; }
+	@set -e; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	  v="$(UPDATE_VERSION)"; [ -n "$$v" ] || v=$$(tr -d '[:space:]' < VERSION); \
+	  bash scripts/stage-card.sh . "$$d/stage" bin/linux-arm64 $(UPDATE_VERSION); \
+	  bash scripts/make-update-file.sh --stage "$$d/stage" --base-os "$(BASE_OS)" \
+	    --commit "$$(git rev-parse --short=12 HEAD)" --out dist --name "link705-$$v"
 
 # Copies the public part of this repository to ../Link705 (branch dev-AC8L),
 # committed and pushed; see scripts/sync-public.sh. Commit here first: only

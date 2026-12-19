@@ -119,7 +119,8 @@ def test_switching_off_a_joined_card_asks_first(client, card):
     # The confirmation's text ends with the sentence on SSH.
     said = re.search(r'<h2>Switch Tailscale off\?</h2>\s*<p>(.*?)</p>', body, re.S).group(1)
     assert said.endswith("SSH is stopped until Tailscale is switched on again.")
-    form = re.search(r'<form method="post" class="row">(.*?)</form>', body, re.S).group(1)
+    form = re.search(r'<form method="post" action="/tailscale/switch" class="row">(.*?)</form>',
+                     body, re.S).group(1)
     assert '<input type="hidden" name="to" value="off">' in form
     assert '<input type="hidden" name="confirm" value="yes">' in form
     assert '<button class="btn">Switch Tailscale off</button>' in form

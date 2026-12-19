@@ -3,7 +3,7 @@
 <div class="box">
   <h2>{{ title }}</h2>
   <p>{{ text }}</p>
-  <form method="post" class="row">
+  <form method="post" action="{{ action }}" class="row">
     {% for name, value in fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">
     {% endfor %}<input type="hidden" name="confirm" value="yes">
     <button class="btn">{{ button }}</button>

@@ -40,6 +40,16 @@ Tailscale on the card ships in version 1.1. It passed its tests (`make test`) an
 - `install.sh` - installs or updates Link705 on a running Raspberry Pi OS Lite (64-bit) card
 - `downloads/` - the qFT8 archive, fetched by `make bridge-fetch`; not committed
 
+## Forms on the pages are never sent twice
+
+A page drawn as the answer to a form is, in the browser's history, the result of that form: a reload, Back, Forward or a tab restored after the card restarts sends the form again, sometimes without asking. On 2026-12-19 this switched GPS off on a card nobody had touched, from a "GPS off" sent an hour earlier. So since 1.3-beta6 no form's answer stays in the history:
+
+- **Every form's answer leads to a one-time address.** An `after_request` hook in `web/link705web/app.py` (`keep_answer`) keeps the page a form handler drew, in memory, and answers `303 See Other` to `/shown/<token>`. That address hands the page out once, with its status (a refusal stays 400), only under the Host the form came from, and reads no state. Loaded again (a reload, Back, a restored tab), or later than 60 s, or under another Host, it leads to the form's own page (`form_page`, the table also used when the browser loads a form's address itself), where the state is read afresh. Nothing is ever sent again.
+- **A new form needs nothing for this.** Any `@app.post` handler's HTML answer is kept. Not kept: a request the guard refused, a redirect, 404 and 405 (nothing ran), a server failure, and a page that shows a password.
+- **Pages that show a password stay the form's own answer** (a password is never in an address, a cookie or a redirect): a page function that draws one sets `g.direct` (`main_page(password=…)`, `ssh_page(ssh_password=…)`, `wifi_page(show_ap_password=True)`). Show, Show password and Generate (done only once) are harmless to send again. The bridge password's **New** and **Set** are not (the bridge restarts), so their forms carry a one-time token (`once`, given out with the confirmation and with each Main page, good for an hour); a form whose token is used, unknown or old changes nothing and says "This page was out of date: nothing was changed. Try again."
+- **A confirmation page's form names its button's address** (`action`), because the page itself is shown at `/shown/…`.
+- In the tests, `client.post` follows the `/shown/` address as a browser does; `client.post(…, raw=True)` gives the form's own answer.
+
 ## Secrets on the card
 
 A helper that saves a secret (a password, a sign-in) writes it with `write_secret` from `deploy/helpers/card-lib.sh`, not `write_atomic`: the same write through a temporary file and a rename, and the file it replaces is given a second name (a hard link) before the rename and overwritten (`wipe_file`) and removed after it, so that no old copy is left in freed blocks; a temporary file that is not renamed is overwritten before it is removed too. The Wi-Fi page's networks and the card's own network (`wifi`), the bridge's password (`bridge-password`) and Tailscale's saved sign-in (`tailscale save`) are saved so. A file that holds no secret stays on `write_atomic`.

@@ -361,6 +361,12 @@ def test_show_password(client, card):
     assert "kept-secret-1" not in page(client.get("/"))
 
 
+def once_from(r):
+    """The one-time token of the bridge password's New (its confirmation)
+    or Set (the Main page) form, as a browser sends it back."""
+    return re.search(r'name="once" value="([A-Za-z0-9_-]+)"', page(r)).group(1)
+
+
 def test_new_password_asks_first(client, card):
     card.results["bridge_password"] = Result(True, "fresh-pass-9\n", "")
     r = client.post("/bridge-password", data={"action": "new"})
@@ -368,19 +374,21 @@ def test_new_password_asks_first(client, card):
     assert "every client" in page(r).lower() and "phone" not in page(r).lower()
     assert 'name="confirm" value="yes"' in page(r)
     assert card.named("bridge_password") == []
-    r = client.post("/bridge-password", data={"action": "new", "confirm": "yes"})
+    r = client.post("/bridge-password", data={"action": "new", "confirm": "yes", "once": once_from(r)})
     assert card.named("bridge_password") == [("bridge_password", "new")]
     assert "fresh-pass-9" in page(r)
 
 
 def test_set_password(client, card):
     card.results["bridge_password"] = Result(True, "my-own-pass-1\n", "")
-    r = client.post("/bridge-password", data={"action": "set", "password": "my-own-pass-1"})
+    r = client.post("/bridge-password", data={"action": "set", "password": "my-own-pass-1",
+                                              "once": once_from(client.get("/"))})
     assert card.named("bridge_password") == [("bridge_password", "set", "my-own-pass-1")]
     assert "my-own-pass-1" in page(r)
     card.results["bridge_password"] = Result(
         False, "", "bridge-password: the password must be 8 to 64 characters long\n")
-    r = client.post("/bridge-password", data={"action": "set", "password": "short"})
+    r = client.post("/bridge-password", data={"action": "set", "password": "short",
+                                              "once": once_from(client.get("/"))})
     assert r.status_code == 200
     assert "the password must be 8 to 64 characters long" in page(r)
     assert "short" not in re.sub(r"<[^>]*>", "", page(r)).replace(
@@ -552,10 +560,12 @@ def test_new_password_is_shown_when_the_reread_fails(client, card):
             raise CardError("card-state gave no answer in 15 seconds")
         return real_state(clear_failed)
     card.state = state
-    r = client.post("/bridge-password", data={"action": "new", "confirm": "yes"})
+    ask = client.post("/bridge-password", data={"action": "new"})
+    r = client.post("/bridge-password", data={"action": "new", "confirm": "yes", "once": once_from(ask)})
     assert r.status_code == 200
     assert "fresh-pass-9" in page(r)
-    r = client.post("/bridge-password", data={"action": "set", "password": "fresh-pass-9"})
+    r = client.post("/bridge-password", data={"action": "set", "password": "fresh-pass-9",
+                                              "once": once_from(client.get("/"))})
     assert r.status_code == 200
     assert "fresh-pass-9" in page(r)
 

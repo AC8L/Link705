@@ -119,3 +119,74 @@ def test_stop_ends_a_child_that_runs_forever():
         await asyncio.wait_for(cap.stop(), 5)
         return cap.proc.returncode
     assert asyncio.run(run()) is not None
+
+
+def test_left_takes_even_samples():
+    assert audio.pick_channel([1.0, 2.0, 3.0, 4.0], "left") == [1.0, 3.0]
+
+
+def test_right_takes_odd_samples():
+    assert audio.pick_channel([1.0, 2.0, 3.0, 4.0], "right") == [2.0, 4.0]
+
+
+def test_pick_channel_mono_takes_all():
+    assert audio.pick_channel([1.0, 2.0, 3.0], "mono") == [1.0, 2.0, 3.0]
+
+
+def test_pick_channel_drops_the_trailing_unpaired_sample():
+    assert audio.pick_channel([1.0, 2.0, 3.0], "left") == [1.0]
+    assert audio.pick_channel([1.0, 2.0, 3.0], "right") == [2.0]
+
+
+def test_spread_left_puts_silence_right():
+    assert audio.spread([0.5, -0.5], "left") == [0.5, 0.0, -0.5, 0.0]
+
+
+def test_spread_right_puts_silence_left():
+    assert audio.spread([0.5, -0.5], "right") == [0.0, 0.5, 0.0, -0.5]
+
+
+def test_spread_mono_is_unchanged():
+    assert audio.spread([0.5, -0.5], "mono") == [0.5, -0.5]
+
+
+def test_argv_with_two_channels():
+    a = audio.arecord_argv("hw:X", channels=2)
+    p = audio.aplay_argv("hw:X", 300, channels=2)
+    assert a[a.index("-c") + 1] == "2"
+    assert p[p.index("-c") + 1] == "2"
+
+
+def test_capture_on_left_reads_one_channel():
+    # stereo frames (L, R): (0, 16384), (-16384, 0)
+    argv = [sys.executable, "-c",
+            "import sys,struct;sys.stdout.buffer.write(struct.pack('<4h',0,16384,-16384,0));"
+            "sys.stdout.flush()"]
+
+    async def run(ch):
+        cap = audio.Capture(argv, channel=ch)
+        await cap.start()
+        got = []
+        while len(got) < 2:
+            block = await cap.read()
+            if block is None:
+                break
+            got += block
+        await cap.stop()
+        return got
+    assert asyncio.run(run("left")) == pytest.approx([0.0, -0.5])
+    assert asyncio.run(run("right")) == pytest.approx([0.5, 0.0])
+
+
+def test_playback_on_right_writes_silence_left(tmp_path):
+    out = tmp_path / "played.raw"
+    argv = [sys.executable, "-c",
+            f"import sys;open({str(out)!r},'wb').write(sys.stdin.buffer.read())"]
+
+    async def run():
+        play = audio.Playback(argv, channel="right")
+        await play.start()
+        await play.write([0.5])
+        await play.stop()
+    asyncio.run(run())
+    assert struct.unpack("<2h", out.read_bytes()) == (0, 16384)

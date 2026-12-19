@@ -20,7 +20,7 @@
 <div class="box">
   <div class="name">{{ d.name }}</div>
   {% if d.hat %}
-  <p class="hint">{{ d.card }} · on the Pi's 40-pin header · radio A on the left channel, radio B on the right</p>
+  <p class="hint">{{ d.card }} · on the Pi's 40-pin header · Radio A on the left channel, Radio B on the right</p>
   <p class="note">The card's defaults are for the TX-500MP, with the hat's DIP 8 OFF (its −20 dB input switch on): transmit 75 % (−3 dB), receive 13 % (+3 dB). Transmit goes from −30 dB (0 %) to +6 dB (100 %) in 1 dB steps: 83 % is 0 dB, and a handheld wants about 28 % (−20 dB). Receive goes from 0 dB (0 %) to +24 dB (100 %) in 3 dB steps. Lower the transmit level with the radio on a dummy load.</p>
   {% else %}
   <p class="hint">{{ d.card }} · USB port {{ d.port }}</p>

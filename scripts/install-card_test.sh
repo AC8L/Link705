@@ -109,7 +109,7 @@ want usr/local/bin/benchprobe 755 "$src/bin/benchprobe"
 for f in "$repo"/deploy/helpers/*; do
   b=$(basename "$f")
   case "$b" in
-    card-lib.sh|hat-lib.sh) want "$lib/$b" 644 "$f" ;;
+    card-lib.sh|hat-lib.sh|tci-lib.sh) want "$lib/$b" 644 "$f" ;;
     *.sh|*.py) want "$lib/${b%.*}" 755 "$f" ;;
     *) fail "table: deploy/helpers/$b is neither .sh nor .py" ;;
   esac
@@ -272,19 +272,24 @@ printf '%s\n' "$rules" | grep -q -x "$ts_prefix" && fail "sudo: a line names the
 for v in reset save lock-ssh ssh-filter filter up restore set-name install remove start-remove update; do
   printf '%s\n' "$rules" | grep -q -E "/tailscale $v( |\$)" && fail "sudo: a line names tailscale $v"
 done
+# The other helpers are bare paths (each checks its own arguments), with one
+# exception: Detect again, whose one argument is fixed here (it opens the ports).
+detect_rule='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tci-detect --again'
+[ "$(printf '%s\n' "$rules" | grep -c -x -F "$detect_rule")" = 1 ] || fail "sudo: the tci-detect --again rule is not there exactly once"
+printf '%s\n' "$rules" | grep -F 'tci-detect' | grep -v -x -F "$detect_rule" | grep -q . && fail "sudo: a line names tci-detect in another form"
 # The update helper's lines are fixed the same way: check, start, on, off,
 # betas-on and betas-off, no other.
 up_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update'
 up_rules=$(printf '%s\n' "$rules" | grep -E '/update( |$)')
 up_want=$(for v in check start on off betas-on betas-off; do echo "$up_prefix $v"; done)
 [ "$up_rules" = "$up_want" ] || fail "sudo: the update helper's lines are not exactly its six verbs: $up_rules"
-others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|gps|update)( |$)')
+others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|gps|update)( |$)' | grep -v -x -F "$detect_rule")
 [ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 11 ] || fail "sudo: not eleven other rules: $others"
 printf '%s\n' "$others" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
   fail "sudo: a line of another form: $(printf '%s\n' "$others" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
 names=$(printf '%s\n' "$others" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
 [ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login tci-save wifi " ] || fail "sudo: helpers named: $names"
-for n in $names tailscale update; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
+for n in $names tailscale tci-detect update; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
 # The real visudo, if the machine has one (the fake is first on PATH).
 real_visudo=$(PATH=${PATH#"$tmp/bin:"} command -v visudo 2>/dev/null || true)
 if [ -n "$real_visudo" ]; then
@@ -293,7 +298,7 @@ if [ -n "$real_visudo" ]; then
 else
   echo "skip - visudo is not on this machine: the sudoers file was not checked with it"
 fi
-ok "the sudo rule: eleven lines of the one form, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+ok "the sudo rule: eleven lines of the one form, tci-detect with exactly --again, the update helper with its six verbs, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
 
 # --- GPS: the sudo lines (Task 6) ---
 gps_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps'

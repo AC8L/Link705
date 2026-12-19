@@ -54,8 +54,9 @@ def test_the_page_and_its_tab(client, card):
     assert r.status_code == 200
     text = page(r)
     assert 'aria-current="page">qFT8<' in text
-    for tab in ("Main", "Wi-Fi", "Initialize", "qFT8"):   # Initialize: the TCI server's radio
+    for tab in ("Main", "Wi-Fi", "qFT8"):
         assert ">%s<" % tab in text
+    assert ">Initialize<" not in text and 'href="/initialize"' not in text
     assert "qFT8 on this card" in text
     assert kv(text, "Installed") == "3.39"
     assert kv(text, "Latest available").startswith("3.39")
@@ -568,7 +569,7 @@ def test_no_scripts_and_no_outside_resources(client, card):
 
 
 def test_the_initialize_tab_is_there_once_the_emulator_is_built(make_client):
-    text = page(make_client(emulator_ready=True).get("/qft8"))
+    text = page(make_client(emulator_ready=True).get("/qft8"))   # the page you are on keeps its tab
     for tab in ("Main", "Wi-Fi", "Initialize", "qFT8"):
         assert ">%s<" % tab in text
     assert text.index(">Wi-Fi<") < text.index(">Initialize<") < text.index(">qFT8<")

@@ -56,3 +56,12 @@ def test_bad_data_modes_are_refused(bad):
 def test_hamlib_needs_no_serial_device_here():
     c = main.config(env(CAT_DRIVER="hamlib", CAT_DEVICE=None, CAT_BAUD=None))
     assert c.driver == "hamlib"
+
+
+def test_config_channel_default_mono_and_rejects_other():
+    assert main.config(env()).channel == "mono"
+    assert main.config(env(TCI_AUDIO_CHANNEL="")).channel == "mono"
+    assert main.config(env(TCI_AUDIO_CHANNEL="left")).channel == "left"
+    assert main.config(env(TCI_AUDIO_CHANNEL="right")).channel == "right"
+    with pytest.raises(main.ConfigError):
+        main.config(env(TCI_AUDIO_CHANNEL="both"))

@@ -18,6 +18,7 @@ import json
 import os
 import re
 import stat
+import time
 from urllib.parse import urlsplit
 
 from flask import Flask, abort, g, redirect, render_template, request
@@ -34,8 +35,17 @@ INSTALLING = "qFT8 is being installed. Wait until it is done."
 REMOVING = "qFT8 is being removed. Wait until it is done."
 NOT_INSTALLED = "qFT8 is not installed."
 RESET_HINT = "Type RESET, in capital letters, to confirm."
-NO_TCI_RADIO = "Choose the TCI Server's radio on the Initialize page first."
 TCI_PORT = 40001
+TCI_OFF = "TCI is off: switch it on on the Main page."
+TCI_PLACES = {"usb": "USB", "radio A": "Digirig Zero · Radio A", "radio B": "Digirig Zero · Radio B"}
+# How a port was decided, in the found list. "answered" and "no answer" are
+# the detection's own words, and a line's detail (what it answered) follows.
+TCI_HOWS = {"usb-name": "recognised by its USB name", "answered": "answered",
+            "kept": "kept from before", "no answer": "no answer",
+            "gps": "a GPS, left alone", "busy": "in use by another program",
+            "could not open": "could not be opened", "unknown radio": "answered, but not a radio it knows",
+            "no sound card": "no sound card found next to it",
+            "name not usable": "its name cannot be used"}
 RESETTING = ('In about a minute it comes up as its own network "Link-705" with the password '
              '"abcdefgh". Join it and open http://10.42.0.1.')
 # The line tailscale reset prints when the card could not sign out (no internet,
@@ -596,15 +606,78 @@ def bridge_block(state):
 
 
 def tci_part(state):
-    """The TCI server's radio as the pages show it: its profile (or None),
-    whether one is chosen, and where TCI programs connect."""
+    """The TCI server as the pages show it: the radio it serves (its profile
+    or None, and whether one is served), where it is and how it was found,
+    where TCI programs connect, the found list, the radios the owner may pin
+    and the pin."""
     tci = state.get("tci") or {}
-    model = next((m for m in state.get("models", []) if m.get("id") == tci.get("model")), None)
+    models = {m.get("id"): m for m in state.get("models", [])}
+
+    def name(profile):
+        return (models.get(profile) or {}).get("name") or profile
+
+    model = models.get(tci.get("model"))
     net = state.get("network", {})
     host = net.get("mdns") or next(iter(state.get("hosts") or []), "")
+    place = TCI_PLACES.get(tci.get("place"), tci.get("place") or "USB")
+    how = tci.get("how", "")
+    found = []
+    options = []
+    for e in tci.get("found") or []:
+        # A GPS is no radio's port: the detector leaves it alone and the list
+        # leaves it out.
+        if e.get("how") == "gps":
+            continue
+        profile = e.get("profile", "")
+        found.append({"name": name(profile) if profile else "—",
+                      # A hat port is named as the hat names it ("Digirig Zero ·
+                      # Radio A", also for a list stored with the old wording); a
+                      # USB port's label says only which one, so "USB" goes first.
+                      "port": (TCI_PLACES.get(e.get("place")) or e.get("label") or place_short(e.get("place", ""))
+                               if e.get("place") != "usb" else
+                               "USB · %s" % e["label"] if e.get("label") else "USB"),
+                      "how": TCI_HOWS.get(e.get("how"), e.get("how", "")),
+                      "detail": ("" if e.get("detail") == TCI_HOWS.get(e.get("how"))
+                                 else e.get("detail", ""))})
+        if profile and e.get("how") in ("usb-name", "answered"):
+            value = "%s@%s" % (profile, e.get("port", ""))
+            if value not in [o["value"] for o in options]:
+                options.append({"value": value,
+                                "text": "%s (%s)" % (name(profile), place_short(e.get("place", "")))})
+    values = ["auto"] + [o["value"] for o in options]
+    pin = tci.get("pin", "")
+    if pin and pin not in values:
+        # Pinned but not confirmed by the last detection: shown as the choice
+        # in force, marked, so the owner sees why nothing else is served. It is
+        # not among "values": Save refuses it.
+        pinned, _, port = pin.partition("@")
+        where = "radio A" if port == "/dev/ttySC0" else "radio B" if port == "/dev/ttySC1" else "usb"
+        options.append({"value": pin, "text": "%s (%s) · not found" % (name(pinned), place_short(where))})
+    at = tci.get("found_at")
     return {"chosen": bool(tci.get("chosen")), "model": model, "model_id": tci.get("model", ""),
             "cat_device": tci.get("cat_device", ""),
-            "address": "%s:%d" % (host, TCI_PORT) if host else ""}
+            "name": name(tci.get("model", "")), "place": place,
+            "how": TCI_HOWS.get(how, how),
+            "address": "%s:%d" % (host, TCI_PORT) if host else "",
+            "found": found, "notes": list(tci.get("notes") or []), "found_at": time.strftime("%H:%M", time.localtime(at)) if at else "",
+            "options": options, "pin": pin if pin in [o["value"] for o in options] else "auto",
+            "values": values}
+
+
+def place_short(place):
+    return TCI_PLACES.get(place, place or "USB")
+
+
+def tci_shown(state):
+    """The TCI tab (and its forms) exist while TCI is on or has failed."""
+    return state.get("modes", {}).get("tci") in ("active", "failed")
+
+
+def qft8_tab_shown(state):
+    """The qFT8 tab: while the bridge is on or has failed, while qFT8 is not
+    installed (the only way to install it) and while a fetch is running."""
+    return (state.get("modes", {}).get("bridge") in ("active", "failed")
+            or not state["qft8"].get("installed") or fetch_busy(state))
 
 
 def fetch_busy(state):
@@ -854,13 +927,16 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
 
     @app.context_processor
     def pages_know_the_emulator():
-        # emulator_ready: the emulator's parts of the pages (the Initialize
-        # tab is on every card, for the TCI server's radio).
+        # emulator_ready: the Initialize tab is shown only with the emulator.
+        # tci_tab: the TCI tab, while TCI is on or has failed. qft8_tab: the
+        # qFT8 tab, only while it is needed (qft8_tab_shown).
         # tailscale_on: the Tailscale tab is shown only while its switch is on.
         # ssh_tab: the SSH tab, only where the SSH page is (ssh_page_offered).
         state = g.get("state")
         return {"emulator_ready": emulator_ready, "version": read_card_version(version_file), "callsign": CALLSIGN,
                 "copyright_year": COPYRIGHT_YEAR,
+                "tci_tab": bool(state) and tci_shown(state),
+                "qft8_tab": bool(state) and qft8_tab_shown(state),
                 "tailscale_on": bool(state) and tailscale_part(state)["switch"] is True,
                 "gps_on": bool(state) and gps_part(state)["switch"],
                 "update_on": update_on(state),
@@ -953,7 +1029,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
                 return redirect("/", 303)
             for prefix, page in (("/wifi/", "/wifi"), ("/sound/", "/sound"),
                                  ("/qft8/", "/qft8"), ("/update/switch", "/"), ("/update/", "/update"),
-                                 ("/initialize/", "/initialize"),
+                                 ("/initialize/", "/initialize"), ("/tci/", "/tci"),
                                  ("/tailscale/switch", "/"), ("/tailscale/", "/tailscale"),
                                  ("/gps/switch", "/"), ("/timeserver/switch", "/"), ("/gps/", "/gps"),
                                  ("/bridge-name", "/")):
@@ -992,7 +1068,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             modes=state["modes"], qft8=state["qft8"], bridge=state["bridge"],
             radio=state["radio"], model=model, port=port,
             bridge_block=bridge_block(state), emulator_ready=emulator_ready,
-            tci=tci_part(state),
+            tci=tci_part(state), tci_shown=tci_shown(state),
             address=address_line(state), wifi_line=wifi_line(state),
             ts_way=bool(tailscale_way(ts) or tailscale_address(ts["bridge_bind"])),
             ts_named=bool(tailscale_way(ts)) and bool(ts["dns_name"]),
@@ -1030,10 +1106,23 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
                 return refused(NO_QFT8)
         if want == "emulator" and not emulator_ready:
             return refused(NOT_BUILT)
-        if want == "tci" and not tci_part(g.state)["chosen"]:
-            return refused(NO_TCI_RADIO)
         result = card.set_mode(want)
-        return main_page(None if result.ok else notice_for(result), fresh=True)
+        if not result.ok:
+            return main_page(notice_for(result), fresh=True)
+        notice = None
+        if want == "tci":
+            # Switching on found the radio itself: say which, or that none was found.
+            try:
+                g.state = card.state()
+            except CardError:
+                pass
+            else:
+                if g.state["modes"].get("tci") == "active":
+                    t = tci_part(g.state)
+                    notice = ({"kind": "ok", "text": "TCI is On. %s · %s." % (t["name"], t["place"])}
+                              if t["chosen"] else
+                              {"kind": "wait", "text": "TCI is On. No radio found: see the TCI tab."})
+        return main_page(notice, fresh=True)
 
     @app.post("/bridge-password")
     def bridge_password():
@@ -1862,9 +1951,51 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         fresh_state()  # the saved level is read again
         return sound_page({"kind": "ok", "text": "Saved."} if result.ok else notice_for(result))
 
-    # The Initialize page: the TCI server's radio, on every card; and the
-    # emulator's radio, hidden with the emulator, which talks to one
-    # radio and needs it chosen. The bridge needs no radio settings.
+    # The TCI tab: what TCI serves and how it was found, the found list, the
+    # radio choice (Save) and Detect again. Only while TCI is on or failed.
+
+    def tci_page(notice=None, status=200):
+        state = g.state
+        if not tci_shown(state):
+            return message("TCI", TCI_OFF, 200, tabs=True)
+        return render_template("tci.html", tab="tci", head=head_of(state), notice=notice,
+                               tci=tci_part(state)), status
+
+    @app.get("/tci")
+    def tci_get():
+        return tci_page()
+
+    @app.post("/tci/choose")
+    def tci_choose():
+        if not tci_shown(g.state):
+            return tci_page()
+        choice = request.form.get("choice", "")
+        if choice not in tci_part(g.state)["values"]:
+            return tci_page({"kind": "error", "text": "Choose Automatic or one of the radios listed."}, 400)
+        was_on = g.state["modes"].get("tci") == "active"
+        result = card.tci_save(choice)
+        fresh_state()
+        if not result.ok:
+            return tci_page(notice_for(result))
+        text = "Saved. The TCI Server was restarted with this radio." if was_on else "Saved."
+        return tci_page({"kind": "ok", "text": text})
+
+    @app.post("/tci/detect")
+    def tci_detect():
+        if not tci_shown(g.state):
+            return tci_page()
+        result = card.tci_detect()
+        fresh_state()
+        if not result.ok:
+            return tci_page(notice_for(result))
+        t = tci_part(g.state)
+        if t["chosen"]:
+            return tci_page({"kind": "ok", "text": "Found %s · %s." % (t["name"], t["place"])})
+        return tci_page({"kind": "wait", "text": "No radio found."})
+
+    # The Initialize page: the emulator's radio, hidden with the emulator,
+    # which talks to one radio and needs it chosen. The bridge needs no radio
+    # settings. The TCI server's radio is on the TCI tab.
 
     def hidden():
         return message("Not here yet", HIDDEN, 404, tabs=True)
@@ -1893,14 +2024,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         # person to choose: no real port is preselected for them.
         found = found or {}
         cat = found.get("cat") or radio.get("cat_device", "")
-        tci = tci_part(state)
-        tci_models = [m for m in state.get("models", []) if m.get("tci_driver")]
-        tci_listed = tci["cat_device"] in {p.get("path") for p in state.get("ports", [])}
         return render_template(
             "initialize.html", tab="initialize", head=head_of(state), notice=notice,
-            tci=tci, tci_models=tci_models, tci_model=tci["model"] or (tci_models[0] if tci_models else None),
-            tci_port=tci["cat_device"], tci_listed=bool(tci["cat_device"]) and tci_listed,
-            tci_on=state["modes"].get("tci") == "active",
             models=models, model=model, ports=ports, bauds=bauds, baud=baud,
             cat=cat, cat_listed=cat in listed,
             present=[p for p in ports if p.get("present")],
@@ -1908,23 +2033,9 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
 
     @app.get("/initialize")
     def initialize():
+        if not emulator_ready:
+            return hidden()
         return initialize_page()
-
-    @app.post("/initialize/tci")
-    def initialize_tci():
-        model = next((m for m in g.state.get("models", [])
-                      if m.get("id") == request.form.get("tci_model", "") and m.get("tci_driver")),
-                     None)
-        if model is None:
-            return initialize_page({"kind": "error", "text": "Choose a radio the TCI Server can serve."},
-                                   400)
-        was_on = g.state["modes"].get("tci") == "active"
-        result = card.tci_save(model["id"], request.form.get("tci_port", ""), model["default_baud"])
-        fresh_state()
-        if not result.ok:
-            return initialize_page(notice_for(result))
-        text = "Saved. The TCI Server was restarted with this radio." if was_on else "Saved."
-        return initialize_page({"kind": "ok", "text": text})
 
     @app.post("/initialize/find")
     def initialize_find():

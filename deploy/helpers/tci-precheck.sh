@@ -3,8 +3,9 @@
 # link705-tci.service before every start, and by set-mode tci (the Main
 # page's switch, "make use-tci") before anything is changed.
 #
-# Needed: the settings file /etc/link705/tci.env naming a radio (written by
-# the Initialize page: CAT_DRIVER lab599 or hamlib, CAT_DEVICE, CAT_BAUD,
+# Needed: the settings file /etc/link705/tci.env, which may name no radio yet
+# (the server then waits for one); a radio it names (written by
+# detection and the TCI page: CAT_DRIVER lab599 or hamlib, CAT_DEVICE, CAT_BAUD,
 # TCI_AUDIO_DEVICE; for hamlib also HAMLIB_MODEL and the program rigctld)
 # and the server itself (the link705tci package). Each problem is a line on
 # stderr; exit 1 when there is any, else 0 and nothing said.
@@ -26,14 +27,14 @@ else
   driver=$(setting CAT_DRIVER)
   case "$driver" in
     lab599|hamlib)
-      [[ -n "$(setting CAT_DEVICE)" ]] || problem "no CAT port in $env_file: choose the radio's port on the Initialize page"
-      digits "$(setting CAT_BAUD)" || problem "no baud rate in $env_file: save the radio on the Initialize page again"
-      [[ -n "$(setting TCI_AUDIO_DEVICE)" ]] || problem "no sound device in $env_file: save the radio on the Initialize page again"
+      [[ -n "$(setting CAT_DEVICE)" ]] || problem "no CAT port in $env_file: press Detect again on the TCI tab"
+      digits "$(setting CAT_BAUD)" || problem "no baud rate in $env_file: press Detect again on the TCI tab"
+      [[ -n "$(setting TCI_AUDIO_DEVICE)" ]] || problem "no sound device in $env_file: press Detect again on the TCI tab"
       if [[ "$driver" = hamlib ]]; then
-        digits "$(setting HAMLIB_MODEL)" || problem "no Hamlib model in $env_file: save the radio on the Initialize page again"
+        digits "$(setting HAMLIB_MODEL)" || problem "no Hamlib model in $env_file: press Detect again on the TCI tab"
         [[ -x "$rigctld" ]] || problem "$rigctld is not installed (the package libhamlib-utils): run the installer (make card-install)"
       fi ;;
-    "") problem "no radio is chosen for TCI: choose it on the Initialize page" ;;
+    "") ;; # no radio yet is a state: the server waits for one to be found
     *) problem "CAT_DRIVER in $env_file is $driver: it must be lab599 or hamlib" ;;
   esac
 fi

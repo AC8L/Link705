@@ -49,14 +49,34 @@ class Chunker:
         return out
 
 
-def arecord_argv(device):
-    return ["arecord", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1"]
+def pick_channel(samples, channel):
+    """One channel of interleaved stereo; a trailing unpaired sample is dropped."""
+    if channel == "left":
+        return samples[0::2][:len(samples) // 2]
+    if channel == "right":
+        return samples[1::2]
+    return samples
 
 
-def aplay_argv(device, lead_ms):
+def spread(samples, channel):
+    """Mono samples onto one side of interleaved stereo, silence on the other."""
+    if channel not in ("left", "right"):
+        return samples
+    out = []
+    for s in samples:
+        out.extend((s, 0.0) if channel == "left" else (0.0, s))
+    return out
+
+
+def arecord_argv(device, channels=1):
+    return ["arecord", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-r", str(RATE),
+            "-c", str(channels)]
+
+
+def aplay_argv(device, lead_ms, channels=1):
     """aplay holds twice the lead and starts playing once the lead is in."""
-    return ["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1",
-            f"--buffer-time={2 * lead_ms * 1000}", f"--start-delay={lead_ms * 1000}"]
+    return ["aplay", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-r", str(RATE),
+            "-c", str(channels), f"--buffer-time={2 * lead_ms * 1000}", f"--start-delay={lead_ms * 1000}"]
 
 
 class _Child:
@@ -87,6 +107,10 @@ class _Child:
 
 
 class Capture(_Child):
+    def __init__(self, argv, channel="mono"):
+        super().__init__(argv)
+        self.channel = channel
+
     async def start(self):
         self.proc = await asyncio.create_subprocess_exec(
             *self.argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE)
@@ -96,14 +120,19 @@ class Capture(_Child):
         raw = await self.proc.stdout.read(_READ)
         if not raw:
             return None
-        if len(raw) % 2:
-            raw += await self.proc.stdout.readexactly(1)
-        return s16_to_floats(raw)
+        frame = 2 if self.channel == "mono" else 4
+        if len(raw) % frame:
+            try:
+                raw += await self.proc.stdout.readexactly(frame - len(raw) % frame)
+            except asyncio.IncompleteReadError as e:
+                raw += e.partial
+        return pick_channel(s16_to_floats(raw), self.channel)
 
 
 class Playback(_Child):
-    def __init__(self, argv):
+    def __init__(self, argv, channel="mono"):
         super().__init__(argv)
+        self.channel = channel
         self.failed = False
 
     async def start(self):
@@ -116,7 +145,7 @@ class Playback(_Child):
         if self.failed or self.proc is None:
             return
         try:
-            self.proc.stdin.write(floats_to_s16(samples))
+            self.proc.stdin.write(floats_to_s16(spread(samples, self.channel)))
             await self.proc.stdin.drain()
         except (BrokenPipeError, ConnectionResetError):
             self.failed = True

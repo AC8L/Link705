@@ -1,5 +1,5 @@
 [Unit]
-Description=TCI server: the radio chosen on the Initialize page, for JTDX, WSJT-X Improved, MSHV and other TCI programs
+Description=TCI server: the radio found when TCI is switched on, for JTDX, WSJT-X Improved, MSHV and other TCI programs
 Wants=network-online.target
 After=network-online.target
 # The TCI server, the qFT8 bridge and the IC-705 emulator never hold the
@@ -8,7 +8,13 @@ Conflicts=qft8-bridge.service link705d.service
 
 [Service]
 User=link705
-# The radio (written by the Initialize page: tci-save) and the server's own
+# /run/link705-tci: where tci-run records the radio it serves.
+RuntimeDirectory=link705-tci
+# Kept over a restart: after "systemctl kill -s KILL" only the ExecStartPre rx
+# of the automatic restart reaches the radio, and it must find the serving
+# file of the radio that was served. An explicit stop still removes it.
+RuntimeDirectoryPreserve=restart
+# The radio (found when TCI is switched on: tci-detect) and the server's own
 # settings. The radio's sound device and CAT port belong to the groups audio
 # and dialout, which link705 is in.
 EnvironmentFile=/etc/link705/tci.env

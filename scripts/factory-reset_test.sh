@@ -231,6 +231,7 @@ dirty() {
   echo off > "$root/etc/link705/update-betas"
   echo "QFT8_BRIDGE_PASSWORD=my-own-pass-1" > "$root/etc/link705/bridge-password.env"
   echo answered > "$root/etc/link705/radio-check"
+  echo '{"found": [{"port": "/dev/serial/by-id/usb-QMX", "profile": "qmx"}]}' > "$root/var/lib/link705/tci-found.json"
   printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/serial/by-id/usb-x\n' >> "$root/etc/link705/qft8-bridge.env"
   echo '{"cat_device": "/dev/serial/by-id/usb-x"}' > "$root/etc/link705/config.json"; chmod 600 "$root/etc/link705/config.json"
   printf 'TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\n' >> "$root/etc/link705/tci.env"
@@ -373,6 +374,8 @@ ok "every file that held a secret (the bridge passwords and their leftover, ever
 
 cmp -s "$root/etc/link705/qft8-bridge.env" "$repo/deploy/qft8-bridge.env.example" || fail "reset: the settings are not the shipped example"
 cmp -s "$root/etc/link705/config.json" "$repo/deploy/config.example.json" || fail "reset: config.json is not the shipped example"
+[ -e "$root/var/lib/link705/tci-found.json" ] && fail "reset: the found radios (tci-found.json) are left"
+[ -e "$root/var/lib/link705/keep" ] || fail "reset: the other files of /var/lib/link705 were not kept"
 cmp -s "$root/etc/link705/tci.env" "$repo/deploy/tci.env.example" || fail "reset: the TCI settings are not the shipped example"
 [ "$(mode "$root/etc/link705/tci.env")" = 644 ] || fail "reset: tci.env mode $(mode "$root/etc/link705/tci.env")"
 grep -q -E "^chown root:root $root/etc/link705/tci\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: tci.env was not given to root:root: $(grep '^chown' "$tmp/calls")"

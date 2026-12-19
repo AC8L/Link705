@@ -186,7 +186,13 @@ if [ "$stopped_all" = yes ]; then
       benchprobe cat -port "$radio" -baud "$baud" -cmd "$id_cmd" > "$probe_out" 2>/dev/null &
       probe_pid=$!
       if wait "$probe_pid"; then
-        case "$(cat "$probe_out")" in *"$id_reply"*) answer=answered ;; esac
+        # ID_REPLY lists the answers that identify the radio, separated by |.
+        probe_text=$(cat "$probe_out")
+        old_ifs=$IFS; IFS='|'
+        for alt in $id_reply; do
+          case "$probe_text" in *"$alt"*) answer=answered ;; esac
+        done
+        IFS=$old_ifs
       fi
       probe_pid=""
       [ "$answer" = no-answer ] || break

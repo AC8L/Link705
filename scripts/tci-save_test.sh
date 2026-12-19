@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Tests for deploy/helpers/tci-save.sh: the Initialize page's "Radio for the
-# TCI Server". The radio's keys of tci.env from its profile and the chosen
-# port, the server's own keys kept, nothing sent to the radio, and TCI
-# restarted only when it runs.
+# Tests for deploy/helpers/tci-save.sh: the TCI tab's radio choice, Automatic
+# or a pin <profile>@<port>, taken from the found list that tci-detect wrote.
+# The detector (its "choose" command) is a fake here; the real one is tested
+# in tci/tests/test_detect.py. tci.env gets the radio's keys and TCI_PIN, the
+# server's own keys stay, nothing is sent to a radio, and TCI is restarted
+# only when it runs.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/.."
@@ -11,12 +13,9 @@ tmp="$(mktemp -d)"; trap 'chmod -R u+rwx "${tmp:?}" 2>/dev/null; rm -rf "${tmp:?
 fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
 
-root="$tmp/root"; etc="$root/etc/link705"; serial="$tmp/serial"; radios="$root/usr/local/share/link705/radios"
-mkdir -p "$tmp/bin" "$tmp/lib" "$radios" "$serial"
-cp "$repo/deploy/helpers/card-lib.sh" "$tmp/lib/card-lib.sh"
-cp "$repo/deploy/radios/tx500mp.model" "$repo/deploy/radios/qmx.model" "$radios/"
-printf 'NAME=Emulator Only\nBAUDS=9600\nSOUND_CARD=Device\n' > "$radios/plain.model"
-: > "$serial/usb-QMX"; : > "$serial/usb-other"
+root="$tmp/root"; etc="$root/etc/link705"; var="$root/var/lib/link705"; radios="$root/usr/local/share/link705/radios"
+mkdir -p "$tmp/bin" "$tmp/lib"
+cp "$repo/deploy/helpers/card-lib.sh" "$repo/deploy/helpers/tci-lib.sh" "$tmp/lib/"
 
 cat > "$tmp/bin/systemctl" <<EOT
 #!/bin/sh
@@ -37,98 +36,160 @@ echo "mount \$*" >> "$tmp/calls"
 case "\$*" in *remount,rw*) echo rw > "$tmp/opts" ;; *remount,ro*) echo ro > "$tmp/opts" ;; esac
 EOT
 printf '#!/bin/sh\ncat "%s/opts"\n' "$tmp" > "$tmp/bin/findmnt"
+# The fake detector: records its arguments, prints $tmp/choose.out, exits
+# $tmp/choose.rc (0 picked, 3 not in the list).
+cat > "$tmp/bin/fakepython" <<EOT
+#!/bin/bash
+echo "python \$*" >> "$tmp/calls"
+cat "$tmp/choose.out"
+exit \$(cat "$tmp/choose.rc")
+EOT
 # Nothing may be sent to the radio.
 for p in benchprobe rigctl; do printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$p" "$tmp" > "$tmp/bin/$p"; done
 chmod 0755 "$tmp/bin/"*
-export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib" LINK705_SERIAL_DIRS="$serial"
+export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib" \
+  TCI_PYTHON="$tmp/bin/fakepython" TCI_PYDIR="$tmp/pydir" LINK705_RADIOS="$radios"
+unset LINK705_RADIO_HELD LINK705_CARD_HELD
+qmx_out='TCI_RADIO=qmx
+CAT_DRIVER=hamlib
+CAT_DEVICE=/dev/serial/by-id/usb-QMX
+CAT_BAUD=115200
+HAMLIB_MODEL=2057
+HAMLIB_DIGU=PKTLSB
+HAMLIB_DIGL=none
+TCI_AUDIO_DEVICE=plughw:CARD=Transceiver,DEV=0
+TCI_AUDIO_CHANNEL=
+TCI_DEVICE_NAME=QRP Labs QMX+
+TCI_PIN=qmx@/dev/serial/by-id/usb-QMX
+TCI_FOUND_HOW=usb name'
 reset() {
-  rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}"/active.* "${tmp:?}/radio-busy" "${tmp:?}/gpsd-fails" "${etc:?}"
-  : > "$tmp/calls"; echo ro > "$tmp/opts"; mkdir -p "$etc"
+  rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}"/active.* "${tmp:?}/radio-busy" "${tmp:?}/gpsd-fails" "${root:?}"
+  : > "$tmp/calls"; echo ro > "$tmp/opts"; mkdir -p "$etc" "$var"
   cp "$repo/deploy/tci.env.example" "$etc/tci.env"
   printf 'TCI_MAX_TX_SECONDS=60\n' >> "$etc/tci.env"
   chmod 0644 "$etc/tci.env"
+  echo '{"found": [], "notes": []}' > "$var/tci-found.json"
+  printf '%s\n' "$qmx_out" > "$tmp/choose.out"; echo 0 > "$tmp/choose.rc"
   [ -z "${1:-}" ] || echo active > "$tmp/active.$1"
 }
 calls() { tr '\n' '|' < "$tmp/calls"; }
 run() { bash "$script" "$@" >"$tmp/out" 2>"$tmp/err"; }
 key() { sed -n "s/^$1=//p" "$etc/tci.env" | tail -n 1; }
-qmx="$serial/usb-QMX"
+pin=qmx@/dev/serial/by-id/usb-QMX
 
 reset
-run qmx "$qmx" 115200 || fail "qmx: exit $?: $(cat "$tmp/err")"
-[ "$(key TCI_RADIO)" = qmx ] || fail "qmx: TCI_RADIO=$(key TCI_RADIO)"
-[ "$(key CAT_DRIVER)" = hamlib ] || fail "qmx: CAT_DRIVER=$(key CAT_DRIVER)"
-[ "$(key CAT_DEVICE)" = "$qmx" ] || fail "qmx: CAT_DEVICE=$(key CAT_DEVICE)"
-[ "$(key CAT_BAUD)" = 115200 ] || fail "qmx: CAT_BAUD=$(key CAT_BAUD)"
-[ "$(key HAMLIB_MODEL)" = 2057 ] || fail "qmx: HAMLIB_MODEL=$(key HAMLIB_MODEL)"
-[ "$(key HAMLIB_DIGU)" = PKTLSB ] || fail "qmx: HAMLIB_DIGU=$(key HAMLIB_DIGU)"
-[ "$(key HAMLIB_DIGL)" = none ] || fail "qmx: HAMLIB_DIGL=$(key HAMLIB_DIGL)"
-[ "$(key TCI_AUDIO_DEVICE)" = "plughw:CARD=Transceiver,DEV=0" ] || fail "qmx: TCI_AUDIO_DEVICE=$(key TCI_AUDIO_DEVICE)"
-[ "$(key TCI_DEVICE_NAME)" = "QRP Labs QMX+" ] || fail "qmx: TCI_DEVICE_NAME=$(key TCI_DEVICE_NAME)"
-[ "$(key TCI_MAX_TX_SECONDS)" = 60 ] || fail "qmx: the server's own key was not kept"
-[ "$(grep -c '^CAT_DRIVER=' "$etc/tci.env")" -eq 1 ] || fail "qmx: CAT_DRIVER written twice"
-grep -q '^# Settings for link705-tci.service' "$etc/tci.env" || fail "qmx: the comments were lost"
-[ "$(cat "$tmp/opts")" = ro ] || fail "qmx: the card was left writable"
-grep -q -E '^(benchprobe|rigctl)' "$tmp/calls" && fail "qmx: something was sent to the radio: $(calls)"
-grep -q 'systemctl restart' "$tmp/calls" && fail "qmx: TCI restarted while it was not running: $(calls)"
-ok "a Hamlib radio: its profile's keys and the port, the server's own keys and the comments kept, the card read-only again, nothing sent to the radio"
+run "$pin" || fail "pin: exit $?: $(cat "$tmp/err")"
+grep -q -e '-m link705tci.detect' -e 'link705tci.detect' "$tmp/calls" || fail "pin: the detector was not asked: $(calls)"
+grep -q -e 'choose' "$tmp/calls" && grep -q -e "--pin $pin" "$tmp/calls" || fail "pin: wrong arguments: $(calls)"
+grep -q -e "--found $var/tci-found.json" "$tmp/calls" || fail "pin: wrong found file: $(calls)"
+[ "$(key TCI_RADIO)" = qmx ] || fail "pin: TCI_RADIO=$(key TCI_RADIO)"
+[ "$(key CAT_DRIVER)" = hamlib ] || fail "pin: CAT_DRIVER=$(key CAT_DRIVER)"
+[ "$(key CAT_DEVICE)" = /dev/serial/by-id/usb-QMX ] || fail "pin: CAT_DEVICE=$(key CAT_DEVICE)"
+[ "$(key CAT_BAUD)" = 115200 ] || fail "pin: CAT_BAUD=$(key CAT_BAUD)"
+[ "$(key HAMLIB_MODEL)" = 2057 ] || fail "pin: HAMLIB_MODEL=$(key HAMLIB_MODEL)"
+[ "$(key HAMLIB_DIGL)" = none ] || fail "pin: HAMLIB_DIGL=$(key HAMLIB_DIGL)"
+[ "$(key TCI_AUDIO_DEVICE)" = "plughw:CARD=Transceiver,DEV=0" ] || fail "pin: TCI_AUDIO_DEVICE=$(key TCI_AUDIO_DEVICE)"
+[ "$(key TCI_DEVICE_NAME)" = "QRP Labs QMX+" ] || fail "pin: TCI_DEVICE_NAME=$(key TCI_DEVICE_NAME)"
+[ "$(key TCI_PIN)" = "$pin" ] || fail "pin: TCI_PIN=$(key TCI_PIN)"
+[ "$(key TCI_MAX_TX_SECONDS)" = 60 ] || fail "pin: the server's own key was not kept"
+[ "$(grep -c '^CAT_DRIVER=' "$etc/tci.env")" -eq 1 ] || fail "pin: CAT_DRIVER written twice"
+grep -q '^# Settings for link705-tci.service' "$etc/tci.env" || fail "pin: the comments were lost"
+[ "$(cat "$tmp/opts")" = ro ] || fail "pin: the card was left writable"
+grep -q -E '^(benchprobe|rigctl)' "$tmp/calls" && fail "pin: something was sent to the radio: $(calls)"
+grep -q 'systemctl restart' "$tmp/calls" && fail "pin: TCI restarted while it was not running: $(calls)"
+ok "a pin from the found list: the radio's keys and TCI_PIN written, the server's own keys and comments kept, the card read-only again, nothing sent to a radio"
 
 reset
-mkdir -p "$serial"; : > "$serial/usb-Digirig"
-run tx500mp "$serial/usb-Digirig" 9600 || fail "tx500mp: exit $?: $(cat "$tmp/err")"
-[ "$(key CAT_DRIVER)" = lab599 ] || fail "tx500mp: CAT_DRIVER=$(key CAT_DRIVER)"
-[ "$(key HAMLIB_MODEL)" = "" ] || fail "tx500mp: HAMLIB_MODEL=$(key HAMLIB_MODEL)"
-[ "$(key HAMLIB_DIGU)" = "" ] || fail "tx500mp: HAMLIB_DIGU=$(key HAMLIB_DIGU)"
-[ "$(key TCI_AUDIO_DEVICE)" = "plughw:CARD=Device,DEV=0" ] || fail "tx500mp: TCI_AUDIO_DEVICE=$(key TCI_AUDIO_DEVICE)"
-ok "the TX-500MP: the built-in driver, and no Hamlib keys left from an earlier radio"
+printf 'TCI_PIN=tx500mp@/dev/ttySC0\n' >> "$etc/tci.env"
+run auto || fail "auto: exit $?: $(cat "$tmp/err")"
+grep -q -e "--pin auto" "$tmp/calls" || fail "auto: wrong arguments: $(calls)"
+[ "$(key TCI_PIN)" = "" ] || fail "auto: TCI_PIN=$(key TCI_PIN)"
+[ "$(grep -c '^TCI_PIN=' "$etc/tci.env")" -eq 1 ] || fail "auto: TCI_PIN twice"
+[ "$(key TCI_RADIO)" = qmx ] || fail "auto: TCI_RADIO=$(key TCI_RADIO)"
+ok "Automatic: TCI_PIN written empty, the first radio of the found list chosen"
 
-reset link705-tci
-run qmx "$qmx" 115200 || fail "running: exit $?: $(cat "$tmp/err")"
-grep -q -x 'systemctl restart link705-tci' "$tmp/calls" || fail "running: not restarted: $(calls)"
-w=$(grep -n 'remount,ro' "$tmp/calls" | cut -d: -f1); r=$(grep -n 'systemctl restart' "$tmp/calls" | cut -d: -f1)
-[ "$r" -gt "$w" ] || fail "running: restarted before the card was closed: $(calls)"
-ok "TCI running: restarted with the new radio, once the card is read-only again"
+reset
+printf '' > "$tmp/choose.out"; echo 3 > "$tmp/choose.rc"
+printf 'TCI_RADIO=qmx\nTCI_PIN=qmx@/dev/x\n' >> "$etc/tci.env"
+run auto || fail "auto, nothing found: exit $?: $(cat "$tmp/err")"
+[ "$(key TCI_RADIO)" = "" ] || fail "auto, nothing found: TCI_RADIO=$(key TCI_RADIO)"
+[ "$(key TCI_PIN)" = "" ] || fail "auto, nothing found: TCI_PIN=$(key TCI_PIN)"
+ok "Automatic with nothing in the found list: the radio keys empty, no refusal"
 
 # gpsd lets go of a port that is now the TCI radio's: try-restart (only if it
 # runs), after the card is read-only again and before the TCI server starts
 # on that port. Its failure does not fail the save.
 reset link705-tci
-run qmx "$qmx" 115200 || fail "gpsd: exit $?: $(cat "$tmp/err")"
+run "$pin" || fail "gpsd: exit $?: $(cat "$tmp/err")"
 [ "$(grep -c -x 'systemctl try-restart link705-gpsd' "$tmp/calls")" -eq 1 ] || fail "gpsd: not try-restarted once: $(calls)"
 w=$(grep -n 'remount,ro' "$tmp/calls" | cut -d: -f1); g=$(grep -n 'try-restart link705-gpsd' "$tmp/calls" | cut -d: -f1)
-r=$(grep -n 'systemctl restart link705-tci' "$tmp/calls" | cut -d: -f1)
-[ "$g" -gt "$w" ] && [ "$g" -lt "$r" ] || fail "gpsd: not between the card closing and the TCI restart: $(calls)"
+r=$(grep -n -x 'systemctl stop link705-tci' "$tmp/calls" | cut -d: -f1)
+[ "$g" -gt "$w" ] && [ "$g" -lt "$r" ] || fail "gpsd: not between the card closing and the TCI server's stop and start: $(calls)"
 reset; : > "$tmp/gpsd-fails"
-run qmx "$qmx" 115200 || fail "gpsd fails: the save failed: exit $?: $(cat "$tmp/err")"
-[ "$(key CAT_DEVICE)" = "$qmx" ] || fail "gpsd fails: not saved"
+run "$pin" || fail "gpsd fails: the save failed: exit $?: $(cat "$tmp/err")"
+[ "$(key TCI_PIN)" = "$pin" ] || fail "gpsd fails: not saved"
 grep -q gpsd "$tmp/err" || fail "gpsd fails: nothing said"
 ok "gpsd_released_after_save: try-restart link705-gpsd after the save, before the TCI server; its failure is said, not fatal"
 
 reset
+printf '' > "$tmp/choose.out"; echo 3 > "$tmp/choose.rc"
+run "$pin"; rc=$?
+[ "$rc" -eq 2 ] || fail "pin not found: exit $rc"
+[ -s "$tmp/err" ] || fail "pin not found: no message"
+grep -q 'Detect again' "$tmp/err" || fail "pin not found: $(cat "$tmp/err")"
+grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "pin not found: changed things: $(calls)"
+[ "$(key TCI_PIN)" = "" ] && [ "$(key TCI_RADIO)" = "" ] || fail "pin not found: tci.env changed"
+ok "a pin the found list no longer confirms: exit 2, nothing changed"
+
+reset; rm "$var/tci-found.json"
+for a in auto "$pin"; do
+  run "$a"; rc=$?
+  [ "$rc" -eq 2 ] || fail "no found list '$a': exit $rc"
+  grep -q 'press Detect again first' "$tmp/err" || fail "no found list '$a': $(cat "$tmp/err")"
+  grep -q -E '^(mount|systemctl|python)' "$tmp/calls" && fail "no found list '$a': did something: $(calls)"
+done
+ok "no found list: exit 2, \"press Detect again first\""
+
+reset
+echo 1 > "$tmp/choose.rc"; printf 'oops\n' > "$tmp/choose.out"
+run "$pin"; rc=$?
+[ "$rc" -eq 1 ] || fail "detector fails: exit $rc"
+grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "detector fails: changed things: $(calls)"
+ok "the detector failing: exit 1, nothing changed"
+
+for a in "" "AUTO" "qmx" "qmx@" "@/dev/x" "QMX@/dev/x" "../x@/dev/x" "qmx@/dev/a b" "qmx@/dev/a;b" 'qmx@/dev/a"b' "auto x" "qmx@/dev/x y"; do
+  reset
+  # shellcheck disable=SC2086
+  if [ "$a" = "auto x" ] || [ "$a" = "qmx@/dev/x y" ]; then run "${a%% *}" "${a#* }"; else run "$a"; fi; rc=$?
+  [ "$rc" -eq 2 ] || fail "refused '$a': exit $rc"
+  [ -s "$tmp/err" ] || fail "refused '$a': no message"
+  grep -q -E '^(mount|systemctl|python)' "$tmp/calls" && fail "refused '$a': changed things: $(calls)"
+done
+run; [ $? -eq 2 ] || fail "no argument: not refused"
+ok "refused, nothing run: no argument, two, a bad profile, a missing part, characters tci.env must not hold"
+
+reset link705-tci
+mkdir -p "$root/run/link705-tci"; printf 'CAT_DRIVER=hamlib\nCAT_DEVICE=/dev/old\n' > "$root/run/link705-tci/serving"
+run "$pin" || fail "running: exit $?: $(cat "$tmp/err")"
+grep -q 'systemctl restart' "$tmp/calls" && fail "running: restarted (its stop must come first): $(calls)"
+w=$(grep -n 'remount,ro' "$tmp/calls" | cut -d: -f1)
+s=$(grep -n -x 'systemctl stop link705-tci' "$tmp/calls" | cut -d: -f1)
+b=$(grep -n -x 'systemctl start link705-tci' "$tmp/calls" | cut -d: -f1)
+[ -n "$s" ] && [ -n "$b" ] || fail "running: not stopped and started: $(calls)"
+[ "$s" -gt "$w" ] && [ "$b" -gt "$s" ] || fail "running: order (card closed, stop, start): $(calls)"
+[ -e "$root/run/link705-tci/serving" ] && fail "running: the old run's serving file was left for the pages"
+ok "TCI running: stopped (its stop returns the radio it served to receive), its serving record cleared, started with the new radio, once the card is read-only again"
+
+reset
 rm "$etc/tci.env"
-run qmx "$qmx" 115200 || fail "no file: exit $?: $(cat "$tmp/err")"
+run "$pin" || fail "no file: exit $?: $(cat "$tmp/err")"
 [ "$(key CAT_DRIVER)" = hamlib ] || fail "no file: CAT_DRIVER=$(key CAT_DRIVER)"
 [ "$(stat -f %Lp "$etc/tci.env" 2>/dev/null || stat -c %a "$etc/tci.env")" = 644 ] || fail "no file: mode"
 ok "without a settings file, one is made (0644)"
 
-for args in "plain $qmx 9600" "qmx $qmx 9600" "qmx $serial/usb-gone 115200" "qmx /etc/passwd 115200" "QMX $qmx 115200" "../x $qmx 115200" "nosuch $qmx 115200" "qmx $qmx" "qmx $serial/../serial/usb-QMX 115200"; do
-  reset
-  # shellcheck disable=SC2086
-  run $args; rc=$?
-  [ "$rc" -eq 2 ] || fail "refused '$args': exit $rc"
-  [ -s "$tmp/err" ] || fail "refused '$args': no message"
-  grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "refused '$args': changed things: $(calls)"
-done
-ok "refused, nothing opened or written: a profile without a TCI driver, a baud not the profile's, a port not listed, a bad or unknown profile, too few words"
-
-reset
-printf 'CAT_DRIVER=hamlib\nCAT_DEVICE=%s/usb-unplugged\n' "$serial" > "$etc/tci.env"
-run qmx "$serial/usb-unplugged" 115200 || fail "saved port: exit $?: $(cat "$tmp/err")"
-ok "the port already saved is accepted while it is unplugged"
-
 reset; : > "$tmp/radio-busy"
-run qmx "$qmx" 115200; rc=$?
+run "$pin"; rc=$?
 [ "$rc" -eq 1 ] || fail "busy: exit $rc"
 grep -q 'another action is in progress' "$tmp/err" || fail "busy: $(cat "$tmp/err")"
-grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "busy: changed things: $(calls)"
+grep -q -E '^(mount|systemctl|python)' "$tmp/calls" && fail "busy: changed things: $(calls)"
 ok "radio busy: exit 1, nothing changed"

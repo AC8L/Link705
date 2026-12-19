@@ -469,6 +469,7 @@ def test_the_tab_is_last_on_every_page_where_the_page_exists(client, card, ssh, 
 
 def test_the_tab_follows_the_initialize_tab_too(make_client, card):
     card.state_value["ssh"] = dict(ON)
+    card.state_value["modes"]["bridge"] = "active"          # the qFT8 tab is shown while the bridge is on
     text = page(make_client(emulator_ready=True).get("/initialize"))
     assert [label for _, label in tabs(text)] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8", "Update", "SSH"]
 

@@ -4,6 +4,9 @@
 # (link705-tci); never two at once. Run through sudo by the web page.
 # Exit 0 done, 1 failed, 2 refused input.
 #
+# tci also runs tci-detect (with the radio lock and the open card held) to find
+# the radio, after the other units are off and before its unit is enabled.
+#
 # The TCI server's unit returns its own radio to receive after every stop
 # (tci-run rx, from its settings).
 #
@@ -66,7 +69,17 @@ case "$mode" in
   tci)
     step systemctl disable --now qft8-bridge
     step systemctl disable --now link705d
+    # A running TCI server still holds the ports detection must open; its own
+    # stop returns the radio to receive. Enabled again just below.
+    step systemctl stop link705-tci
     radio_rx set-mode
+    # Find the radio with both locks already held; 3 is "no radio", a normal
+    # state (the server waits for one), any other exit fails the change.
+    LINK705_RADIO_HELD=1 LINK705_CARD_HELD=1 "$LINK705_LIB/tci-detect"
+    case $? in
+      0|3) ;;
+      *) echo "set-mode: failed: tci-detect" >&2; exit 1 ;;
+    esac
     step systemctl enable link705-tci ;;
   standby)
     step systemctl disable --now qft8-bridge

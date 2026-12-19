@@ -41,7 +41,8 @@
 #   4. settings: bridge-password.env (set aside, overwritten), radio-check and the
 #      half-written <file>.XXXXXX leftovers (overwritten) of
 #      qft8-bridge.env, config.json, bridge-password.env, sound-saved,
-#      wifi-mode, tailscale and radio-check removed; the
+#      wifi-mode, tailscale and radio-check removed; the found radios
+#      (/var/lib/link705/tci-found.json) removed; the
 #      bridge's settings and config.json replaced by the factory copies in
 #      /usr/local/share/link705, with the owner and mode the installer gives
 #      them (a missing factory copy leaves that file as it is); and an
@@ -557,8 +558,11 @@ if ! linked_dir "$etc"; then
 fi
 factory qft8-bridge.env.example "$settings" 644 root:root || r=1
 factory config.example.json "$config" 640 root:link705 || r=1
-# The TCI server's settings: its radio chosen on the Initialize page goes.
+# The TCI server's settings: its radio chosen on the TCI tab goes.
 factory tci.env.example "$etc/tci.env" 644 root:root || r=1
+# The radios tci-detect found are the card's own state; a fresh install has
+# none. (The serving file is in /run, which is memory.)
+remove_file "$LINK705_ROOT/var/lib/link705/tci-found.json" || r=1
 # An update's leftovers (never an update in progress: refused above), and
 # its switch: off, as on a fresh card.
 remove_file "$etc/updates" || r=1

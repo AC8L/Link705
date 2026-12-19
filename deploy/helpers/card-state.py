@@ -313,6 +313,10 @@ def parse_model(mid, text):
         # and whether the emulator's radio-save can use the profile at all.
         "tci_driver": kv.get("TCI_DRIVER", ""),
         "emulator": bool(kv.get("ID_COMMAND")),
+        # The name the radio's USB serial shows ("" when none), and whether the
+        # radio sits on the HAT's serial ports.
+        "usb_name": kv.get("USB_NAME", ""),
+        "hat": kv.get("HAT") == "yes",
     }
 
 
@@ -336,19 +340,68 @@ def bridge_settings():
     return values
 
 
-def tci_settings():
-    """The TCI server's radio, from /etc/link705/tci.env (the Initialize page
-    writes it): its profile, port and baud, and whether one is chosen (the
-    server does not start without)."""
+TCI_EMPTY = {"model": "", "cat_device": "", "cat_baud": None, "chosen": False, "pin": "",
+             "how": "", "channel": "", "place": "usb", "found": [], "found_at": None, "notes": []}
+
+
+def env_values(path, text=None):
+    """KEY: value of a settings file, or of text already read."""
     values = {}
-    for line in (read_text(under_root("/etc/link705/tci.env")) or "").splitlines():
+    if text is None:
+        text = read_text(under_root(path)) or ""
+    for line in text.splitlines():
         key, sep, value = line.partition("=")
         if sep and not key.lstrip().startswith("#"):
             values[key] = value
-    return {"model": values.get("TCI_RADIO", ""), "cat_device": values.get("CAT_DEVICE", ""),
+    return values
+
+
+def tci_found():
+    """What tci-detect found, from /var/lib/link705/tci-found.json: the list
+    (entries with the six text fields only), when, and its notes. A file that
+    is missing or broken gives nothing."""
+    text = read_small(under_root("/var/lib/link705/tci-found.json"), 1 << 20)
+    try:
+        data = json.loads(text) if text else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    keys = ("port", "place", "label", "profile", "how", "detail")
+    found = []
+    for item in data.get("found") if isinstance(data.get("found"), list) else []:
+        if isinstance(item, dict) and all(isinstance(item.get(k), str) for k in keys):
+            found.append({k: item[k] for k in keys})
+    at = data.get("at")
+    notes = data.get("notes")
+    return {"found": found,
+            "found_at": at if isinstance(at, int) and not isinstance(at, bool) else None,
+            "notes": [n for n in notes if isinstance(n, str)] if isinstance(notes, list) else []}
+
+
+def tci_settings():
+    """The radio the TCI server serves: from /run/link705-tci/serving (what
+    tci-run chose, found or named) when it exists, else /etc/link705/tci.env
+    (the Initialize page writes it). Its profile, port, baud, sound channel,
+    PIN and how it was found, whether one is chosen (the server does not start
+    without), and what tci-detect found."""
+    # /run/link705-tci belongs to the user the server runs as: its file is
+    # read with read_small (no link followed, nothing waited for, bounded). A
+    # serving file that exists but cannot be read so, or names no radio (TCI is
+    # waiting for one), means no radio: only a missing file falls back to tci.env.
+    serving_path = under_root("/run/link705-tci/serving")
+    if os.path.lexists(serving_path):
+        values = env_values("", read_small(serving_path, 4096) or "")
+    else:
+        values = env_values("/etc/link705/tci.env")
+    device = values.get("CAT_DEVICE", "")
+    return {"model": values.get("TCI_RADIO", ""), "cat_device": device,
             "cat_baud": plain_int(values.get("CAT_BAUD", "")),
-            "chosen": values.get("CAT_DRIVER", "") in ("lab599", "hamlib")
-            and bool(values.get("CAT_DEVICE"))}
+            "chosen": values.get("CAT_DRIVER", "") in ("lab599", "hamlib") and bool(device),
+            "pin": values.get("TCI_PIN", ""), "how": values.get("TCI_FOUND_HOW", ""),
+            "channel": values.get("TCI_AUDIO_CHANNEL", ""),
+            "place": {"/dev/ttySC0": "radio A", "/dev/ttySC1": "radio B"}.get(device, "usb"),
+            **tci_found()}
 
 
 def radio(config, models):
@@ -1493,7 +1546,7 @@ def main():
     clear = "--clear-failed" in sys.argv[1:]
     config = safely(load_config, {})
     models = safely(load_models, [])
-    tci = safely(tci_settings, {"model": "", "cat_device": "", "cat_baud": None, "chosen": False})
+    tci = safely(tci_settings, TCI_EMPTY)
     own = safely(own_bridge_name, "link705")
     state = {
         "card": safely(card_state, "rw"),

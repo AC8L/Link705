@@ -29,9 +29,11 @@ printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$tmp/bin/timeout"
 printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$tmp/bin/runuser"
 printf '#!/bin/sh\necho "bridge-radio $* $QFT8_RX_COMMAND" >> "%s/calls"\n' "$tmp" > "$tmp/lib/bridge-radio"
 printf '#!/bin/sh\necho "tci-precheck" >> "%s/calls"\nif [ -e "%s/tci-precheck-fails" ]; then echo "tci-precheck: no radio chosen for TCI" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tci-precheck"
-chmod 0755 "$tmp/bin/"* "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio" "$tmp/lib/tci-precheck"
+# tci-detect logs with the two held variables; exit code from $tmp/detect-rc (default 0).
+printf '#!/bin/sh\necho "tci-detect radio=$LINK705_RADIO_HELD card=$LINK705_CARD_HELD" >> "%s/calls"\nexit $(cat "%s/detect-rc" 2>/dev/null || echo 0)\n' "$tmp" "$tmp" > "$tmp/lib/tci-detect"
+chmod 0755 "$tmp/bin/"* "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio" "$tmp/lib/tci-precheck" "$tmp/lib/tci-detect"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$tmp/root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
-reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/tci-precheck-fails" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
+reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/tci-precheck-fails" "$tmp/detect-rc" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
 calls() { tr '\n' '|' < "$tmp/calls"; }
 run() { bash "$repo/deploy/helpers/$1.sh" "${@:2}" >"$tmp/out" 2>"$tmp/err"; }
 
@@ -55,9 +57,30 @@ ok "standby: all three off with the card open, then closed"
 
 reset
 run set-mode tci || fail "tci: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|tci-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl enable link705-tci|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
+want='flock -n 8|tci-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl stop link705-tci|tci-detect radio=1 card=1|systemctl enable link705-tci|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
 [ "$(calls)" = "$want" ] || fail "tci: calls were: $(calls)"
-ok "tci: radio lock, its precheck, card open only for the bridge and link705d off and TCI enabled, then closed, then TCI started"
+ok "tci: radio lock, its precheck, card open only for the bridge and link705d off, detection with both locks held, TCI enabled, then closed, then TCI started"
+
+# A running TCI server is stopped before detection (it holds the ports).
+reset
+run set-mode tci || fail "tci, stop before detect: exit $?: $(cat "$tmp/err")"
+stop=$(grep -n -x 'systemctl stop link705-tci' "$tmp/calls" | cut -d: -f1)
+det=$(grep -n '^tci-detect' "$tmp/calls" | cut -d: -f1)
+[ -n "$stop" ] && [ -n "$det" ] && [ "$stop" -lt "$det" ] || fail "tci, stop before detect: calls were: $(calls)"
+ok "tci: link705-tci is stopped before detection runs"
+
+# Detection exit 3 (no radio found) goes on; any other failure stops the change.
+reset; echo 3 > "$tmp/detect-rc"
+run set-mode tci || fail "tci, detect exit 3: exit $?: $(cat "$tmp/err")"
+grep -q -x 'systemctl enable link705-tci' "$tmp/calls" || fail "tci, detect exit 3: not enabled: $(calls)"
+grep -q -x 'systemctl restart link705-tci' "$tmp/calls" || fail "tci, detect exit 3: not started: $(calls)"
+reset; echo 1 > "$tmp/detect-rc"
+run set-mode tci; rc=$?
+[ "$rc" -eq 1 ] || fail "tci, detect exit 1: exit $rc"
+grep -q 'enable link705-tci' "$tmp/calls" && fail "tci, detect exit 1: enabled: $(calls)"
+grep -q 'restart link705-tci' "$tmp/calls" && fail "tci, detect exit 1: started: $(calls)"
+[ "$(cat "$tmp/opts")" = ro ] || fail "tci, detect exit 1: card left writable"
+ok "tci: detection exit 3 (no radio) still enables and starts TCI; exit 1 fails the change without enabling"
 
 reset; : > "$tmp/tci-precheck-fails"
 run set-mode tci; rc=$?
@@ -79,7 +102,7 @@ for m in emulator standby tci; do
   # After every stop, so the port is free whichever held it; before the
   # wanted mode is enabled.
   last='systemctl disable --now link705-tci'
-  [ "$m" = tci ] && last='systemctl disable --now link705d'
+  [ "$m" = tci ] && last='systemctl stop link705-tci'
   stop=$(grep -n -x "$last" "$tmp/calls" | cut -d: -f1)
   rx=$(grep -n -x 'bridge-radio rx RX;' "$tmp/calls" | cut -d: -f1)
   [ -n "$stop" ] && [ -n "$rx" ] || fail "RX after the stop, $m: calls were: $(calls)"

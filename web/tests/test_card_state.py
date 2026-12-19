@@ -154,7 +154,8 @@ TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
     "modes": {"bridge", "emulator", "tci", "bridge_error", "emulator_error", "tci_error"},
-    "tci": {"model", "cat_device", "cat_baud", "chosen"},
+    "tci": {"model", "cat_device", "cat_baud", "chosen", "pin", "how", "channel", "place",
+            "found", "found_at", "notes"},
     "bridge": {"name", "name_own", "name_set", "has_password", "tx_volume"},
     "qft8": {"installed", "fetch", "fetch_reason", "version", "previous", "tested", "latest",
              "latest_age", "unpacked", "fetch_bytes", "fetch_total", "present"},
@@ -185,7 +186,7 @@ def test_shape(card):
         "qft8_radio_type": "Lab599 TX-500MP",
         "notes": ["In qFT8, choose the radio type Lab599 TX-500MP: it selects DIG on the radio itself.",
                   "Never select a CW mode in qFT8. The radio transmits continuously in CW and CW-R."],
-        "tci_driver": "lab599", "emulator": True}
+        "tci_driver": "lab599", "emulator": True, "usb_name": "", "hat": True}
     # The intended name (the bridge's, here the card's own) and the system's
     # name while avahi gives none.
     assert s["hosts"] == ["link705.local"]
@@ -906,15 +907,106 @@ def test_tci_mode_and_its_error(card):
     assert card.run()["modes"]["tci"] == "active"
 
 
+TCI_EMPTY = {"model": "", "cat_device": "", "cat_baud": None, "chosen": False, "pin": "",
+             "how": "", "channel": "", "place": "usb", "found": [], "found_at": None, "notes": []}
+
+
 def test_tci_settings(card):
-    assert card.run()["tci"] == {"model": "", "cat_device": "", "cat_baud": None, "chosen": False}
+    assert card.run()["tci"] == TCI_EMPTY
     write(card.root / "etc/link705/tci.env",
           "# comment\nTCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\n"
           "CAT_BAUD=115200\nTCI_AUDIO_DEVICE=plughw:CARD=Transceiver,DEV=0\nTCI_PORT=40001\n")
-    assert card.run()["tci"] == {"model": "qmx", "cat_device": "/dev/serial/by-id/usb-QMX",
-                                 "cat_baud": 115200, "chosen": True}
+    assert card.run()["tci"] == dict(TCI_EMPTY, model="qmx", cat_device="/dev/serial/by-id/usb-QMX",
+                                     cat_baud=115200, chosen=True)
     write(card.root / "etc/link705/tci.env", "TCI_RADIO=\nCAT_DRIVER=\nTCI_PORT=40001\n")
     assert card.run()["tci"]["chosen"] is False
+
+
+def test_tci_prefers_the_serving_file(card):
+    write(card.root / "etc/link705/tci.env",
+          "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\nCAT_BAUD=115200\n"
+          "TCI_PIN=1234\n")
+    write(card.root / "run/link705-tci/serving",
+          "TCI_RADIO=tx500mp\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/ttySC1\nCAT_BAUD=9600\n"
+          "TCI_AUDIO_CHANNEL=right\nTCI_PIN=\nTCI_FOUND_HOW=answered the ID command\n")
+    t = card.run()["tci"]
+    assert t["model"] == "tx500mp" and t["cat_device"] == "/dev/ttySC1" and t["cat_baud"] == 9600
+    assert t["chosen"] is True and t["pin"] == "" and t["channel"] == "right"
+    assert t["how"] == "answered the ID command" and t["place"] == "radio B"
+
+
+def test_tci_serving_file_that_is_not_a_plain_small_file_gives_no_radio(card):
+    env = ("TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\nCAT_BAUD=115200\n")
+    write(card.root / "etc/link705/tci.env", env)
+    serving = card.root / "run/link705-tci/serving"
+    serving.parent.mkdir(parents=True, exist_ok=True)
+    target = card.root / "target"
+    write(target, "TCI_RADIO=evil\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/evil\nCAT_BAUD=9600\n")
+    serving.symlink_to(target)
+    t = card.run()["tci"]
+    assert t["chosen"] is False and t["model"] == "" and t["cat_device"] == ""
+    serving.unlink()
+    os.mkfifo(serving)
+    t = card.run()["tci"]                      # must not hang
+    assert t["chosen"] is False and t["model"] == ""
+    serving.unlink()
+    write(serving, "TCI_RADIO=evil\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/evil\nCAT_BAUD=9600\n"
+          + "#" * 5000)
+    t = card.run()["tci"]
+    assert t["chosen"] is False and t["model"] == ""
+
+
+def test_tci_serving_file_with_no_radio_means_no_radio_not_tci_env(card):
+    write(card.root / "etc/link705/tci.env",
+          "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\nCAT_BAUD=115200\n"
+          "TCI_PIN=qmx@/dev/serial/by-id/usb-QMX\n")
+    write(card.root / "run/link705-tci/serving",
+          "TCI_RADIO=\nCAT_DRIVER=\nCAT_DEVICE=\nCAT_BAUD=\nHAMLIB_MODEL=\nTCI_AUDIO_DEVICE=\n"
+          "TCI_AUDIO_CHANNEL=\nTCI_PIN=qmx@/dev/serial/by-id/usb-QMX\nTCI_FOUND_HOW=\n")
+    t = card.run()["tci"]
+    assert t["chosen"] is False and t["model"] == "" and t["cat_device"] == ""
+    assert t["pin"] == "qmx@/dev/serial/by-id/usb-QMX"
+    write(card.root / "run/link705-tci/serving", "")
+    t = card.run()["tci"]
+    assert t["chosen"] is False and t["model"] == ""
+
+
+def test_tci_place_of_hat_ports(card):
+    for dev, place in (("/dev/ttySC0", "radio A"), ("/dev/ttySC1", "radio B"),
+                       ("/dev/serial/by-id/usb-X", "usb"), ("", "usb")):
+        write(card.root / "etc/link705/tci.env", "CAT_DRIVER=lab599\nCAT_DEVICE=%s\n" % dev)
+        assert card.run()["tci"]["place"] == place
+
+
+def test_tci_found_list_is_read_and_checked(card):
+    good = {"port": "/dev/ttySC0", "place": "radio A", "label": "TX-500MP", "profile": "tx500mp",
+            "how": "id", "detail": "x", "baud": 9600, "sound": "hw:1", "channel": "left"}
+    data = {"at": 1766000000, "found": [
+        good, "text", {"port": "/dev/ttyUSB0"}, dict(good, label=5), dict(good, port="/dev/ttySC1")],
+        "notes": ["one", 2, "three"]}
+    write(card.root / "var/lib/link705/tci-found.json", json.dumps(data))
+    t = card.run()["tci"]
+    keep = ("port", "place", "label", "profile", "how", "detail")
+    assert t["found"] == [{k: good[k] for k in keep}, {k: dict(good, port="/dev/ttySC1")[k] for k in keep}]
+    assert t["found_at"] == 1766000000 and t["notes"] == ["one", "three"]
+    write(card.root / "var/lib/link705/tci-found.json", json.dumps({"at": True, "found": {}, "notes": "x"}))
+    t = card.run()["tci"]
+    assert t["found"] == [] and t["found_at"] is None and t["notes"] == []
+
+
+def test_tci_found_garbage_is_empty(card):
+    for text in ("not json", "[1]", "null", ""):
+        write(card.root / "var/lib/link705/tci-found.json", text)
+        t = card.run()["tci"]
+        assert t["found"] == [] and t["found_at"] is None and t["notes"] == []
+
+
+def test_models_carry_usb_name_and_hat(card):
+    write(card.root / "usr/local/share/link705/radios/x.model", "NAME=X\nUSB_NAME=Foo\nHAT=yes\n")
+    write(card.root / "usr/local/share/link705/radios/y.model", "NAME=Y\nHAT=no\n")
+    ms = {m["id"]: m for m in card.run()["models"]}
+    assert ms["x"]["usb_name"] == "Foo" and ms["x"]["hat"] is True
+    assert ms["y"]["usb_name"] == "" and ms["y"]["hat"] is False
 
 
 def test_the_tci_port_is_listed_while_unplugged(card):

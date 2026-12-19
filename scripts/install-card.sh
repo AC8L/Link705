@@ -277,7 +277,7 @@ files_part() {
   for f in "$src"/deploy/helpers/*; do
     b=$(basename "$f")
     case "$b" in
-      card-lib.sh|hat-lib.sh) put "$f" "$lib/$b" 644 ;;
+      card-lib.sh|hat-lib.sh|tci-lib.sh) put "$f" "$lib/$b" 644 ;;
       *.sh|*.py) put "$f" "$lib/${b%.*}" 755 ;;
       *) die "deploy/helpers/$b is neither .sh nor .py" ;;
     esac

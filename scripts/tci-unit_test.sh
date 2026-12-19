@@ -16,6 +16,8 @@ has "$deploy/link705d.service" "Conflicts=link705-tci.service"
 ok "TCI, the bridge and the emulator each stop the others when started"
 
 has "$unit" "User=link705"
+has "$unit" "RuntimeDirectory=link705-tci"
+has "$unit" "RuntimeDirectoryPreserve=restart"
 has "$unit" "EnvironmentFile=/etc/link705/tci.env"
 first_pre=$(grep -n '^ExecStartPre=' "$unit" | head -1)
 [[ "${first_pre#*:}" == "ExecStartPre=$LIB/tci-precheck" ]] || fail "the precheck is not the first ExecStartPre: ${first_pre#*:}"

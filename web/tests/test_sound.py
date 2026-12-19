@@ -87,12 +87,12 @@ def test_the_tab_and_its_place(client, make_client):
     r = client.get("/sound")
     assert r.status_code == 200
     t = tabs(page(r))
-    assert [label for _, _, label in t] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8", "Update"]
+    assert [label for _, _, label in t] == ["Main", "Wi-Fi", "Sound", "Update"]
     assert [(href, 'class="on"' in attrs) for href, attrs, _ in t if href == "/sound"] == [("/sound", True)]
     assert 'aria-current="page"' in [a for h, a, _ in t if h == "/sound"][0]
     t = tabs(page(make_client(emulator_ready=True).get("/sound")))
-    assert [label for _, _, label in t] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8", "Update"]
-    assert [label for _, _, label in tabs(page(client.get("/")))] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8", "Update"]
+    assert [label for _, _, label in t] == ["Main", "Wi-Fi", "Sound", "Initialize", "Update"]
+    assert [label for _, _, label in tabs(page(client.get("/")))] == ["Main", "Wi-Fi", "Sound", "Update"]
 
 
 def test_the_list_is_read_when_the_page_is_drawn(client, card):
@@ -275,7 +275,7 @@ def hat(tx_a=28, rx_a=0, tx_b=28, rx_b=0, **over):
     return d
 
 
-HAT_HINT = "DigirigZero · on the Pi's 40-pin header · radio A on the left channel, radio B on the right"
+HAT_HINT = "DigirigZero · on the Pi's 40-pin header · Radio A on the left channel, Radio B on the right"
 HAT_NOTE = ("The card's defaults are for the TX-500MP, with the hat's DIP 8 OFF (its −20 dB input switch "
             "on): transmit 75 % (−3 dB), receive 13 % (+3 dB).")
 

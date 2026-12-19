@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from link705web.card import Card, CardError, Result
+from link705web.card import TIMED_OUT, Card, CardError, Result
 
 
 def helper(directory, name, body):
@@ -42,8 +42,10 @@ def test_arguments_are_passed_as_they_are(lib, card, tmp_path):
     assert (tmp_path / "args.wifi").read_text() == "forget|11111111-2222-3333-4444-555555555555|"
     card.radio_save("tx500mp", "/dev/serial/by-id/a b", 9600)
     assert (tmp_path / "args.radio-save").read_text() == "tx500mp|/dev/serial/by-id/a b|9600|"
-    card.tci_save("qmx", "/dev/serial/by-id/a b", 115200)
-    assert (tmp_path / "args.tci-save").read_text() == "qmx|/dev/serial/by-id/a b|115200|"
+    card.tci_save("tx500mp@/dev/ttySC0")
+    assert (tmp_path / "args.tci-save").read_text() == "tx500mp@/dev/ttySC0|"
+    card.tci_save("auto")
+    assert (tmp_path / "args.tci-save").read_text() == "auto|"
     card.qft8_fetch()
     assert (tmp_path / "args.qft8-fetch").read_text() == "start|"
     card.qft8_check()
@@ -262,6 +264,34 @@ def test_tailscale_has_no_removal_and_start_remove_is_refused_before_sudo(lib, t
     for verb in ("start-remove", "remove"):
         assert card.tailscale(verb).ok is False
     assert not seen.exists()
+
+
+def test_tci_detect_runs_detect_again_and_no_radio_found_is_not_a_failure(lib, card, tmp_path):
+    out = tmp_path / "args"
+    helper(lib, "tci-detect", 'for a in "$@"; do printf "%%s|" "$a"; done > "%s"\nexit 3\n' % out)
+    assert card.DETECT_TIMEOUT == 120
+    assert card.tci_detect().ok is True            # exit 3: no radio found, the pages say so
+    assert out.read_text() == "--again|"
+
+
+def test_tci_detect_failure_is_a_failure(lib, card):
+    helper(lib, "tci-detect", "echo broke >&2\nexit 1\n")
+    r = card.tci_detect()
+    assert r.ok is False and "broke" in r.err
+
+
+def test_tci_detect_that_takes_too_long_is_left_to_finish(lib, card):
+    helper(lib, "tci-detect", "sleep 2\n")
+    card.DETECT_TIMEOUT = 0.2
+    assert card.tci_detect() is TIMED_OUT
+
+
+def test_set_mode_tci_may_take_as_long_as_detection_the_others_keep_the_usual_timeout(card, monkeypatch):
+    seen = []
+    monkeypatch.setattr(Card, "_run", lambda self, name, *a, **kw: seen.append((name, a, kw.get("timeout"))))
+    card.set_mode("tci")
+    card.set_mode("bridge")
+    assert seen == [("set-mode", ("tci",), 120), ("set-mode", ("bridge",), None)]
 
 
 def test_gps_verbs_are_exactly_four_and_others_are_refused_before_sudo(lib, tmp_path):

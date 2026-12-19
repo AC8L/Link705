@@ -123,9 +123,12 @@ card_close() {
 # Prints nothing. Call it in the shell itself, never in a $( ) or a pipe, or
 # the lock goes as soon as that subshell ends. Never call it in a shell that
 # already holds it: a second call would drop the first.
+# With LINK705_RADIO_HELD=1 in the environment, the caller holds the lock
+# itself (a helper that runs another one): it returns 0 at once, taking nothing.
 # A program started later inherits the lock and keeps it while it lives, so an
 # orphan left by a killed helper still blocks the next action.
 radio_lock() {
+  [ "${LINK705_RADIO_HELD:-}" = 1 ] && return 0
   command -v flock >/dev/null 2>&1 || return 2
   case "${1-0}" in ''|*[!0-9]*) return 2 ;; esac
   mkdir -p "$LINK705_RUN" 2>/dev/null || return 2

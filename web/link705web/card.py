@@ -58,15 +58,17 @@ class Card:
                             # qFT8 ended, Tailscale signed out) within 240 seconds, then up to
                             # two fstrim calls of at most 60 seconds each, and room to spare
     STATE_TIMEOUT = 15
+    DETECT_TIMEOUT = 120    # tci-detect --again: stops TCI, asks every port in turn, starts TCI
 
     def __init__(self, helper_dir=HELPER_DIR, sudo=("sudo", "-n")):
         self.helper_dir = helper_dir
         self.sudo = tuple(sudo)
 
-    def _run(self, name, *args, password=None, lines=None, timeout=None):
+    def _run(self, name, *args, password=None, lines=None, timeout=None, ok_codes=(0,)):
         """Run one helper. Result(False, "", "timed out") if it does not end in time.
         password: one line on standard input. lines: lines on standard input,
-        each refused if it holds a line break of its own."""
+        each refused if it holds a line break of its own. ok_codes: the exit
+        codes that count as done (tci-detect's 3 is "no radio found")."""
         if password is not None and ("\n" in password or "\r" in password):
             return Result(False, "", "a password must be on one line")
         if lines is not None and any("\n" in v or "\r" in v for v in lines):
@@ -92,7 +94,7 @@ class Card:
         except subprocess.TimeoutExpired:
             threading.Thread(target=_reap, args=(proc,), daemon=True).start()
             return TIMED_OUT
-        return Result(proc.returncode == 0, _decode(out), _decode(err))
+        return Result(proc.returncode in ok_codes, _decode(out), _decode(err))
 
     def state(self, clear_failed: bool = False) -> dict:
         args = ["--clear-failed"] if clear_failed else []
@@ -110,7 +112,9 @@ class Card:
         return data
 
     def set_mode(self, mode: str) -> Result:
-        return self._run("set-mode", mode)
+        # set-mode tci stops a running TCI server and finds the radio itself.
+        return self._run("set-mode", mode,
+                         timeout=self.DETECT_TIMEOUT if mode == "tci" else None)
 
     def bridge_password(self, action: str, password: str | None = None) -> Result:
         return self._run("bridge-password", action, password=password,
@@ -181,8 +185,15 @@ class Card:
     def radio_save(self, model: str, radio_port: str, baud: int) -> Result:
         return self._run("radio-save", model, radio_port, str(baud))
 
-    def tci_save(self, model: str, radio_port: str, baud: int) -> Result:
-        return self._run("tci-save", model, radio_port, str(baud))
+    def tci_save(self, choice: str) -> Result:
+        """choice: "auto" or "<profile>@<port>"; the helper refuses what the
+        found list does not confirm."""
+        return self._run("tci-save", choice)
+
+    def tci_detect(self) -> Result:
+        """Detect again. Exit 3 (no radio found) is not a failure: TCI is
+        left on, waiting."""
+        return self._run("tci-detect", "--again", timeout=self.DETECT_TIMEOUT, ok_codes=(0, 3))
 
     def find_ports(self) -> Result:
         return self._run("find-ports")

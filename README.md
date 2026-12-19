@@ -27,7 +27,7 @@
   <tr valign="top">
     <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page: the bridge switched on, Tailscale switched on with the bridge listening on Tailscale only, the address (covered), password and bridge name to enter in qFT8, and the reboot, shut down and factory reset buttons"></a></td>
     <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="190" alt="The Wi-Fi page of a card that is a Wi-Fi Client: the switch between Access Point and Wi-Fi Client, the networks found nearby with the fields for a network's name and password, and the saved networks"></a></td>
-    <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page with a USB radio (a QMX, whose controls are switches) and the Digirig Zero hat: what its levels mean, radio A at Digirig's 28 % and 0 %, radio B at the TX-500MP's 75 % and 13 %, and qFT8's own transmit level"></a></td>
+    <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page with a USB radio (a QMX, whose controls are switches) and the Digirig Zero hat: what its levels mean, Radio A at Digirig's 28 % and 0 %, Radio B at the TX-500MP's 75 % and 13 %, and qFT8's own transmit level"></a></td>
   </tr>
   <tr>
     <th>Tailscale</th>
@@ -49,7 +49,7 @@
 | **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
 | **Tailscale** | Shown only while the Tailscale switch on the Main page is on. Install or update Tailscale, with a progress bar; join your Tailscale network once, with a sign-in link; see the card's state, its name and the address to type into qFT8. |
 | **SSH** | The **SSH login** of a card flashed from the image (SSH is off until you generate a password there). Shown on a card flashed from the image, and on any card that has joined Tailscale, where it says that SSH answers only at the card's Tailscale address. |
-| **Digirig Zero hat** | Not a page of its own: fit the [hat](#digirig-zero-hat) and the card finds it at boot. The Sound page shows it as one box with the transmit and receive levels of radio A and radio B, with defaults for the TX-500MP, and the bridge offers its serial ports to qFT8: `/dev/ttySC0` for radio A, `/dev/ttySC1` for radio B. |
+| **Digirig Zero hat** | Not a page of its own: fit the [hat](#digirig-zero-hat) and the card finds it at boot. The Sound page shows it as one box with the transmit and receive levels of Radio A and Radio B, with defaults for the TX-500MP, and the bridge offers its serial ports to qFT8: `/dev/ttySC0` for Radio A, `/dev/ttySC1` for Radio B. |
 
 Every page answers at `http://10.42.0.1` on the card's own network. On
 another network, use the address the Main page shows for the card (its
@@ -451,7 +451,7 @@ on the bench]; press "Generate" there for a password of the card's own, or
 
 The image carries the drivers for the **Digirig Zero**, a Raspberry Pi hat
 from [Digirig](https://digirig.net) with a sound card and two serial ports
-for two radios (radio A and radio B). It is not on sale yet. Link705's
+for two radios (Radio A and Radio B). It is not on sale yet. Link705's
 support for it was built and tested on an early prototype (Rev 0.1),
 **generously donated by Denis, K0TX, of [Digirig](https://digirig.net)**.
 Thank you, Denis!
@@ -474,7 +474,7 @@ Fit the hat with the card switched off. A hat with a programmed EEPROM
 on.
 
 - **Sound page:** the hat is one box, *Digirig Zero (hat)*, with a row for
-  radio A and one for radio B: the transmit level (the codec's Output 1) and
+  Radio A and one for Radio B: the transmit level (the codec's Output 1) and
   the receive level (its Mic PGA) of each. Until you save them, they are set
   at every start to the card's defaults for the TX-500MP: transmit 75 %
   (−3 dB), receive 13 % (+3 dB), with the hat's DIP 8 OFF. A handheld wants
@@ -482,7 +482,7 @@ on.
   and cross-feed are kept as Digirig sets them, whatever is saved, so radio
   A and B stay apart.
 - **The bridge** offers the hat's serial ports to qFT8: `/dev/ttySC0` for
-  radio A and `/dev/ttySC1` for radio B. It leaves them closed until a
+  Radio A and `/dev/ttySC1` for Radio B. It leaves them closed until a
   client picks one. qFT8 opens the whole sound card: what it transmits goes
   out on both radios' sockets, and what it receives is the mix of both
   inputs. With one radio, leave the other port's sockets unplugged.
@@ -507,7 +507,7 @@ On your device, in qFT8's settings:
 1. **Radio connection** (the gear next to *Radio configuration*): choose
    **qFT8 bridge**, pick the card under *Bridge*, and type the password from
    the card's Main page. Once it says *Connected*, choose the **radio port
-   on the bridge**: `/dev/ttySC0` for radio A, `/dev/ttySC1` for radio B.
+   on the bridge**: `/dev/ttySC0` for Radio A, `/dev/ttySC1` for Radio B.
 2. **Radio:** choose the radio by hand. For the TX-500MP that is **CAT:
    Lab599 TX-500MP**.
 3. **Audio devices:** `DigirigZero [default]` for both the microphone and
@@ -526,7 +526,7 @@ On your device, in qFT8's settings:
   </tr>
 </table>
 
-The pictures come from the bench: the TX-500MP on radio B (`/dev/ttySC1`),
+The pictures come from the bench: the TX-500MP on Radio B (`/dev/ttySC1`),
 with the hat's DIP 8 OFF.
 
 ## TCI Server
@@ -541,13 +541,47 @@ switches the other off.
 
 1. Plug the radio into a USB port of the card: its CAT port and its sound
    card. Tried: the QRP Labs QMX+ (one USB cable). The TX-500MP has its own
-   driver (no Hamlib), with its sound device from a USB interface.
-2. On the **Initialize** page, under **Radio for the TCI Server**, choose the
-   radio and its USB port, and press **Save**. Nothing is sent to the radio.
-3. On the **Main** page, switch the **TCI Server** on. Its row says where the
-   program connects: `<card name>.local:40001`.
-4. In the program: JTDX, for example, has *Settings → Radio → Rig: TCI Client
+   driver (no Hamlib); on the Digirig Zero hat it is Radio A or B.
+2. On the **Main** page, switch the **TCI Server** on. The card finds the
+   radio itself (see "Finding the radio" below) and serves it. The TCI tab
+   shows what was found; the Main page's row says where the program
+   connects: `<card name>.local:40001`.
+3. In the program: JTDX, for example, has *Settings → Radio → Rig: TCI Client
    RX1*, server `link705.local:40001`, PTT method CAT.
+
+**Finding the radio.** Switching TCI on, and **Detect again** on the **TCI**
+tab, look at the card's radio ports in this order: the USB ports, sorted by
+their name in `/dev/serial/by-id`; then, on the Digirig Zero hat, Radio A
+(`/dev/ttySC0`, the left channel of its sound card) and Radio B
+(`/dev/ttySC1`, the right channel). A radio known by its USB name is taken
+by the name; any other port is asked with the radio's ID command (nothing
+else is sent, never a mode or a frequency). GPS ports are left out and
+never opened: a u-blox (known by its USB maker), the QMX+'s second port and
+the port chosen on the GPS tab. The first radio found is served. One radio is served at a time, on port 40001, and once it is
+served nothing takes over until you switch TCI on again or press Detect
+again.
+
+The **TCI** tab is shown while TCI is on or has failed. It lists the radios
+found (port, radio, how it was found) and lets you choose **Automatic** or a
+single radio. A chosen radio is served only when detection confirms it, by
+its USB name or by its ID reply on its port. **Save** takes only a radio
+the last detection found answering (otherwise it says to press Detect
+again first), saves the choice and restarts the server at once. With a pin
+and its radio absent, switched off or holding another radio, no radio is
+served. With no radio found, TCI stays on and checks every 2
+seconds without opening any port. It picks up the saved radio when its USB
+cable is plugged back in and, under Automatic, a USB radio it knows by name.
+It never picks up a hat radio by itself: press Detect again for that.
+
+**Detect again** stops TCI for up to about a minute, opens each port and asks
+it, then starts TCI again. A program connected over TCI is cut off.
+
+**DIP switch 7 on the Digirig Zero hat.** With DIP 7 ON, RTS keys the radio.
+Detection and the card's rigctld clear DTR and RTS straight after opening a
+port and start with both off, but a short RTS pulse at the moment a port
+is opened is possible. Keep DIP 7 OFF unless you need RTS keying, and use a
+dummy load the first time you switch TCI on or press Detect again with a
+radio on the hat.
 
 A few things to know:
 
@@ -567,8 +601,8 @@ A few things to know:
   under another name than its bundle's (JTDX 2.2.159 is): sign it again with
   `codesign --force --deep --sign - --identifier tech.jtdx /Applications/jtdx.app`,
   start it, and allow it once more.
-- The Digirig Zero hat's radios A and B are not offered to the TCI Server
-  yet: their audio is one channel each of the hat's stereo sound card.
+- The Digirig Zero hat's Radios A and B share one stereo sound card: Radio A
+  is its left channel and Radio B its right. Their tab entries say which.
 
 ## GPS and the time server
 
@@ -704,7 +738,7 @@ settings.
 - qFT8 3.42 as the bridge on the card, with the qFT8 3.41 app on an iPhone
 - qFT8 3.46 as the bridge on the card, with qFT8 on a Mac, on the Wi-Fi and
   through Tailscale 1.106.5 (version 1.1, 2026-12-13)
-- The Digirig Zero hat (prototype Rev 0.1) with the TX-500MP on radio B and
+- The Digirig Zero hat (prototype Rev 0.1) with the TX-500MP on Radio B and
   qFT8 3.47 as the bridge (version 1.2, 2026-12-15)
 
 Other radios that qFT8 supports over USB should work the same way, since the
@@ -714,13 +748,14 @@ not been tried.
 
 ## Status
 
-**1.3-beta4**, a beta of 1.3. Adds the [TCI Server](#tci-server),
+**1.3-beta5**, a beta of 1.3. Adds the [TCI Server](#tci-server), with
+its TCI tab and automatic detection of the radio,
 [updates from the card's Update tab](#updating-a-card), switched on at the
 bottom of the Main page, with a Betas switch on the Update tab, and
 [GPS and a time server](#gps-and-the-time-server), switched on from the Main page. A card on
-1.3-beta1, 1.3-beta2 or 1.3-beta3 updates to it from its Update tab (a card
+1.3-beta1 to 1.3-beta4 updates to it from its Update tab (a card
 coming from 1.3-beta1 then shows Updates off until it is switched on again);
-a card on 1.2 flashes this image. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its radio A
+a card on 1.2 flashes this image. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its Radio A
 (`/dev/ttySC0`) has not been tried with a radio yet. The qFT8 bridge
 appliance is the part that is ready. The
 repository also holds `link705d`, the start of an **Icom IC-705 network

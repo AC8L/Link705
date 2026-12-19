@@ -27,8 +27,9 @@ def test_head_line(client, card):
     assert "Lab599 TX-500MP" not in text and "no radio chosen" not in text
     assert head(text).endswith(" · SD card is read-only")
     assert "card writable" not in text
-    for tab in ("Main", "Wi-Fi", "Sound", "Initialize", "qFT8"):   # Initialize: the TCI server's radio
+    for tab in ("Main", "Wi-Fi", "Sound"):
         assert ">%s<" % tab in text
+    assert ">Initialize<" not in text and ">qFT8<" not in text and ">TCI<" not in text
     card.state_value["card"] = "rw"
     assert head(page(client.get("/"))).endswith(" · SD card is writable")
     card.state_value["radio"]["model"] = ""
@@ -38,7 +39,7 @@ def test_head_line(client, card):
 def test_head_line_once_the_emulator_is_built(make_client, card):
     text = page(make_client(emulator_ready=True).get("/"))
     assert head(text).startswith("Lab599 TX-500MP · on its own network")
-    for tab in ("Main", "Wi-Fi", "Sound", "Initialize", "qFT8"):
+    for tab in ("Main", "Wi-Fi", "Sound", "Initialize"):
         assert ">%s<" % tab in text
     card.state_value["radio"]["model"] = ""
     assert head(page(make_client(emulator_ready=True).get("/"))).startswith("no radio chosen yet · ")

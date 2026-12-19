@@ -51,7 +51,9 @@ def default_state():
         "modes": {"bridge": "inactive", "emulator": "inactive", "tci": "inactive",
                   "bridge_error": "", "emulator_error": "", "tci_error": ""},
         # No radio chosen for the TCI server yet: card-state's empty form.
-        "tci": {"model": "", "cat_device": "", "cat_baud": None, "chosen": False},
+        "tci": {"model": "", "cat_device": "", "cat_baud": None, "chosen": False, "pin": "",
+                "how": "", "channel": "", "place": "usb", "found": [], "found_at": None,
+                "notes": []},
         "bridge": {"name": "TX-500MP", "name_own": "link705", "name_set": True,
                    "has_password": True, "tx_volume": 70},
         "qft8": {"installed": True, "fetch": "done", "fetch_reason": "", "version": "3.39",
@@ -173,8 +175,11 @@ class FakeCard:
     def radio_save(self, model, radio_port, baud):
         return self._call("radio_save", model, radio_port, baud)
 
-    def tci_save(self, model, radio_port, baud):
-        return self._call("tci_save", model, radio_port, baud)
+    def tci_save(self, choice):
+        return self._call("tci_save", choice)
+
+    def tci_detect(self):
+        return self._call("tci_detect")
 
     def find_ports(self):
         return self._call("find_ports")

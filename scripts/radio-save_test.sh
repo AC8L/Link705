@@ -47,13 +47,14 @@ if [ -e /dev/fd/8 ]; then echo open > "$tmp/probe-fd8"; else echo closed > "$tmp
 [ -e "$tmp/probe-fails" ] && { echo "benchprobe: no such port" >&2; exit 1; }
 # probe-garbled-first: the first answer is II; (as a radio just switched on gave), the next ID019;.
 if [ -e "$tmp/probe-garbled-first" ] && [ ! -e "$tmp/probe-asked" ]; then : > "$tmp/probe-asked"; printf 'ID;   II;\n'; exit 0; fi
+if [ -e "$tmp/probe-id505" ]; then printf 'ID;   ID505;\n'; exit 0; fi
 if [ -e "$tmp/probe-silent" ]; then printf 'ID;   timeout\n'; else printf 'ID;   ID019;\n'; fi
 EOT
 chmod 0755 "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib" LINK705_SERIAL_DIRS="$serial"
 reset() {
   chmod -R u+rwx "${tmp:?}/root" 2>/dev/null
-  rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}"/active.* "${tmp:?}/probe-sleeps" "${tmp:?}/probe-fails" "${tmp:?}/probe-silent" "${tmp:?}/probe-garbled-first" "${tmp:?}/probe-asked" "${tmp:?}/probe-pid" "${tmp:?}/probe-fd8" "${tmp:?}/radio-busy" "${tmp:?}/gpsd-fails" "${etc:?}"
+  rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}"/active.* "${tmp:?}/probe-sleeps" "${tmp:?}/probe-fails" "${tmp:?}/probe-silent" "${tmp:?}/probe-garbled-first" "${tmp:?}/probe-id505" "${tmp:?}/probe-asked" "${tmp:?}/probe-pid" "${tmp:?}/probe-fd8" "${tmp:?}/radio-busy" "${tmp:?}/gpsd-fails" "${etc:?}"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; mkdir -p "$etc"
   printf '{\n  "cat_device": "",\n  "username": "u",\n  "allow_tx": false\n}\n' > "$etc/config.json"
   chmod 0640 "$etc/config.json"
@@ -160,6 +161,10 @@ reset; : > "$tmp/probe-silent"
 run tx500mp "$radio" 9600 || fail "never answers: exit $?"
 [ "$(cat "$tmp/out")" = no-answer ] || fail "never answers: printed $(cat "$tmp/out")"
 [ "$(probes)" -eq 2 ] || fail "never answers: benchprobe called $(probes) times"
+reset; : > "$tmp/probe-id505"
+run tx500mp "$radio" 9600 || fail "ID505: exit $?"
+[ "$(cat "$tmp/out")" = answered ] || fail "ID505: printed $(cat "$tmp/out")"
+[ "$(probes)" -eq 1 ] || fail "ID505: benchprobe called $(probes) times"
 reset; : > "$tmp/probe-fails"
 run tx500mp "$radio" 9600 || fail "fails twice: exit $?"
 [ "$(probes)" -eq 2 ] || fail "fails twice: benchprobe called $(probes) times"

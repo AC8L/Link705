@@ -55,23 +55,24 @@
   </td>
   {{ switch("bridge", modes.bridge, bridge_block) }}
 </tr>
-{# The TCI server: the radio chosen on the Initialize page, for TCI
-   programs. It and the bridge use the same radio and sound card, so
-   switching one on switches the other off (set-mode). #}
+{# The TCI server: switching it on finds the radio itself; the TCI tab
+   shows what was found. It and the bridge use the same radio and sound
+   card, so switching one on switches the other off (set-mode). The switch
+   is never held back for want of a radio. #}
 <tr class="mode" id="tci">
   {{ status(shown.tci) }}
   <td>
     <div class="name">TCI Server</div>
-    {{ state_line("TCI", shown.tci, "switch it on to use the radio from a TCI program" if tci.chosen else "") }}
+    {{ state_line("TCI", shown.tci, "switch it on to use the radio from a TCI program") }}
     <div class="hint">for JTDX, WSJT-X Improved, MSHV and other TCI programs</div>
     {% if tci.chosen %}
-    <div class="hint">{{ tci.model.name if tci.model else tci.model_id }}{% if tci.address %} · in the program, TCI server {{ tci.address }}{% endif %}</div>
-    {% else %}
-    <div class="hint">choose its radio on the <a href="/initialize">Initialize page</a>.</div>
+    <div class="hint">{{ tci.name }} · {{ tci.place }}{% if tci.address %} · in the program, TCI server {{ tci.address }}{% endif %}</div>
+    {% elif tci_shown %}
+    <div class="hint">no radio found · see the <a href="/tci">TCI tab</a></div>
     {% endif %}
     {% if modes.tci == "failed" %}<div class="reason">{{ modes.tci_error or "failed" }}</div>{% endif %}
   </td>
-  {{ switch("tci", modes.tci, not tci.chosen) }}
+  {{ switch("tci", modes.tci, false) }}
 </tr>
 {# The emulator is hidden until it is built. #}
 {% if emulator_ready %}

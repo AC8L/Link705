@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+
+<div class="box first">
+  <h2>TCI Server</h2>
+  {% if tci.chosen %}
+  <div class="kv"><span>Serving</span><span>{{ tci.name }} · {{ tci.place }}{% if tci.how %} · {{ tci.how }}{% endif %}</span></div>
+  {% if tci.address %}<div class="kv"><span>In the program</span><span>TCI server {{ tci.address }}</span></div>{% endif %}
+  {% else %}
+  <div class="kv"><span>Serving</span><span>no radio found</span></div>
+  <p class="note">TCI stays on and looks for a radio every few seconds without opening any port. It picks up a USB radio it knows by name when its cable is plugged in. Press Detect again to ask every port.</p>
+  {% endif %}
+</div>
+
+<div class="box">
+  <h2>Detected radios</h2>
+  {% if tci.found %}
+  <table class="levels">
+    <tr><th>Radio</th><th>Port</th><th>How</th></tr>
+    {% for e in tci.found %}
+    <tr>
+      <td>{{ e.name }}</td>
+      <td>{{ e.port }}</td>
+      <td>{{ e.how }}{% if e.detail %} · {{ e.detail }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% elif tci.found_at %}
+  <p class="hint">Nothing was found.</p>
+  {% else %}
+  <p class="hint">Nothing was found yet: switch TCI on, or press Detect again.</p>
+  {% endif %}
+  {% for n in tci.notes %}<p class="note">{{ n }}</p>{% endfor %}
+</div>
+
+<form method="post" action="/tci/choose" class="box">
+  <h2>Choose radio for TCI server</h2>
+  <fieldset class="picks">
+    <label class="pick"><input type="radio" name="choice" value="auto"{{ " checked" if tci.pin == "auto" }}><span>Automatic: first USB radio, then Radio A, then Radio B</span></label>
+    {% for o in tci.options %}
+    <label class="pick"><input type="radio" name="choice" value="{{ o.value }}"{{ " checked" if tci.pin == o.value }}><span>{{ o.text }}</span></label>
+    {% endfor %}
+  </fieldset>
+  <p class="note">A chosen radio is served only when detection confirms it, by its USB name or by its answer; with no radio served, only the chosen radio is picked up. Save restarts the server with the choice. It opens no port beyond what the server itself opens.</p>
+  <div><button class="btn">Save</button></div>
+</form>
+
+<form method="post" action="/tci/detect" class="box">
+  <div><button class="btn">Detect again</button></div>
+  <p class="note">Asks every radio port which radio is on it. A program using TCI is cut off for a few seconds. Opening a port can key a radio for a moment: use a dummy load the first time.</p>
+</form>
+{% endblock %}

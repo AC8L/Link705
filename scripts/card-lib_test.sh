@@ -595,6 +595,14 @@ rm "$tmp/radio-busy"
 radio_lock 120 || fail "radio_lock 120: not 0 when free"
 ok "radio_lock: flock -n 8, or -w <seconds> 8; 1 and silent when taken"
 
+# A helper run by another that holds the lock says so; nothing is taken.
+reset
+: > "$tmp/radio-busy"; : > "$tmp/calls"
+LINK705_RADIO_HELD=1 radio_lock >"$tmp/o" 2>&1 || fail "radio_lock with LINK705_RADIO_HELD=1: not 0 while the lock is taken"
+[ ! -s "$tmp/calls" ] && [ ! -s "$tmp/o" ] || fail "radio_lock with LINK705_RADIO_HELD=1 did something: $(cat "$tmp/calls" "$tmp/o")"
+rm "$tmp/radio-busy"
+ok "radio_lock: with LINK705_RADIO_HELD=1 it returns 0 at once and takes nothing"
+
 # It must hold the lock in the calling shell, not in a subshell.
 reset
 bash -c '. "$LINK705_LIB/card-lib.sh"; radio_lock; [ -e /dev/fd/8 ]' || fail "radio_lock: descriptor 8 not open in the calling shell"

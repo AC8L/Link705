@@ -10,6 +10,8 @@ the environment (/etc/link705/tci.env):
                     unit starts rigctld with the radio's model, port and baud
   TCI_AUDIO_DEVICE  the radio's sound device for arecord and aplay
                     (e.g. plughw:CARD=Device,DEV=0)
+  TCI_AUDIO_CHANNEL mono (default), left or right: one side of a stereo card
+                    (the Digirig Zero hat: radio A left, radio B right)
   TCI_DEVICE_NAME   the radio's name, sent to clients
   TCI_BIND          the address to listen on; empty: every address (clients
                     from outside the local network are refused in any case)
@@ -59,6 +61,7 @@ class Config:
     vfo_limits: tuple = (100000, 56000000)
     hamlib_digu: object = "PKTUSB"   # a Hamlib mode name, or None: not offered
     hamlib_digl: object = "PKTLSB"
+    channel: str = "mono"            # mono, or left or right of a stereo sound card
 
 
 def _number(env, key, default, lo, hi):
@@ -100,11 +103,14 @@ def config(env):
     sound = env.get("TCI_AUDIO_DEVICE", "").strip()
     if not sound:
         raise ConfigError("TCI_AUDIO_DEVICE is empty: the radio's sound device is needed")
+    channel = env.get("TCI_AUDIO_CHANNEL", "").strip() or "mono"
+    if channel not in ("mono", "left", "right"):
+        raise ConfigError(f"TCI_AUDIO_CHANNEL must be mono, left or right, not {channel!r}")
     return Config(
         driver=driver, cat_device=device, cat_baud=baud,
         rigctld_port=_number(env, "RIGCTLD_PORT", 4532, 1, 65535),
         hamlib_digu=digu, hamlib_digl=digl,
-        audio_device=sound,
+        audio_device=sound, channel=channel,
         device_name=env.get("TCI_DEVICE_NAME", "").strip() or "radio",
         bind=env.get("TCI_BIND", "").strip(),
         port=_number(env, "TCI_PORT", 40001, 1, 65535),
@@ -125,14 +131,17 @@ def make_cat(c):
 
 
 async def serve(c, cat, log):
+    chans = 1 if c.channel == "mono" else 2   # a stereo card serves one side
     server = Server(Settings(host=c.bind or None, port=c.port, program=c.program,
                              device=c.device_name, vfo_limits=c.vfo_limits,
                              silence=c.silence, max_tx=c.max_tx,
                              tx_lead=c.tx_buffer_ms / 1000),
                     cat,
-                    capture=lambda: audio.Capture(audio.arecord_argv(c.audio_device)),
+                    capture=lambda: audio.Capture(audio.arecord_argv(c.audio_device, chans),
+                                                  c.channel),
                     playback=lambda: audio.Playback(audio.aplay_argv(c.audio_device,
-                                                                     c.tx_buffer_ms)))
+                                                                     c.tx_buffer_ms, chans),
+                                                    c.channel))
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):

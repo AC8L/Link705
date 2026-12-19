@@ -193,6 +193,7 @@ def test_the_card_runs_only_the_five_verbs(tmp_path):
 
 def test_tab_between_sound_and_qft8_when_on(client, card):
     ts(card)
+    card.state_value["modes"]["bridge"] = "active"          # the qFT8 tab is shown while the bridge is on
     text = page(client.get("/"))
     assert text.index('href="/sound"') < text.index('<a href="/tailscale">Tailscale</a>') < text.index('href="/qft8"')
     r = client.get("/tailscale")

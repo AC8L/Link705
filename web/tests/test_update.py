@@ -50,7 +50,9 @@ def test_the_tab_is_there_and_current(client):
     text = page(client.get("/update"))
     assert 'aria-current="page">Update<' in text
     assert '<a href="/update"' in text
-    assert text.index(">qFT8<") < text.index(">Update<")
+    # After the others: qFT8's tab is hidden here (the bridge off, qFT8 installed).
+    assert text.index(">Sound<") < text.index(">Update<")
+    assert ">qFT8<" not in text
 
 
 def test_the_footer_version_links_to_the_tab(card, tmp_path):

@@ -76,7 +76,6 @@ def test_a_newer_release_offers_the_button(client, card):
     text = page(client.get("/update"))
     assert kv(text, "Latest release").startswith("1.4")
     assert starts(text) == [("/update/start", "Update to 1.4", False)]
-    assert "Fixes things." in text
 
 
 def test_pressing_update_asks_first(client, card):
@@ -250,12 +249,13 @@ def test_a_cut_short_update_is_said(client, card):
     assert "An update was cut short. It is finished at the next start, or when you press Update." in text
 
 
-def test_notes_are_escaped_and_pre_wrapped(client, card):
-    newer(card, notes="<script>alert(1)</script>\nline two")
+def test_the_release_notes_are_not_shown(client, card):
+    # Sardar's call: the release page's text (the whole pull request) is
+    # too long for the page; the release page is linked where it matters.
+    newer(card, notes="Fixes things.\n<script>alert(1)</script>")
     text = page(client.get("/update"))
-    assert "<script>alert(1)" not in text
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;\nline two" in text
-    assert 'class="notes"' in text
+    assert "Fixes things." not in text and "alert(1)" not in text
+    assert 'class="notes"' not in text
 
 
 def test_opening_looks_a_stale_answer_up_once(client, card):

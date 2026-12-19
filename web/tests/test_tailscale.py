@@ -71,25 +71,18 @@ def kv(text, name):
 
 # --- Off: no tab, no page ---
 
-def test_no_tab_and_404_while_off(client, card):
+def test_no_tab_and_the_main_page_while_off(client, card):
     for path in ("/", "/wifi", "/sound", "/qft8", "/tailscale"):
         r = client.get(path)
         assert 'href="/tailscale"' not in page(r) or path == "/", path
     # The Main page's own row points at the tab only when it is on.
     assert 'href="/tailscale"' not in page(client.get("/"))
-    unknown = client.get("/nothing-here")
     r = client.get("/tailscale")
-    assert (r.status_code, page(r)) == (unknown.status_code, page(unknown).replace("nothing-here", ""))
-    assert r.status_code == 404
+    assert (r.status_code, r.headers["Location"]) == (303, "/")
     for path in ROUTES:
         r = client.post(path, data={"confirm": "yes"})
-        assert r.status_code == 404, path
+        assert (r.status_code, r.headers.get("Location")) == (303, "/"), path
     assert card.named("tailscale") == []
-
-
-def test_the_404_is_the_unknown_pages_own(client, card):
-    a, b = client.get("/tailscale"), client.get("/no-such-page")
-    assert (a.status_code, page(a)) == (b.status_code, page(b))
 
 
 # --- The switch ---
@@ -662,12 +655,10 @@ def test_a_get_of_a_post_address_goes_back_to_its_page(client, card):
     assert card.named("tailscale") == []
 
 
-def test_a_get_of_a_post_address_while_off_is_a_404_at_once(client, card):
-    unknown = client.get("/no-such-page")
+def test_a_get_of_a_post_address_while_off_leads_to_the_main_page(client, card):
     for path in ROUTES:
         r = client.get(path)
-        assert (r.status_code, page(r)) == (unknown.status_code, page(unknown)), path
-        assert "Location" not in r.headers, path
+        assert (r.status_code, r.headers.get("Location")) == (303, "/"), path
     # the switch is on the Main page's own and is never hidden
     r = client.get("/tailscale/switch")
     assert (r.status_code, r.headers["Location"]) == (303, "/")

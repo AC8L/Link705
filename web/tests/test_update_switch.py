@@ -67,10 +67,11 @@ def test_off_hides_the_tab_the_link_and_the_addresses(make_client, card, tmp_pat
     row = text[text.index('id="updates"'):text.index("</tr>", text.index('id="updates"'))]
     assert "Updates are Off" in row and "Update page" not in row
     assert 'value="on"' in row
-    assert client.get("/update").status_code == 404
-    assert client.post("/update/check").status_code == 404
-    assert client.post("/update/start", data={"confirm": "yes"}).status_code == 404
-    assert client.get("/update/start").status_code == 404
+    # Sardar's call: the Main page, not an error (an Update page that
+    # refreshed itself through the restart into a version with updates off).
+    for r in (client.get("/update"), client.post("/update/check"),
+              client.post("/update/start", data={"confirm": "yes"}), client.get("/update/start")):
+        assert (r.status_code, r.headers.get("Location")) == (303, "/")
     assert card.named("update_check") == [] and card.named("update_start") == []
 
 
@@ -152,8 +153,8 @@ def test_betas_refuses_an_unknown_choice_and_a_busy_card(client, card):
 
 def test_betas_is_not_there_while_updates_are_off(client, card):
     off(card)
-    assert client.post("/update/betas", data={"to": "on"}).status_code == 404
-    assert client.get("/update/betas").status_code == 404
+    for r in (client.post("/update/betas", data={"to": "on"}), client.get("/update/betas")):
+        assert (r.status_code, r.headers.get("Location")) == (303, "/")
     assert not [c for c in card.calls if c[0] == "update_betas"]
 
 

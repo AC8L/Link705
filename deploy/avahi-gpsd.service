@@ -1,0 +1,10 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- Announces the card's gpsd while the GPS switch is on (link705 gps on). -->
+<service-group>
+  <name replace-wildcards="yes">%h</name>
+  <service>
+    <type>_gpsd._tcp</type>
+    <port>2947</port>
+  </service>
+</service-group>

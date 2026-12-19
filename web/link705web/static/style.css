@@ -36,6 +36,7 @@ h2 { margin: 0 0 4px; font-size: 12px; font-weight: 700; text-transform: upperca
 .modes td { background: #e6f0f8; padding: 11px 10px; vertical-align: middle; }
 .modes td.status { width: 14px; padding: 0; }
 .modes td.status.running { background: #33dd33; }
+.modes td.status.waiting { background: #e0a020; }
 .modes td.status.off { background: #8a9bb0; }
 .modes td.status.failed { background: #e02020; }
 .modes td.sw { width: 60px; text-align: right; }

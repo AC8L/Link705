@@ -1,0 +1,18 @@
+[Unit]
+Description=PA1010D GPS on I2C bus %i, served to gpsd as a pseudo-terminal
+# Bus 3 is the card's own GPS bus (GPIO 5/6); bus 1 only on a card without the
+# hat. The condition and the feeder exit quietly when there is nothing to read.
+Before=link705-gpsd.service
+After=systemd-modules-load.service
+
+[Service]
+ExecCondition=/usr/local/lib/link705/gps i2c-ok %i
+ExecStart=/usr/bin/python3 /usr/local/lib/link705/gps-i2c %i
+Restart=on-failure
+RestartSec=10
+# The feeder's port: /dev/ttyGPS0 for bus 3, /dev/ttyGPS1 for bus 1; only ever
+# the link it made, never a device.
+ExecStopPost=/bin/sh -c 'case %i in 3) p=/dev/ttyGPS0 ;; 1) p=/dev/ttyGPS1 ;; *) exit 0 ;; esac; [ ! -L "$$p" ] || rm -f "$$p"'
+
+[Install]
+WantedBy=multi-user.target

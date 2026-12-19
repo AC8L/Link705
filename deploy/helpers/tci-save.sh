@@ -4,8 +4,8 @@
 # page. Writes the radio's keys of /etc/link705/tci.env from the radio's
 # profile (radios/<model>.model, which must name a TCI_DRIVER) and the port;
 # every other line of the file is kept (the server's own settings, the
-# comments). Then, when the TCI server is running, restarts it with the new
-# radio. Nothing is sent to the radio: opening a CAT port raises DTR and RTS,
+# comments). Then restarts gpsd if it runs (so that it lets go of the port),
+# and, when the TCI server is running, restarts it with the new radio. Nothing is sent to the radio: opening a CAT port raises DTR and RTS,
 # and the server reads the radio itself when a client connects.
 # Exit 0 done, 1 failed, 2 refused input (nothing opened or written).
 set -u
@@ -110,6 +110,10 @@ if [ "$rc" -eq 0 ] && card_open && printf '%s' "$new_env" | write_atomic "$envfi
 fi
 trap - EXIT
 card_close || { echo "tci-save: the card could not be made read-only again" >&2; rc=1; }
+# gpsd drops a port that has become a radio's when it starts again (gps
+# devices), before the TCI server opens it; try-restart does nothing when GPS
+# is off. Not a failed save.
+systemctl try-restart link705-gpsd || echo "tci-save: gpsd could not be restarted; it lets go of the radio's port at its next start" >&2
 if [ "$rc" -eq 0 ] && [ "$running" = yes ]; then
   systemctl restart link705-tci || { echo "tci-save: the TCI server could not be restarted" >&2; rc=1; }
 fi

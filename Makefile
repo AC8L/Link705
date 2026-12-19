@@ -61,6 +61,12 @@ test-sh:
 	bash scripts/tci-run_test.sh
 	bash scripts/tci-unit_test.sh
 	bash scripts/tci-save_test.sh
+	bash scripts/gps-boot_test.sh
+	bash scripts/gps-devices_test.sh
+	bash scripts/gps-switch_test.sh
+	bash scripts/gps-run_test.sh
+	bash scripts/gps-unit_test.sh
+	bash scripts/gps-chrony_test.sh
 	bash scripts/tailscale-bind_test.sh
 	bash scripts/bridge-password_test.sh
 	bash scripts/qft8-fetch_test.sh

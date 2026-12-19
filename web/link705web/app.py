@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from flask import Flask, abort, g, redirect, render_template, request
 
 from .card import TIMED_OUT, Card, CardError
+from .grid import maidenhead
 
 MODES = ("bridge", "emulator", "tci", "standby")
 FETCH_BUSY = ("downloading", "checking", "installing", "removing")
@@ -319,6 +320,142 @@ def tailscale_part(state):
 def tailscale_address(value):
     """value when it is an address in 100.64.0.0/10, else ""."""
     return value if isinstance(value, str) and TS_ADDRESS_RE.fullmatch(value) else ""
+
+# GPS and the time server. card-state gives both parts; a state without them
+# is the switched-off form. What is drawn is checked here once more.
+
+NO_GPS = {"switch": False, "answered": False, "sources": [], "best": None, "grid": "",
+          "lat": None, "lon": None, "port": "", "boot_ready": True, "radio_ports": []}
+NO_TIMESERVER = {"switch": False, "tracking": {"synced": False}}
+# The refids the card's own chrony configuration gives its GPS sources (gps.sh
+# chrony-conf): GPS<unit> for gpsd's NMEA shared-memory units, I2C1 and I2C3
+# for the units the I2C feeders write themselves. PPS is apart.
+GPS_REFID_RE = re.compile(r"GPS[0-9]+|I2C[13]")
+SOURCE_STATES = {"fix": "fix", "no-signal": "no signal", "no-data": "no data"}
+QMX_HINT = "set the QMX+ to stream NMEA to USB 2"
+GPS_KIND_WORDS = {"i2c": "I2C", "ublox": "USB",
+                  "qmx": "USB, second port", "chosen": "the chosen port"}
+
+
+def gps_part(state):
+    """The GPS part of the state, whole, with the grid square worked out from
+    the best fix's position. Sources that are not well formed are dropped."""
+    part = state.get("gps")
+    g = {**NO_GPS, **part} if isinstance(part, dict) else dict(NO_GPS)
+    g["switch"] = g["switch"] is True
+    sources = [s for s in (g["sources"] if isinstance(g["sources"], list) else [])
+               if isinstance(s, dict) and isinstance(s.get("label"), str) and s["label"]]
+    g["sources"] = sources
+    g["best"] = g["best"] if isinstance(g["best"], dict) and isinstance(g["best"].get("label"), str) else None
+    g["radio_ports"] = [v for v in (g["radio_ports"] if isinstance(g["radio_ports"], list) else [])
+                        if isinstance(v, str) and v]
+    g["grid"] = maidenhead(g["lat"], g["lon"])
+    return g
+
+
+def timeserver_part(state):
+    part = state.get("timeserver")
+    t = {**NO_TIMESERVER, **part} if isinstance(part, dict) else dict(NO_TIMESERVER)
+    t["switch"] = t["switch"] is True
+    tr = t["tracking"] if isinstance(t["tracking"], dict) else {}
+    t["tracking"] = tr
+    return t
+
+
+def source_state(s):
+    return SOURCE_STATES.get(s.get("state"), "no data")
+
+
+def gps_row(state):
+    """The Main page's GPS row: {"on", "dot", "line", "address"}. dot is
+    running (a fix), waiting (on, no fix) or off. The line is the words after
+    "GPS is On"; gpsd not answering is "no fix yet" like any other lack of a fix."""
+    g = gps_part(state)
+    if not g["switch"]:
+        return {"on": False, "dot": "off", "line": "", "address": ""}
+    best = g["best"]
+    if best and best.get("mode") in (2, 3):
+        parts = ["%dD fix" % best["mode"]]
+        if g["grid"]:
+            parts.append(g["grid"])
+        if isinstance(best.get("sats"), int) and not isinstance(best.get("sats"), bool):
+            parts.append("%d satellite%s" % (best["sats"], "" if best["sats"] == 1 else "s"))
+        parts.append("from " + best["label"])
+        return {"on": True, "dot": "running", "line": " · ".join(parts), "address": ""}
+    if not g["sources"] and g["answered"] is True:
+        line = "no GPS found · see the GPS tab"
+    elif not g["sources"]:
+        line = "no fix yet"
+    else:
+        line = " · ".join(["no fix yet"] + ["%s: %s" % (s["label"], source_state(s)) for s in g["sources"]])
+    return {"on": True, "dot": "waiting", "line": line, "address": ""}
+
+
+def timeserver_row(state):
+    t = timeserver_part(state)
+    if not t["switch"]:
+        return {"on": False, "dot": "off", "line": ""}
+    tr = t["tracking"]
+    if tr.get("synced") is True:
+        refid = tr.get("refid") if isinstance(tr.get("refid"), str) else ""
+        stratum = tr.get("stratum")
+        if refid == "PPS":
+            line = "from GPS (PPS)"
+        elif GPS_REFID_RE.fullmatch(refid):
+            line = "from GPS"
+        elif isinstance(stratum, int) and not isinstance(stratum, bool):
+            line = "synchronised, stratum %d" % stratum
+        else:
+            line = "synchronised"
+        return {"on": True, "dot": "running", "line": line}
+    return {"on": True, "dot": "waiting",
+            "line": "waiting for GPS time; clients are told it is not set yet"}
+
+
+def gps_name(state):
+    """What Pat and the clients call the card: its full name in Tailscale
+    while Tailscale is in force, else the name avahi answers to, else its
+    IPv4 address."""
+    t = tailscale_part(state)
+    if t["in_force"] is True and tailscale_address(t["address"]):
+        return t["dns_name"] or tailscale_address(t["address"])
+    mdns, ip = addresses(state)
+    return mdns or ip
+
+
+def gps_position(g):
+    """"41.12345 N 81.23456 W" for the best fix, else ""."""
+    lat, lon = g["lat"], g["lon"]
+    if not g["grid"]:
+        return ""
+    return "%.5f %s %.5f %s" % (abs(lat), "N" if lat >= 0 else "S", abs(lon), "E" if lon >= 0 else "W")
+
+
+QMX_CAT_RE = re.compile(r"usb-QRP_Labs_QMX.*-if00")
+# The Pi's own serial port (no GPS source) and the I2C feeders' ports.
+NOT_A_GPS_PORT_RE = re.compile(r"serial[0-9]|ttyS[0-9]+|ttyAMA[0-9]+|ttyGPS[0-9]+")
+
+
+def gps_port_choices(state, g):
+    """The ports the GPS port may be chosen from: not a known GPS (a u-blox
+    or the QMX+'s second port), not any radio's saved port (the bridge's, the
+    TCI server's, the bridge's settings file's), not the QMX+'s CAT port and
+    not the hat's. Compared by path and by the device the path leads to:
+    sources are reported by device, and one port has a by-id and a by-path
+    name. The port chosen now stays. The helper checks again."""
+    cfg = state.get("radio") or {}
+    taken = {cfg.get("cat_device"), (state.get("tci") or {}).get("cat_device")} | set(g["radio_ports"])
+    taken |= {s.get("path") for s in g["sources"] if s.get("kind") in ("ublox", "qmx")}
+    taken -= {None, ""}
+
+    def free(p):
+        names = {p["path"]} | ({p["device"]} if isinstance(p.get("device"), str) and p["device"] else set())
+        last = {n.rsplit("/", 1)[-1] for n in names}
+        return not (names & taken) and not any(QMX_CAT_RE.fullmatch(n) or n.startswith("ttySC")
+                                                or NOT_A_GPS_PORT_RE.fullmatch(n) for n in last)
+    return [p for p in state.get("ports", []) if isinstance(p, dict) and isinstance(p.get("path"), str)
+            and p["path"] and (p["path"] == g["port"] or free(p))]
+
 
 
 def ssh_locked_to(state):
@@ -725,6 +862,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         return {"emulator_ready": emulator_ready, "version": read_card_version(version_file), "callsign": CALLSIGN,
                 "copyright_year": COPYRIGHT_YEAR,
                 "tailscale_on": bool(state) and tailscale_part(state)["switch"] is True,
+                "gps_on": bool(state) and gps_part(state)["switch"],
                 "update_on": update_on(state),
                 "ssh_tab": bool(state) and ssh_page_offered(state)}
 
@@ -802,17 +940,22 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         is fixed by this program; nothing of the request is carried over."""
         if request.method in ("GET", "HEAD"):
             # The Tailscale buttons' addresses lead to the Main page while it
-            # is off, and the Update tab's while updates are off.
+            # is off, the Update tab's while updates are off, and the GPS
+            # tab's while GPS is off.
             if request.path.startswith("/tailscale/") and request.path != "/tailscale/switch" \
                     and tailscale_part(g.get("state") or {})["switch"] is not True:
                 return redirect("/", 303)
             if request.path.startswith("/update/") and request.path != "/update/switch" \
                     and not update_on(g.get("state")):
                 return redirect("/", 303)
+            if request.path.startswith("/gps/") and request.path != "/gps/switch" \
+                    and not gps_part(g.get("state") or {})["switch"]:
+                return redirect("/", 303)
             for prefix, page in (("/wifi/", "/wifi"), ("/sound/", "/sound"),
                                  ("/qft8/", "/qft8"), ("/update/switch", "/"), ("/update/", "/update"),
                                  ("/initialize/", "/initialize"),
                                  ("/tailscale/switch", "/"), ("/tailscale/", "/tailscale"),
+                                 ("/gps/switch", "/"), ("/timeserver/switch", "/"), ("/gps/", "/gps"),
                                  ("/bridge-name", "/")):
                 if request.path.startswith(prefix):
                     return redirect(page, 303)
@@ -856,6 +999,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             mode_state=mode_state,
             shown=shown_modes(state, emulator_ready),
             default_login_user=default_login_user(state),
+            gps_row=gps_row(state), ts_row_time=timeserver_row(state), gps_name=gps_name(state),
             ts=ts, ts_row=tailscale_row(ts), ts_bound=bool(tailscale_address(ts["bridge_bind"])),
             up_row=update_row(state.get("update") or {}),
             busy=fetch_busy(state), notice=notice, password=password,
@@ -1579,6 +1723,91 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     # The Sound page: every USB sound device's levels, read from the sound
     # helper each time the page is drawn, and qFT8's own transmit level.
 
+    # The Main page's GPS and Time server switches, and the GPS tab. The tab
+    # and its port choice answer as an unknown address does while GPS is off.
+    # The port choice only names a port: the helper decides whether it may be
+    # a GPS port. These pages grant nobody anything.
+
+    def switched(want, name):
+        if want not in ("on", "off"):
+            return refused("Unknown choice. %s is switched on or off." % name)
+        return None
+
+    @app.post("/gps/switch")
+    def gps_switch():
+        want = request.form.get("to", "")
+        bad = switched(want, "GPS")
+        if bad:
+            return bad
+        both = want == "off" and timeserver_part(g.state)["switch"]
+        result = card.gps(want)
+        if not result.ok:
+            return main_page(notice_for(result), fresh=True)
+        notice = {"kind": "ok", "text": "The time server was switched off too."} if both else None
+        return main_page(notice, fresh=True)
+
+    @app.post("/timeserver/switch")
+    def timeserver_switch():
+        want = request.form.get("to", "")
+        bad = switched(want, "The time server")
+        if bad:
+            return bad
+        also = want == "on" and not gps_part(g.state)["switch"]
+        result = card.gps("timeserver-" + want)
+        if not result.ok:
+            return main_page(notice_for(result), fresh=True)
+        notice = {"kind": "ok", "text": "GPS was switched on too."} if also else None
+        return main_page(notice, fresh=True)
+
+    def gps_page(notice=None, status=200):
+        g_ = gps_part(g.state)
+        best = g_["best"]
+        t = timeserver_part(g.state)
+        tr = t["tracking"]
+        if not t["switch"]:
+            time_line = "time server is off"
+        elif tr.get("synced") is True:
+            time_line = timeserver_row(g.state)["line"]
+            if time_line == "from GPS (PPS)":
+                time_line = "from GPS, with PPS"
+            off = tr.get("offset")
+            if isinstance(off, (int, float)) and not isinstance(off, bool):
+                time_line += " · offset %.6f s" % abs(off)
+        else:
+            time_line = timeserver_row(g.state)["line"]
+        using = None
+        if best:
+            fix = "%dD fix" % best["mode"] if best.get("mode") in (2, 3) else "no fix"
+            using = " · ".join([best["label"], fix] + (
+                [g_["grid"]] if g_["grid"] else []) + ([gps_position(g_)] if gps_position(g_) else []) + (
+                ["%d sat" % best["sats"]] if isinstance(best.get("sats"), int) else []))
+        sources = [{"name": s["label"] + (" · " + GPS_KIND_WORDS[s["kind"]] if s.get("kind") in GPS_KIND_WORDS else ""),
+                    "label": s["label"],
+                    "state": source_state(s), "sats": s.get("sats"),
+                    "qmx_hint": s.get("kind") == "qmx" and s.get("state") == "no-data"}
+                   for s in g_["sources"]]
+        return render_template(
+            "gps.html", tab="gps", head=head_of(g.state), notice=notice, g=g_, using=using,
+            time_line=time_line, sources=sources, qmx_hint=QMX_HINT,
+            choices=gps_port_choices(g.state, g_)), status
+
+    @app.get("/gps")
+    def gps_tab():
+        if not gps_part(g.state)["switch"]:
+            abort(redirect("/", 303))
+        return gps_page()
+
+    @app.post("/gps/port")
+    def gps_port_save():
+        if not gps_part(g.state)["switch"]:
+            abort(redirect("/", 303))
+        port = request.form.get("port", "")
+        if not port or len(port) > 256 or not port.isprintable():
+            return gps_page({"kind": "error", "text": "Choose a port, or none."}, 400)
+        result = card.gps_port(port)
+        fresh_state()
+        return gps_page({"kind": "ok", "text": "Saved."} if result.ok else notice_for(result))
+
     def read_sound():
         """(devices, notice): the devices now, or None and what to say."""
         result = card.sound_list()
@@ -1634,14 +1863,14 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         return sound_page({"kind": "ok", "text": "Saved."} if result.ok else notice_for(result))
 
     # The Initialize page: the TCI server's radio, on every card; and the
-    # emulator's radio and GPS, hidden with the emulator, which talks to one
+    # emulator's radio, hidden with the emulator, which talks to one
     # radio and needs it chosen. The bridge needs no radio settings.
 
     def hidden():
         return message("Not here yet", HIDDEN, 404, tabs=True)
 
     def initialize_page(notice=None, status=200, found=None):
-        """found: {"cat": path, "gps": path} from find-ports, chosen in the
+        """found: {"cat": path} from find-ports, chosen in the
         form instead of the saved ports (nothing is saved)."""
         state = g.state
         radio = state["radio"]
@@ -1664,7 +1893,6 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         # person to choose: no real port is preselected for them.
         found = found or {}
         cat = found.get("cat") or radio.get("cat_device", "")
-        gps = found.get("gps") or radio.get("gps_device", "") or "none"
         tci = tci_part(state)
         tci_models = [m for m in state.get("models", []) if m.get("tci_driver")]
         tci_listed = tci["cat_device"] in {p.get("path") for p in state.get("ports", [])}
@@ -1674,7 +1902,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             tci_port=tci["cat_device"], tci_listed=bool(tci["cat_device"]) and tci_listed,
             tci_on=state["modes"].get("tci") == "active",
             models=models, model=model, ports=ports, bauds=bauds, baud=baud,
-            cat=cat, cat_listed=cat in listed, gps=gps,
+            cat=cat, cat_listed=cat in listed,
             present=[p for p in ports if p.get("present")],
             no_ports=not state.get("ports")), status
 
@@ -1708,9 +1936,9 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         found = {}
         for line in result.out.splitlines():
             role, _, path = line.strip().partition(" ")
-            if role in ("cat", "gps") and path:
+            if role == "cat" and path:
                 found[role] = path.strip()
-        roles = (("cat", "The radio's port"), ("gps", "The GPS's port"))
+        roles = (("cat", "The radio's port"),)
         labels = {p.get("path"): p.get("label") for p in g.state.get("ports", [])}
         said = []
         for role, what in roles:
@@ -1731,9 +1959,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         except ValueError:
             return initialize_page({"kind": "error", "text": "The baud rate must be a whole number."},
                                    400)
-        gps = request.form.get("gps_port", "") or "none"
         result = card.radio_save(request.form.get("model", ""), request.form.get("radio_port", ""),
-                                 baud, gps)
+                                 baud)
         fresh_state()
         if not result.ok:
             return initialize_page(notice_for(result))

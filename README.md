@@ -255,7 +255,7 @@ the top of [`image/build-image.sh`](image/build-image.sh).
 
 From version 1.3 the card updates itself from the latest release. Updates
 are off on a fresh card: switch **Updates** on at the bottom of the Main page
-(the last row, under Tailscale). The **Update** tab then appears, and the
+(the last row). The **Update** tab then appears, and the
 version at the foot of every page links to it. Switched off, the tab is gone
 and the card looks nothing up. The Update tab shows the card's version and
 the latest release. Press **Update to X.Y** and confirm once. The card puts the radio in standby, downloads the release's
@@ -570,6 +570,131 @@ A few things to know:
 - The Digirig Zero hat's radios A and B are not offered to the TCI Server
   yet: their audio is one channel each of the hat's stereo sound card.
 
+## GPS and the time server
+
+The card can read a GPS and use it for three things: its own clock, the
+position that apps ask for, and, if you want, a time server for the
+computers around it. Both are switches on the **Main** page: **GPS** and
+**Time server**. Turning the time server on also turns GPS on, and turning
+GPS off also turns the time server off. While GPS is on, a **GPS** tab shows
+what the card uses, the time, and every source with its state (fix, no
+signal, or no data).
+
+### Which GPS the card finds
+
+The card finds these by itself, and gives nothing else to the GPS program
+(gpsd), so it never opens a port that may belong to a radio:
+
+- **A u-blox USB receiver,** recognised by its USB vendor.
+- **The QMX+'s second USB port** (see below).
+- **A PA1010D** (the Adafruit or Pimoroni board) **on I2C:** bus 3 (GPIO 5
+  and 6, pins 29 and 31) on every card, and bus 1 (pins 3 and 5) only on a
+  card without the Digirig Zero hat. The card serves it to gpsd as the port
+  `/dev/ttyGPS0` (bus 3) or `/dev/ttyGPS1` (bus 1).
+
+The Pi's own serial pins (GPIO 14 and 15) are not a GPS source.
+
+A port of any radio the card is set up with is never used as a GPS source,
+and the QMX+'s CAT port (its first USB port) never is. A GPS on a serial port
+the card cannot recognise can be chosen as **the GPS port** on the GPS tab.
+The page refuses a radio's port there. A recognised GPS, or the chosen port,
+plugged in while GPS is on is used at once, and gpsd lets go of a port as
+soon as it is saved as a radio's port.
+
+### The QMX+
+
+The QMX+ can stream the NMEA of its own GPS to a second USB serial port.
+In its menu, under *System config → GPS & Ser. Ports*, set:
+
+- **USB serial ports:** 2
+- **Stream GPS NMEA:** USB 2
+- **Key from USB DTR:** anything but USB 2. gpsd raises DTR when it opens a
+  port; with this set to USB 2 the QMX+ would transmit.
+- **GPS source:** QMX+ Internal
+
+Then restart the QMX+. The second port answers CAT commands too, so do not
+choose it as a radio's port anywhere.
+
+### Wiring a PA1010D
+
+One way: the Adafruit Mini GPS PA1010D on I2C bus 3, through a 4-wire STEMMA
+QT cable. Picture to solder by: [the PA1010D's STEMMA QT cable on the hat's
+header](docs/screenshots/digirig-zero/hat-gps-wiring.jpg).
+
+- Plug one end of the cable (Adafruit 5384, STEMMA QT / Qwiic) into either
+  of the board's two STEMMA QT sockets. Cut the other end and solder its
+  four wires to the hat's header:
+  - red (3.3 V) to pin 17
+  - black (GND) to pin 30
+  - blue (SDA) to pin 29 (GPIO 5)
+  - yellow (SCL) to pin 31 (GPIO 6)
+- **3.3 V only, never 5 V** (pins 2 and 4). The board pulls SDA and SCL up
+  to its supply.
+- Not pins 3 and 5 (I2C bus 1): on the hat that bus holds the sound chip at
+  0x10, the GPS's own address. Bus 3 is the card's GPS bus.
+
+PPS and I2C need boot settings that are in [docs/pi-setup.md](docs/pi-setup.md);
+the installer sets them. A card updated to this version uses
+them after its next reboot.
+
+### Time
+
+The card's time comes from chrony, which replaces systemd-timesyncd.
+
+- **Time server off:** the card keeps its own time from the internet
+  (`2.debian.pool.ntp.org`) and from GPS.
+- **Time server on:** the card serves GPS time only. Until GPS has a fix, it
+  tells its clients that its time is not set; it never serves its own
+  free-running clock.
+- **A PA1010D on I2C** gives the card its time as well as its position:
+  the card reads the time from each sentence with a fix, so it can set its
+  clock with no internet. Like gpsd, it times each second's sentences from
+  when they start to arrive. That is expected to be close enough for PPS to
+  take over; the module's own delay is still to be measured on the bench.
+- **PPS** (GPIO 4), when wired, makes the time sharper. The card uses a
+  pulse only once its clock is within half a second, from the time of any
+  GPS (USB or I2C) or from the internet. A PA1010D on the STEMMA QT
+  cable plus its PPS wire is expected to be enough for the time server with
+  no internet, once that bench measurement has set its offset.
+
+A computer uses the card by setting its NTP server to `<card name>.local`
+(`link705.local` for a card with its default name). In Access Point mode the
+card also hands out its address as the NTP server by DHCP (option 42). Some
+Linux clients take it from there; Windows, macOS and iOS do not by default,
+so on those set the card as the NTP server by its name or address. The option
+applies from the next time the access point starts. An iPhone or iPad cannot
+be pointed at an NTP server at all. Apps may ask the card's NTP server or
+gpsd themselves (a later qFT8 version, for example). After a card update, the
+new time settings apply after the next reboot.
+
+### Position, Pat and the emulator
+
+gpsd answers on TCP port 2947 and the time server on UDP port 123; the card
+announces both with Avahi. In Pat's config, add:
+
+```json
+"gpsd": {"addr": "link705.local:2947", "enable_http": true}
+```
+
+with your card's name in place of `link705`. The IC-705 emulator reads its
+position from gpsd, for RadioMail. Answering the IC-705's own position
+command is a later step.
+
+### Over Tailscale
+
+gpsd and the time server follow the same rule as the pages: while Tailscale
+is in force, only through Tailscale; otherwise on the Wi-Fi.
+
+### With the qFT8 bridge
+
+qFT8 3.39's `--bridge` has no option to leave one port out, so while GPS is
+on, qFT8 may still list a GPS port. Opening it fails, because gpsd holds it.
+
+### Factory reset
+
+A factory reset turns GPS and the time server off and removes their
+settings.
+
 ## Tested with
 
 - Raspberry Pi Zero 2 W, Raspberry Pi OS Lite (64-bit, Debian 13 "trixie")
@@ -589,12 +714,13 @@ not been tried.
 
 ## Status
 
-**1.3-beta3**, a beta of 1.3. Adds the [TCI Server](#tci-server) and
+**1.3-beta4**, a beta of 1.3. Adds the [TCI Server](#tci-server),
 [updates from the card's Update tab](#updating-a-card), switched on at the
-bottom of the Main page, with a Betas switch on the Update tab. A card on
-1.3-beta1 or 1.3-beta2 updates to it from its Update tab (a card coming from
-1.3-beta1 then shows Updates off until it is switched on again); a card on
-1.2 flashes this image. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its radio A
+bottom of the Main page, with a Betas switch on the Update tab, and
+[GPS and a time server](#gps-and-the-time-server), switched on from the Main page. A card on
+1.3-beta1, 1.3-beta2 or 1.3-beta3 updates to it from its Update tab (a card
+coming from 1.3-beta1 then shows Updates off until it is switched on again);
+a card on 1.2 flashes this image. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its radio A
 (`/dev/ttySC0`) has not been tried with a radio yet. The qFT8 bridge
 appliance is the part that is ready. The
 repository also holds `link705d`, the start of an **Icom IC-705 network

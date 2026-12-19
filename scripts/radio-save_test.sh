@@ -19,6 +19,7 @@ cat > "$tmp/bin/systemctl" <<EOT
 #!/bin/sh
 echo "systemctl \$*" >> "$tmp/calls"
 if [ "\$1" = is-active ]; then cat "$tmp/active.\$2" 2>/dev/null || echo inactive; fi
+[ "\$1" = try-restart ] && [ -e "$tmp/gpsd-fails" ] && exit 1
 exit 0
 EOT
 # sync notes each file it is asked to flush: the order of the writes.
@@ -52,7 +53,7 @@ chmod 0755 "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib" LINK705_SERIAL_DIRS="$serial"
 reset() {
   chmod -R u+rwx "${tmp:?}/root" 2>/dev/null
-  rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}"/active.* "${tmp:?}/probe-sleeps" "${tmp:?}/probe-fails" "${tmp:?}/probe-silent" "${tmp:?}/probe-garbled-first" "${tmp:?}/probe-asked" "${tmp:?}/probe-pid" "${tmp:?}/probe-fd8" "${tmp:?}/radio-busy" "${etc:?}"
+  rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}"/active.* "${tmp:?}/probe-sleeps" "${tmp:?}/probe-fails" "${tmp:?}/probe-silent" "${tmp:?}/probe-garbled-first" "${tmp:?}/probe-asked" "${tmp:?}/probe-pid" "${tmp:?}/probe-fd8" "${tmp:?}/radio-busy" "${tmp:?}/gpsd-fails" "${etc:?}"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; mkdir -p "$etc"
   printf '{\n  "cat_device": "",\n  "username": "u",\n  "allow_tx": false\n}\n' > "$etc/config.json"
   chmod 0640 "$etc/config.json"
@@ -62,18 +63,18 @@ reset() {
 }
 calls() { grep -E '^(systemctl|benchprobe|mount)' "$tmp/calls" | tr '\n' '|'; }
 run() { bash "$script" "$@" >"$tmp/out" 2>"$tmp/err"; }
-radio="$serial/usb-radio"; gps="$serial/usb-gps"
+radio="$serial/usb-radio"; gps="$serial/usb-gps"  # gps: a port the old page offered; no longer an argument
 
 reset
-run tx500mp "$radio" 9600 "$gps" || fail "save: exit $?: $(cat "$tmp/err")"
+run tx500mp "$radio" 9600 || fail "save: exit $?: $(cat "$tmp/err")"
 [ "$(cat "$tmp/out")" = answered ] || fail "save: printed $(cat "$tmp/out")"
-python3 - "$etc/config.json" "$radio" "$gps" <<'EOT' || fail "save: config.json is wrong"
+python3 - "$etc/config.json" "$radio" <<'EOT' || fail "save: config.json is wrong"
 import json, sys
 c = json.load(open(sys.argv[1]))
 assert c["radio_model"] == "tx500mp", c
 assert c["cat_device"] == sys.argv[2], c
 assert c["cat_baud"] == 9600 and isinstance(c["cat_baud"], int), c
-assert c["gps_device"] == sys.argv[3], c
+assert "gps_device" not in c, c
 assert c["audio_device"] == "hw:CARD=Device,DEV=0", c
 assert c["username"] == "u" and c["allow_tx"] is False, c
 EOT
@@ -100,7 +101,7 @@ ok "the bridge's settings file is written first, then config.json, then radio-ch
 
 reset
 rm "$etc/qft8-bridge.env"
-run tx500mp "$radio" 9600 "$gps" || fail "no settings file: exit $?: $(cat "$tmp/err")"
+run tx500mp "$radio" 9600 || fail "no settings file: exit $?: $(cat "$tmp/err")"
 [ "$(cat "$etc/qft8-bridge.env")" = "QFT8_CAT_DEVICE=$radio
 QFT8_CAT_BAUD=9600
 QFT8_RX_COMMAND=RX;
@@ -113,7 +114,7 @@ ok "a settings file that does not exist yet is made with the six keys and the ca
 
 reset
 printf 'QFT8_CAPTURE_LEVEL=60%%\nQFT8_CAPTURE_CONTROL=Old\n' > "$etc/qft8-bridge.env"
-run tx500mp "$radio" 9600 "$gps" || fail "capture level kept: exit $?: $(cat "$tmp/err")"
+run tx500mp "$radio" 9600 || fail "capture level kept: exit $?: $(cat "$tmp/err")"
 grep -qxF 'QFT8_CAPTURE_LEVEL=60%' "$etc/qft8-bridge.env" || fail "capture level kept: changed: $(cat "$etc/qft8-bridge.env")"
 [ "$(grep -c '^QFT8_CAPTURE_LEVEL=' "$etc/qft8-bridge.env")" -eq 1 ] || fail "capture level kept: repeated: $(cat "$etc/qft8-bridge.env")"
 grep -qxF 'QFT8_CAPTURE_CONTROL=Mic' "$etc/qft8-bridge.env" || fail "capture level kept: the capture control not written from the model: $(cat "$etc/qft8-bridge.env")"
@@ -122,7 +123,7 @@ ok "QFT8_CAPTURE_CONTROL is written from the model at every save; a QFT8_CAPTURE
 
 reset
 grep -v '^CAPTURE_' "$repo/deploy/radios/tx500mp.model" > "$root/usr/local/share/link705/radios/tx500mp.model"
-run tx500mp "$radio" 9600 "$gps"; rc=$?
+run tx500mp "$radio" 9600; rc=$?
 cp "$repo/deploy/radios/tx500mp.model" "$root/usr/local/share/link705/radios/"
 [ "$rc" -eq 0 ] || fail "model without capture: exit $rc: $(cat "$tmp/err")"
 [ "$(cat "$tmp/out")" = answered ] || fail "model without capture: printed $(cat "$tmp/out")"
@@ -132,7 +133,7 @@ ok "a model file without CAPTURE_CONTROL writes neither capture key, and the sav
 
 reset
 printf '# QFT8_CAT_BAUD=19200\nQFT8_SPEAKER_LEVEL=85%%\n' > "$etc/qft8-bridge.env"
-run tx500mp "$radio" 9600 "$gps" || fail "commented key: exit $?: $(cat "$tmp/err")"
+run tx500mp "$radio" 9600 || fail "commented key: exit $?: $(cat "$tmp/err")"
 grep -qxF '# QFT8_CAT_BAUD=19200' "$etc/qft8-bridge.env" || fail "commented key: the comment changed: $(cat "$etc/qft8-bridge.env")"
 grep -qxF 'QFT8_CAT_BAUD=9600' "$etc/qft8-bridge.env" || fail "commented key: no QFT8_CAT_BAUD line added: $(cat "$etc/qft8-bridge.env")"
 [ "$(grep -c 'QFT8_CAT_BAUD=' "$etc/qft8-bridge.env")" -eq 2 ] || fail "commented key: $(cat "$etc/qft8-bridge.env")"
@@ -140,50 +141,69 @@ ok "a commented '# QFT8_CAT_BAUD=' line stays as it is; the key is added below"
 
 reset
 : > "$tmp/probe-silent"
-run tx500mp "$radio" 9600 "$gps" || fail "no answer: exit $?"
+run tx500mp "$radio" 9600 || fail "no answer: exit $?"
 [ "$(cat "$tmp/out")" = no-answer ] || fail "no answer: printed $(cat "$tmp/out")"
 grep -q "\"cat_device\": \"$radio\"" "$etc/config.json" || fail "no answer: not saved"
 [ "$(cat "$etc/radio-check")" = no-answer ] || fail "no answer: radio-check holds $(cat "$etc/radio-check")"
 reset; : > "$tmp/probe-fails"
-run tx500mp "$radio" 9600 "$gps" || fail "probe fails: exit $?"
+run tx500mp "$radio" 9600 || fail "probe fails: exit $?"
 [ "$(cat "$tmp/out")" = no-answer ] || fail "probe fails: printed $(cat "$tmp/out")"
 ok "no answer, and a failing benchprobe, still save"
 
 probes() { grep -c '^benchprobe' "$tmp/calls"; }
 reset; : > "$tmp/probe-garbled-first"
-run tx500mp "$radio" 9600 "$gps" || fail "garbled first: exit $?"
+run tx500mp "$radio" 9600 || fail "garbled first: exit $?"
 [ "$(cat "$tmp/out")" = answered ] || fail "garbled first: printed $(cat "$tmp/out")"
 [ "$(probes)" -eq 2 ] || fail "garbled first: benchprobe called $(probes) times"
 [ "$(cat "$etc/radio-check")" = answered ] || fail "garbled first: radio-check holds $(cat "$etc/radio-check")"
 reset; : > "$tmp/probe-silent"
-run tx500mp "$radio" 9600 "$gps" || fail "never answers: exit $?"
+run tx500mp "$radio" 9600 || fail "never answers: exit $?"
 [ "$(cat "$tmp/out")" = no-answer ] || fail "never answers: printed $(cat "$tmp/out")"
 [ "$(probes)" -eq 2 ] || fail "never answers: benchprobe called $(probes) times"
 reset; : > "$tmp/probe-fails"
-run tx500mp "$radio" 9600 "$gps" || fail "fails twice: exit $?"
+run tx500mp "$radio" 9600 || fail "fails twice: exit $?"
 [ "$(probes)" -eq 2 ] || fail "fails twice: benchprobe called $(probes) times"
 reset
-run tx500mp "$radio" 9600 "$gps" || fail "answers at once: exit $?"
+run tx500mp "$radio" 9600 || fail "answers at once: exit $?"
 [ "$(probes)" -eq 1 ] || fail "answers at once: benchprobe called $(probes) times"
 ok "the radio is asked a second time only when the first answer is wrong: II; then ID019; is answered (two asks), silence twice is no-answer (two asks), a right first answer is one ask"
 
 reset qft8-bridge
-run tx500mp "$radio" 9600 "$gps" || fail "running: exit $?"
-want="systemctl is-active qft8-bridge|systemctl is-active link705d|systemctl stop qft8-bridge|benchprobe cat -port $radio -baud 9600 -cmd ID;|mount -o remount,rw /|mount -o remount,ro /|systemctl start qft8-bridge|"
+run tx500mp "$radio" 9600 || fail "running: exit $?"
+want="systemctl is-active qft8-bridge|systemctl is-active link705d|systemctl stop qft8-bridge|benchprobe cat -port $radio -baud 9600 -cmd ID;|mount -o remount,rw /|mount -o remount,ro /|systemctl try-restart link705-gpsd|systemctl start qft8-bridge|"
 [ "$(calls)" = "$want" ] || fail "running: calls were: $(calls)"
 reset
-run tx500mp "$radio" 9600 "$gps" || fail "idle: exit $?"
+run tx500mp "$radio" 9600 || fail "idle: exit $?"
 grep -qE 'systemctl (stop|start)' "$tmp/calls" && fail "idle: stopped or started something: $(calls)"
 reset link705d
-run tx500mp "$radio" 9600 "$gps" || fail "emulator: exit $?"
+run tx500mp "$radio" 9600 || fail "emulator: exit $?"
 grep -qx 'systemctl stop link705d' "$tmp/calls" && grep -qx 'systemctl start link705d' "$tmp/calls" || fail "emulator: $(calls)"
 grep -E 'systemctl (stop|start)' "$tmp/calls" | grep -q 'qft8-bridge' && fail "emulator: touched the bridge"
-ok "order with the bridge running: stop, probe, start; nothing running: no stop, no start; link705d too"
+ok "order with the bridge running: stop, probe, save, gpsd restarted if running, start; nothing running: no stop, no start; link705d too"
+
+# gpsd lets go of a port that is now the radio's: try-restart (only if it
+# runs), after the card is read-only again and before the mode starts. Its
+# failure does not fail the save.
+reset
+run tx500mp "$radio" 9600 || fail "gpsd: exit $?"
+[ "$(grep -c -x 'systemctl try-restart link705-gpsd' "$tmp/calls")" -eq 1 ] || fail "gpsd: not try-restarted once: $(calls)"
+w=$(grep -n 'remount,ro' "$tmp/calls" | cut -d: -f1); r=$(grep -n 'try-restart' "$tmp/calls" | cut -d: -f1)
+[ "$r" -gt "$w" ] || fail "gpsd: restarted before the card was read-only: $(calls)"
+reset qft8-bridge; : > "$tmp/gpsd-fails"
+run tx500mp "$radio" 9600 || fail "gpsd fails: the save failed: exit $?: $(cat "$tmp/err")"
+[ "$(cat "$tmp/out")" = answered ] || fail "gpsd fails: printed $(cat "$tmp/out")"
+grep -qF "\"cat_device\": \"$radio\"" "$etc/config.json" || fail "gpsd fails: not saved"
+grep -qx 'systemctl start qft8-bridge' "$tmp/calls" || fail "gpsd fails: bridge not started again"
+grep -q gpsd "$tmp/err" || fail "gpsd fails: nothing said"
+ok "gpsd_released_after_save: try-restart link705-gpsd after the save, before the mode starts; its failure is said, not fatal"
 
 reset
-run tx500mp "$radio" 9600 none || fail "gps none: exit $?"
-grep -q '"gps_device": ""' "$etc/config.json" || fail "gps none: $(cat "$etc/config.json")"
-ok "gps none writes an empty gps_device"
+printf '{\n  "cat_device": "",\n  "gps_device": "%s",\n  "username": "u"\n}\n' "$gps" > "$etc/config.json"
+run tx500mp "$radio" 9600 || fail "old gps_device: exit $?"
+grep -q gps_device "$etc/config.json" && fail "old gps_device: still there: $(cat "$etc/config.json")"
+grep -qF "\"cat_device\": \"$radio\"" "$etc/config.json" || fail "old gps_device: cat_device not saved"
+grep -qF '"username": "u"' "$etc/config.json" || fail "old gps_device: another key lost"
+ok "an old gps_device in config.json is dropped (the GPS port is in gps.env since 1.3)"
 
 refuse() { # refuse <label> <args...>
   local label=$1; shift
@@ -191,39 +211,38 @@ refuse() { # refuse <label> <args...>
   run "$@"; local rc=$?
   [ "$rc" -eq 2 ] || fail "$label: exit $rc"
   [ -s "$tmp/err" ] || fail "$label: no message"
-  grep -qE 'systemctl (stop|start)|benchprobe|mount' "$tmp/calls" && fail "$label: stopped or opened something: $(calls)"
+  grep -qE 'systemctl (stop|start|try-restart)|benchprobe|mount' "$tmp/calls" && fail "$label: stopped or opened something: $(calls)"
   grep -q cat_baud "$etc/config.json" && fail "$label: config.json was written"
   [ ! -e "$etc/radio-check" ] || fail "$label: radio-check was written"
 }
-refuse "unlisted port" tx500mp /dev/ttyUSB0 9600 none
-refuse "port outside the directory" tx500mp "$serial/../serial/usb-radio" 9600 none
-refuse "missing entry" tx500mp "$serial/usb-missing" 9600 none
-refuse "same port twice" tx500mp "$radio" 9600 "$radio"
-refuse "baud 1200" tx500mp "$radio" 1200 none
-refuse "baud not a number" tx500mp "$radio" 96x none
-refuse "model nosuch" nosuch "$radio" 9600 none
-refuse "model ../x" ../x "$radio" 9600 none
-refuse "three arguments" tx500mp "$radio" 9600
-refuse "unlisted gps" tx500mp "$radio" 9600 /dev/ttyS0
-refuse "newline in a port" tx500mp "$radio" 9600 $'/dev/x\n'
+refuse "unlisted port" tx500mp /dev/ttyUSB0 9600
+refuse "port outside the directory" tx500mp "$serial/../serial/usb-radio" 9600
+refuse "missing entry" tx500mp "$serial/usb-missing" 9600
+refuse "baud 1200" tx500mp "$radio" 1200
+refuse "baud not a number" tx500mp "$radio" 96x
+refuse "model nosuch" nosuch "$radio" 9600
+refuse "model ../x" ../x "$radio" 9600
+refuse "two arguments" tx500mp "$radio"
+refuse "four arguments" tx500mp "$radio" 9600 "$gps"
+refuse "four arguments, none" tx500mp "$radio" 9600 none
+refuse "newline in a port" tx500mp $'/dev/x\n' 9600
 ok "refused with exit 2, nothing written, stopped or opened"
 
 for bad in "$serial/usb radio" "$serial/usb'radio" "$serial/usb\"radio" "$serial/usb\$radio" "$serial/usb\\radio"; do
   : > "$bad"
-  refuse "unsafe characters: $bad" tx500mp "$bad" 9600 none
-  refuse "unsafe characters in gps: $bad" tx500mp "$radio" 9600 "$bad"
+  refuse "unsafe characters: $bad" tx500mp "$bad" 9600
   rm -f "$bad"
 done
 reset qft8-bridge
 printf '{"cat_device": "/dev/it has space", "username": "u"}\n' > "$etc/config.json"
-run tx500mp "/dev/it has space" 9600 none; [ $? -eq 2 ] || fail "saved unsafe port was accepted"
+run tx500mp "/dev/it has space" 9600; [ $? -eq 2 ] || fail "saved unsafe port was accepted"
 ok "ports with a space, quote, dollar or backslash are refused, also when already saved"
 
 reset qft8-bridge
-printf '{"cat_device": null, "gps_device": null, "username": "u"}\n' > "$etc/config.json"
-run tx500mp None 9600 none; [ $? -eq 2 ] || fail "a null saved port made 'None' acceptable"
+printf '{"cat_device": null, "username": "u"}\n' > "$etc/config.json"
+run tx500mp None 9600; [ $? -eq 2 ] || fail "a null saved port made 'None' acceptable"
 printf '{"cat_device": 7, "username": "u"}\n' > "$etc/config.json"
-run tx500mp 7 9600 none; [ $? -eq 2 ] || fail "a number saved as port made '7' acceptable"
+run tx500mp 7 9600; [ $? -eq 2 ] || fail "a number saved as port made '7' acceptable"
 ok "a null or non-string saved port does not count"
 
 if [ "$(id -u)" -eq 0 ]; then
@@ -232,7 +251,7 @@ else
   reset qft8-bridge
   # A run directory that exists (the radio lock is in it) but takes no new files.
   mkdir -p "$tmp/run"; : > "$tmp/run/radio.lock"; chmod 0555 "$tmp/run"
-  run tx500mp "$radio" 9600 "$gps"; rc=$?
+  run tx500mp "$radio" 9600; rc=$?
   chmod 0755 "$tmp/run"
   [ "$rc" -eq 1 ] || fail "no run dir: exit $rc"
   grep -q 'radio check' "$tmp/err" || fail "no run dir: message: $(cat "$tmp/err")"
@@ -245,19 +264,19 @@ else
 fi
 
 reset
-run tx500mp "$radio" 9600 "$gps" || fail "probe file: exit $?"
+run tx500mp "$radio" 9600 || fail "probe file: exit $?"
 [ -z "$(ls "$tmp/run" | grep -v -e card -e radio.lock)" ] || fail "probe file left in the run directory: $(ls "$tmp/run")"
 ok "the probe's file is removed"
 
 reset qft8-bridge
-printf '{"cat_device": "/dev/gone", "gps_device": "/dev/gone-gps", "username": "u"}\n' > "$etc/config.json"
-run tx500mp /dev/gone 9600 /dev/gone-gps || fail "saved port: exit $?: $(cat "$tmp/err")"
+printf '{"cat_device": "/dev/gone", "username": "u"}\n' > "$etc/config.json"
+run tx500mp /dev/gone 9600 || fail "saved port: exit $?: $(cat "$tmp/err")"
 grep -q '"cat_device": "/dev/gone"' "$etc/config.json" || fail "saved port: not saved"
 ok "a saved port that is unplugged is accepted"
 
 reset qft8-bridge
 chmod 0555 "$etc"
-run tx500mp "$radio" 9600 "$gps"; rc=$?
+run tx500mp "$radio" 9600; rc=$?
 chmod 0755 "$etc"
 [ "$rc" -eq 1 ] || fail "failed write: exit $rc"
 grep -q '"username": "u"' "$etc/config.json" && ! grep -q cat_baud "$etc/config.json" || fail "failed write: config.json changed"
@@ -266,7 +285,7 @@ grep -qx 'systemctl start qft8-bridge' "$tmp/calls" || fail "failed write: bridg
 ok "a failed write: exit 1, old config.json intact, bridge started again, card read-only"
 
 reset qft8-bridge; : > "$tmp/probe-sleeps"
-bash "$script" tx500mp "$radio" 9600 "$gps" >"$tmp/out" 2>"$tmp/err" &
+bash "$script" tx500mp "$radio" 9600 >"$tmp/out" 2>"$tmp/err" &
 bp=$!
 for _ in $(seq 50); do [ -s "$tmp/probe-pid" ] && break; sleep 0.2; done
 [ -s "$tmp/probe-pid" ] || fail "TERM: benchprobe never started"
@@ -279,13 +298,13 @@ grep -q cat_baud "$etc/config.json" && fail "TERM: config.json written"
 ok "TERM during benchprobe: probe ended, bridge started again once, card read-only"
 
 reset qft8-bridge
-run tx500mp "$radio" 9600 "$gps" || fail "lock: exit $?"
+run tx500mp "$radio" 9600 || fail "lock: exit $?"
 grep -qx 'flock -n 8' "$tmp/calls" || fail "lock: not taken: $(cat "$tmp/calls")"
 [ "$(cat "$tmp/probe-fd8")" = open ] || fail "lock: benchprobe does not hold the lock descriptor"
 ok "the radio lock is taken, and benchprobe keeps it while it lives"
 
 reset qft8-bridge; : > "$tmp/radio-busy"
-run tx500mp "$radio" 9600 "$gps"; rc=$?
+run tx500mp "$radio" 9600; rc=$?
 [ "$rc" -eq 1 ] || fail "busy: exit $rc"
 grep -q 'radio-save: another action is in progress; try again in a moment' "$tmp/err" || fail "busy: message: $(cat "$tmp/err")"
 grep -qE '^(systemctl|mount|benchprobe)' "$tmp/calls" && fail "busy: did something: $(cat "$tmp/calls")"
@@ -295,7 +314,7 @@ grep -q cat_baud "$etc/config.json" && fail "busy: config.json was written"
 ok "radio busy: exit 1, 'another action is in progress', nothing stopped, probed, opened or written"
 
 reset qft8-bridge; : > "$tmp/radio-busy"
-run tx500mp /dev/ttyUSB0 9600 none; [ $? -eq 2 ] || fail "busy, bad port: not exit 2"
-run tx500mp "$radio" 1200 none; [ $? -eq 2 ] || fail "busy, bad baud: not exit 2"
-run nosuch "$radio" 9600 none; [ $? -eq 2 ] || fail "busy, bad model: not exit 2"
+run tx500mp /dev/ttyUSB0 9600; [ $? -eq 2 ] || fail "busy, bad port: not exit 2"
+run tx500mp "$radio" 1200; [ $? -eq 2 ] || fail "busy, bad baud: not exit 2"
+run nosuch "$radio" 9600; [ $? -eq 2 ] || fail "busy, bad model: not exit 2"
 ok "radio busy and bad input: still exit 2"

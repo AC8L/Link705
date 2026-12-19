@@ -23,10 +23,10 @@ def rows(text):
     return re.findall(r'<tr class="mode" id="([a-z]+)"', text)
 
 
-def test_the_updates_row_is_the_last_under_tailscale(client, make_client, card):
-    assert rows(page(client.get("/"))) == ["bridge", "tci", "tailscale", "updates"]
+def test_the_updates_row_is_the_last_under_gps_and_the_time_server(client, make_client, card):
+    assert rows(page(client.get("/"))) == ["bridge", "tci", "tailscale", "gps", "timeserver", "updates"]
     assert rows(page(make_client(emulator_ready=True).get("/"))) == [
-        "bridge", "tci", "emulator", "tailscale", "updates"]
+        "bridge", "tci", "emulator", "tailscale", "gps", "timeserver", "updates"]
 
 
 def test_on_the_row_says_so_and_links_the_update_page(client, card):

@@ -116,7 +116,26 @@
   </td>
   {{ toggle("/tailscale/switch", "to", "off" if ts_on else "on", ts_on, false) }}
 </tr>
-{# Updates: always the last row, under Tailscale. While it is on, the Update
+{# GPS and the Time server: rows like Tailscale's, switched on their own. #}
+<tr class="mode" id="gps">
+  <td class="status {{ gps_row.dot }}"></td>
+  <td>
+    <div class="name">GPS</div>
+    <div class="state {{ 'on' if gps_row.on else 'off' }}">GPS is {{ 'On' if gps_row.on else 'Off' }}{% if gps_row.line %}<span class="more"> · {{ gps_row.line }}</span>{% endif %}</div>
+    <div class="hint">for Pat (Winlink){% if emulator_ready %} and the IC-705 Emulator{% endif %}{% if gps_name %} · in Pat, gpsd {{ gps_name }}:2947{% endif %}</div>
+  </td>
+  {{ toggle("/gps/switch", "to", "off" if gps_row.on else "on", gps_row.on, false) }}
+</tr>
+<tr class="mode" id="timeserver">
+  <td class="status {{ ts_row_time.dot }}"></td>
+  <td>
+    <div class="name">Time server</div>
+    <div class="state {{ 'on' if ts_row_time.on else 'off' }}">Time server is {{ 'On' if ts_row_time.on else 'Off' }}{% if ts_row_time.line %}<span class="more"> · {{ ts_row_time.line }}</span>{% endif %}</div>
+    <div class="hint">for computers on the card's network{% if gps_name %} · their NTP server: {{ gps_name }}{% endif %}</div>
+  </td>
+  {{ toggle("/timeserver/switch", "to", "off" if ts_row_time.on else "on", ts_row_time.on, false) }}
+</tr>
+{# Updates: always the last row. While it is on, the Update
    tab is there and the card can update itself from the Link705 release page;
    off (a fresh card, a factory reset) hides the tab. #}
 {% set up_on, up_more = up_row %}

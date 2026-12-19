@@ -83,10 +83,14 @@ AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 # at all (its lock is written at the join only, by the watcher). Tailscale is
 # not removed from the pages, so the removal unit of an earlier build
 # (OLD_UNITS) is taken away; the live part's daemon-reload tells systemd.
+# The GPS's three units (gpsd, one feeder per I2C bus, the hot-plug handler)
+# are installed and none is enabled or started here: the GPS and Time server
+# switches (the gps helper) do that. chrony is Debian's own unit and stays as
+# Debian enables it; Debian's gpsd units are masked (the system part).
 # The card's update (link705-update) is installed but not enabled: the Update
 # page starts it. Its resume (link705-update-resume) is enabled: at boot it
 # finishes an update that was cut short, and does nothing otherwise.
-UNITS="qft8-bridge link705d link705-tci link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume"
+UNITS="qft8-bridge link705d link705-tci link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-gpsd link705-gps-i2c@ link705-gps-hotplug@"
 OLD_UNITS="link705-tailscale-remove"
 ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults link705-update-resume"
 
@@ -96,7 +100,9 @@ ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults 
 # fetches qFT8, nftables (nft) holds the card's packet filter once it
 # has joined Tailscale (without nft no join is made), and libhamlib-utils is
 # rigctld and rigctl, the TCI server's way to a radio other than the TX-500MP.
-PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon nftables libhamlib-utils"
+# gpsd, chrony and pps-tools are the GPS and the time server; chrony replaces
+# systemd-timesyncd (apt removes it with -y).
+PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon nftables libhamlib-utils gpsd chrony pps-tools"
 SOUND_PACKAGES="pipewire-audio pulseaudio-utils"
 
 usage() { echo "install-card: usage: install-card.sh [--root DIR] [--files-only | --no-live]" >&2; exit 2; }
@@ -154,6 +160,13 @@ sudo_rule="$R/etc/sudoers.d/link705-web"
 sudo_pending="$sudo_rule.unchecked"
 tmpfiles="$R/etc/tmpfiles.d/link705.conf"
 udev_rule="$R/etc/udev/rules.d/90-link705-sound-defaults.rules"
+gps_udev_rule="$R/etc/udev/rules.d/90-link705-gps.rules"
+gpsd_udev_override="$R/etc/udev/rules.d/60-gpsd.rules"
+chrony_conf="$R/etc/chrony/chrony.conf"
+boot_dir="$R/boot/firmware"
+boot_mount=''; [ -n "$R" ] || boot_mount=${LINK705_BOOT:-$boot_dir}
+gps_env="$R/etc/link705/gps.env"
+GPS_MASKED="gpsd.service gpsd.socket gpsdctl@.service"
 # The sound devices whose levels the owner saved on the Sound page; the
 # card's default levels (bridge-levels) leave them alone.
 sound_saved="$R/etc/link705/sound-saved"
@@ -168,7 +181,7 @@ cloud_dir="$R/etc/cloud"
 cloud_off="$cloud_dir/cloud-init.disabled"
 
 tmpd=$(mktemp -d)
-held=no; finished=no
+held=no; finished=no; boot_reopen=no; boot_skip=no
 # finish: runs once, on every way out (also when killed): remove the scratch
 # directory and release the hold on the card. A close that fails is said
 # loudly and makes the exit non-zero.
@@ -178,6 +191,12 @@ finish() {
   [ "$finished" = no ] || return 0
   finished=yes
   rm -rf "$tmpd"
+  # The boot partition opened for the GPS settings is closed again, also after
+  # a failed write.
+  if [ "$boot_reopen" = yes ]; then
+    boot_reopen=no
+    mount -o remount,ro "$boot_mount" || echo "install-card: $boot_mount could not be made read-only again (the next boot puts that right)" >&2
+  fi
   if [ "$held" = yes ]; then
     held=no
     if card_close; then
@@ -315,6 +334,23 @@ files_part() {
     if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; echo "removed $f"; fi
   done
   put "$src/deploy/link705-sound-defaults.rules" "$udev_rule" 644
+  # The GPS: the card's own udev rule, and an empty 60-gpsd.rules over Debian's
+  # (it hands every USB serial port to gpsd); /etc/default/gpsd; the files
+  # that gps on and gps timeserver-on copy from $share; i2c-dev at boot.
+  put "$src/deploy/link705-gps.rules" "$gps_udev_rule" 644
+  put "$src/deploy/gpsd-no-hotplug.rules" "$gpsd_udev_override" 644
+  put "$src/deploy/gpsd.default" "$R/etc/default/gpsd" 644
+  for name in avahi-gpsd.service avahi-ntp.service nm-dnsmasq-ntp.conf; do
+    put "$src/deploy/$name" "$share/$name" 644
+  done
+  put "$src/deploy/modules-i2c.conf" "$R/etc/modules-load.d/link705-i2c.conf" 644
+  # chrony: ours replaces Debian's, which is kept once as .link705-orig.
+  if [ -f "$chrony_conf" ] && ! cmp -s "$src/deploy/chrony.conf" "$chrony_conf" && [ ! -e "$chrony_conf.link705-orig" ]; then
+    cp -p "$chrony_conf" "$chrony_conf.link705-orig"
+    echo "kept $chrony_conf as $chrony_conf.link705-orig"
+  fi
+  put "$src/deploy/chrony.conf" "$chrony_conf" 644
+  put "$src/deploy/chrony-link705.conf" "$R/etc/systemd/system/chrony.service.d/link705.conf" 644
   # Digirig Zero's own mixer service (on a card set up with Digirig's
   # software) would put Digirig's levels back at every boot: it is skipped.
   dir "$R/etc/systemd/system/digirig-zero-mixer.service.d" 755
@@ -350,6 +386,35 @@ files_part() {
   else
     install -m 644 "$src/deploy/tci.env.example" "$tci_env"
     echo "made $tci_env from the example"
+  fi
+
+  # The GPS port of an earlier version (config.json's gps_device, the old
+  # Initialize GPS field): carried over once, into gps.env, which the gps
+  # helper reads, and only when the gps helper says it may be the GPS port
+  # (port-ok: a listed by-id port that is none of the radios' CAT ports). The
+  # old field only compared names, so it may hold a radio's port. Nothing is
+  # done if gps.env exists, the value is empty or not a string, or config.json
+  # cannot be read.
+  if [ ! -e "$gps_env" ] && [ ! -L "$gps_env" ] && [ -f "$config" ]; then
+    gps_old=$(python3 -c 'import json, sys
+v = json.load(open(sys.argv[1])).get("gps_device", "")
+print(v if isinstance(v, str) and "\n" not in v and "\r" not in v else "")' "$config" 2>/dev/null || true)
+    if [ -n "$gps_old" ]; then
+      gps_why=''; gps_env_cmd=(env LINK705_ROOT="$R" LINK705_LIB="$lib" LINK705_RUN="$run" bash "$lib/gps")
+      if "${gps_env_cmd[@]}" known "$gps_old" </dev/null >/dev/null 2>&1; then
+        gps_why="the card finds that GPS by itself"
+      elif "${gps_env_cmd[@]}" port-ok "$gps_old" </dev/null >/dev/null 2>&1; then
+        printf 'GPS_PORT=%s\n' "$gps_old" | (. "$src/deploy/helpers/card-lib.sh"; write_atomic "$gps_env" 0644) ||
+          gps_why="$gps_env could not be written"
+      else
+        gps_why="it is a radio's port, or not a serial port the card lists"
+      fi
+      if [ -z "$gps_why" ]; then
+        echo "made $gps_env from config.json's gps_device: $gps_old"
+      else
+        echo "the old GPS port ($gps_old) was not carried over: $gps_why; choose the GPS port again on the GPS tab if it is needed"
+      fi
+    fi
   fi
 
   # The sound devices the owner saved: made once and then kept. Fresh (and in
@@ -439,6 +504,49 @@ files_part() {
       echo
     } >&2
   fi
+  # The GPS's boot settings (config.txt: PPS and I2C bus 3; cmdline.txt is not
+  # the GPS's and is left alone), written as fstab is: the
+  # text comes from gps-boot, the original is kept once, the new file is
+  # written beside the old and moved over it only when it differs. A file that
+  # gps-boot refuses or prints nothing for is left alone, said loudly. The boot
+  # partition is read-only on a card set up earlier: it is opened for the
+  # step and closed again.
+  boot_file() {
+    local verb=$1 f="$boot_dir/$2" t="$tmpd/boot.$2"
+    [ "$boot_skip" = no ] || return 0
+    [ -f "$f" ] || { echo "no $f: its GPS settings were not made"; return 0; }
+    if bash "$lib/gps-boot" "$verb" "$f" > "$t" 2> "$t.err" && [ -s "$t" ]; then
+      if cmp -s "$t" "$f"; then
+        echo "kept $f: already set up for the GPS"
+      else
+        [ -e "$f.link705-orig" ] || cp -p "$f" "$f.link705-orig"
+        install -m "$(mode_of "$f")" "$t" "$f.link705-new"
+        sync
+        mv "$f.link705-new" "$f"
+        echo "set up $f for the GPS (the original is $f.link705-orig)"
+      fi
+    else
+      {
+        echo
+        echo "!!! WARNING: $f was NOT changed: gps-boot refused it or gave nothing:"
+        sed 's/^/!!!   /' "$t.err"
+        echo "!!! The GPS's PPS and I2C bus 3 need that file; the rest is installed."
+        echo
+      } >&2
+    fi
+  }
+  if [ -n "$boot_mount" ] && [ -d "$boot_dir" ] && opts=$(findmnt -no OPTIONS "$boot_mount" 2>/dev/null) && [ -n "$opts" ]; then
+    case ",$opts," in
+      *,ro,*) if mount -o remount,rw "$boot_mount"; then boot_reopen=yes
+              else echo "install-card: $boot_mount could not be made writable; its GPS settings were not made" >&2; boot_skip=yes; fi ;;
+    esac
+  fi
+  boot_file config config.txt
+  if [ "$boot_reopen" = yes ]; then
+    boot_reopen=no
+    mount -o remount,ro "$boot_mount" || echo "install-card: $boot_mount could not be made read-only again (the next boot puts that right)" >&2
+  fi
+
   # mount prints a hint at every boot when fstab is newer than the moment
   # systemd started, and on a card with no clock chip that moment is the time
   # in this file. Bring it up to date on every run, so a card that shows the
@@ -522,7 +630,10 @@ system_part() {
   if [ -n "$missing" ]; then
     apt-get update
     # shellcheck disable=SC2086
-    DEBIAN_FRONTEND=noninteractive apt-get install -y $missing
+    # A conffile question (chrony.conf is ours before chrony is installed)
+    # would stop an unattended install: the file as it is on the card stays.
+    DEBIAN_FRONTEND=noninteractive UCF_FORCE_CONFFOLD=1 apt-get install -y \
+      -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold $missing
   else
     echo "packages: all installed"
   fi
@@ -570,7 +681,7 @@ system_part() {
   chown -R root:root "$lib" "$share" "$R/opt/link705" "$R/var/lib/link705"
   chown root:root "$R/usr/local/sbin/remount" "$sudo_rule" "$tmpfiles"
   for u in $UNITS; do chown root:root "$R/etc/systemd/system/$u.service"; done
-  chown root:root "$udev_rule"
+  chown root:root "$udev_rule" "$gps_udev_rule" "$gpsd_udev_override"
   chown root:root "$R/etc/link705" "$settings" "$tci_env"
   chmod 644 "$tci_env"
   [ -L "$sound_saved" ] || [ ! -f "$sound_saved" ] || chown root:root "$sound_saved"
@@ -580,6 +691,13 @@ system_part() {
 
   # The card will be read-only: compile the web program now.
   python3 -m compileall -q "$web" "$lib/tci"
+
+  # Debian's gpsd units would start gpsd by themselves and hand it every USB
+  # serial port: masked, and stopped now (apt starts gpsd.socket at its first
+  # install, which would hold port 2947 and /run/gpsd.sock until a reboot). The card's own link705-gpsd.service runs it, and only
+  # while the GPS switch is on.
+  # shellcheck disable=SC2086
+  systemctl mask --now $GPS_MASKED || echo "install-card: could not mask $GPS_MASKED; Debian's gpsd may start and open ports the card does not know" >&2
 
   for u in $ENABLED_UNITS; do systemctl enable "$u.service"; done
   # An earlier install enabled the qFT8 download at every boot; it no longer

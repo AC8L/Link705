@@ -1,0 +1,9 @@
+[Unit]
+Description=Give /dev/%i to gpsd, when it is a GPS the card recognises or the chosen GPS port
+# Started by link705-gps.rules; a unit, so that udev never waits on gpsd.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/link705/gps hotplug %i
+# The helper waits up to about 3 s for the by-id link and 30 s for gpsd.
+TimeoutStartSec=60

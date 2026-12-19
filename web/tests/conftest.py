@@ -75,6 +75,10 @@ def default_state():
                       "network": "", "name": "", "address": "", "in_force": False,
                       "bridge_bind": "", "ssh_only": "", "qft8_binds": False, "join_reason": "",
                       "key_expiry": "", "dns_name": "", "web_only": False},
+        # GPS and the time server switched off: card-state's empty forms.
+        "gps": {"switch": False, "answered": False, "sources": [], "best": None, "grid": "",
+                "lat": None, "lon": None, "port": "", "boot_ready": True},
+        "timeserver": {"switch": False, "tracking": {"synced": False}},
     }
 
 
@@ -166,8 +170,8 @@ class FakeCard:
     def ap_save(self, name, password):
         return self._call("ap_save", name, password)
 
-    def radio_save(self, model, radio_port, baud, gps_port):
-        return self._call("radio_save", model, radio_port, baud, gps_port)
+    def radio_save(self, model, radio_port, baud):
+        return self._call("radio_save", model, radio_port, baud)
 
     def tci_save(self, model, radio_port, baud):
         return self._call("tci_save", model, radio_port, baud)
@@ -193,6 +197,12 @@ class FakeCard:
 
     def tailscale(self, action):
         return self._call("tailscale", action)
+
+    def gps(self, action):
+        return self._call("gps", action)
+
+    def gps_port(self, path):
+        return self._call("gps_port", path)
 
     def named(self, name):
         """The recorded calls of one method."""

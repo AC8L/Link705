@@ -20,6 +20,9 @@ HELPER_DIR = "/usr/local/lib/link705"
 # The verbs of the tailscale helper the pages may run (the sudoers file lists
 # the same five). "reset" and "save" are not among them: no page runs them.
 TAILSCALE_VERBS = ("on", "off", "connect", "check", "start-install")
+# The verbs of the gps helper the pages may run (the sudoers file lists each);
+# "port" is a method of its own, and the helper checks the path itself.
+GPS_VERBS = ("on", "off", "timeserver-on", "timeserver-off")
 
 
 class Result(NamedTuple):
@@ -175,8 +178,8 @@ class Card:
     def ap_save(self, name: str, password: str) -> Result:
         return self._run("wifi", "ap-save", name, password=password)
 
-    def radio_save(self, model: str, radio_port: str, baud: int, gps_port: str) -> Result:
-        return self._run("radio-save", model, radio_port, str(baud), gps_port or "none")
+    def radio_save(self, model: str, radio_port: str, baud: int) -> Result:
+        return self._run("radio-save", model, radio_port, str(baud))
 
     def tci_save(self, model: str, radio_port: str, baud: int) -> Result:
         return self._run("tci-save", model, radio_port, str(baud))
@@ -207,3 +210,15 @@ class Card:
         if action not in TAILSCALE_VERBS:
             return Result(False, "", "tailscale: that is not something the pages may ask for")
         return self._run("tailscale", action)
+
+    def gps(self, action: str) -> Result:
+        """One of GPS_VERBS; anything else is refused here, before a helper
+        is run."""
+        if action not in GPS_VERBS:
+            return Result(False, "", "gps: that is not something the pages may ask for")
+        return self._run("gps", action)
+
+    def gps_port(self, path: str) -> Result:
+        """The GPS port the owner chose (a by-id path, or "none"), one
+        argument; the helper decides whether it is a GPS port."""
+        return self._run("gps", "port", path)

@@ -6,6 +6,9 @@
 # to run it, nor save, lock-ssh, filter, ssh-filter, up, restore, may-run,
 # set-name or install. The factory reset runs as root already and calls "tailscale reset"
 # itself.
+# The gps helper is the other: its four switch verbs are fixed in each line, and
+# "gps port" takes the owner's choice as its one argument (the helper checks the
+# path itself, and refuses a radio's port). No other verb, and no bare "gps".
 # Installed as /etc/sudoers.d/link705-web, mode 0440, checked with visudo.
 # radio-save and find-ports (the Initialize page's emulator part) come back
 # here once the IC-705 emulator is built: until then those routes answer 404
@@ -27,6 +30,11 @@ link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale off
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale connect
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale check
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale start-install
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps on
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps off
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps timeserver-on
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps timeserver-off
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps port *
 # update: the verbs the Update tab and the Main page's Updates switch use,
 # fixed here. "update run" and "update resume" are for the unit and the boot,
 # not for the pages.

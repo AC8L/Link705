@@ -22,6 +22,7 @@ cat > "$tmp/bin/systemctl" <<EOT
 #!/bin/sh
 echo "systemctl \$*" >> "$tmp/calls"
 if [ "\$1" = is-active ]; then cat "$tmp/active.\$2" 2>/dev/null || echo inactive; fi
+[ "\$1" = try-restart ] && [ -e "$tmp/gpsd-fails" ] && exit 1
 exit 0
 EOT
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sync"
@@ -41,7 +42,7 @@ for p in benchprobe rigctl; do printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' 
 chmod 0755 "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib" LINK705_SERIAL_DIRS="$serial"
 reset() {
-  rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}"/active.* "${tmp:?}/radio-busy" "${etc:?}"
+  rm -rf "${tmp:?}/run" "${tmp:?}/calls" "${tmp:?}"/active.* "${tmp:?}/radio-busy" "${tmp:?}/gpsd-fails" "${etc:?}"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; mkdir -p "$etc"
   cp "$repo/deploy/tci.env.example" "$etc/tci.env"
   printf 'TCI_MAX_TX_SECONDS=60\n' >> "$etc/tci.env"
@@ -87,6 +88,21 @@ grep -q -x 'systemctl restart link705-tci' "$tmp/calls" || fail "running: not re
 w=$(grep -n 'remount,ro' "$tmp/calls" | cut -d: -f1); r=$(grep -n 'systemctl restart' "$tmp/calls" | cut -d: -f1)
 [ "$r" -gt "$w" ] || fail "running: restarted before the card was closed: $(calls)"
 ok "TCI running: restarted with the new radio, once the card is read-only again"
+
+# gpsd lets go of a port that is now the TCI radio's: try-restart (only if it
+# runs), after the card is read-only again and before the TCI server starts
+# on that port. Its failure does not fail the save.
+reset link705-tci
+run qmx "$qmx" 115200 || fail "gpsd: exit $?: $(cat "$tmp/err")"
+[ "$(grep -c -x 'systemctl try-restart link705-gpsd' "$tmp/calls")" -eq 1 ] || fail "gpsd: not try-restarted once: $(calls)"
+w=$(grep -n 'remount,ro' "$tmp/calls" | cut -d: -f1); g=$(grep -n 'try-restart link705-gpsd' "$tmp/calls" | cut -d: -f1)
+r=$(grep -n 'systemctl restart link705-tci' "$tmp/calls" | cut -d: -f1)
+[ "$g" -gt "$w" ] && [ "$g" -lt "$r" ] || fail "gpsd: not between the card closing and the TCI restart: $(calls)"
+reset; : > "$tmp/gpsd-fails"
+run qmx "$qmx" 115200 || fail "gpsd fails: the save failed: exit $?: $(cat "$tmp/err")"
+[ "$(key CAT_DEVICE)" = "$qmx" ] || fail "gpsd fails: not saved"
+grep -q gpsd "$tmp/err" || fail "gpsd fails: nothing said"
+ok "gpsd_released_after_save: try-restart link705-gpsd after the save, before the TCI server; its failure is said, not fatal"
 
 reset
 rm "$etc/tci.env"

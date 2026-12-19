@@ -40,8 +40,8 @@ def test_arguments_are_passed_as_they_are(lib, card, tmp_path):
     assert (tmp_path / "args.power").read_text() == "reboot|"
     card.wifi_forget("11111111-2222-3333-4444-555555555555")
     assert (tmp_path / "args.wifi").read_text() == "forget|11111111-2222-3333-4444-555555555555|"
-    card.radio_save("tx500mp", "/dev/serial/by-id/a b", 9600, "none")
-    assert (tmp_path / "args.radio-save").read_text() == "tx500mp|/dev/serial/by-id/a b|9600|none|"
+    card.radio_save("tx500mp", "/dev/serial/by-id/a b", 9600)
+    assert (tmp_path / "args.radio-save").read_text() == "tx500mp|/dev/serial/by-id/a b|9600|"
     card.tci_save("qmx", "/dev/serial/by-id/a b", 115200)
     assert (tmp_path / "args.tci-save").read_text() == "qmx|/dev/serial/by-id/a b|115200|"
     card.qft8_fetch()
@@ -262,6 +262,39 @@ def test_tailscale_has_no_removal_and_start_remove_is_refused_before_sudo(lib, t
     for verb in ("start-remove", "remove"):
         assert card.tailscale(verb).ok is False
     assert not seen.exists()
+
+
+def test_gps_verbs_are_exactly_four_and_others_are_refused_before_sudo(lib, tmp_path):
+    from link705web.card import GPS_VERBS
+    assert GPS_VERBS == ("on", "off", "timeserver-on", "timeserver-off")
+    seen = tmp_path / "sudo-ran"
+    fake_sudo = helper(tmp_path, "fake-sudo", ': > "%s"\n' % seen)
+    helper(lib, "gps", "exit 0\n")
+    card = Card(helper_dir=str(lib), sudo=(str(fake_sudo), "-n"))
+    for verb in ("port", "known", "devices", "hotplug", "chrony-conf", "i2c-ok", "", "on off", "ON", "on;id"):
+        assert card.gps(verb).ok is False
+    assert not seen.exists()
+    assert card.gps("timeserver-on").ok is True
+    assert seen.exists()
+
+
+def test_gps_runs_the_helper_with_the_verb_alone(lib, card, tmp_path):
+    helper(lib, "gps", 'for a in "$@"; do printf "%%s|" "$a"; done > "%s/args"\n' % tmp_path)
+    for verb in ("on", "off", "timeserver-on", "timeserver-off"):
+        assert card.gps(verb).ok
+        assert (tmp_path / "args").read_text() == verb + "|"
+
+
+def test_gps_port_passes_the_path_as_one_argument(lib, card, tmp_path):
+    helper(lib, "gps", 'for a in "$@"; do printf "%%s|" "$a"; done > "%s/args"\n' % tmp_path)
+    assert card.gps_port("/dev/serial/by-id/usb-u-blox a b; reboot").ok
+    assert (tmp_path / "args").read_text() == "port|/dev/serial/by-id/usb-u-blox a b; reboot|"
+
+
+def test_gps_port_with_a_nul_byte_is_refused_without_running(lib, card, tmp_path):
+    helper(lib, "gps", 'touch "%s/ran"\n' % tmp_path)
+    assert card.gps_port("/dev/x\0y").ok is False
+    assert not (tmp_path / "ran").exists()
 
 
 def test_the_sudo_rule_names_the_six_update_verbs_and_no_bare_update():

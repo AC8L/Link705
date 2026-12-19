@@ -63,16 +63,8 @@
     </select>
   </label>
 
-  {# The page is the IC-705 emulator's: it is shown only once the emulator is built. #}
-  <label class="field">GPS USB port
-    <select name="gps_port">
-      <option value="none"{% if gps == "none" %} selected{% endif %}>none</option>
-      {{ port_options(gps) }}
-    </select>
-  </label>
-
   <button class="btn plain small" formaction="/initialize/find" formnovalidate>Find the ports for me</button>
-  <p class="hint">Opens each port to see which one answers as a radio and which sends GPS. It works only in standby (both modes off on the Main page). Put the radio on a dummy load first: opening a port can key a radio for a moment.</p>
+  <p class="hint">Opens each port to see which one answers as a radio. It works only in standby (both modes off on the Main page). Put the radio on a dummy load first: opening a port can key a radio for a moment.</p>
 
   <div><button class="btn"{{ " disabled" if no_ports }}>Save</button></div>
   <p class="note">Saving restarts the mode that is running, so it picks up the new ports. No reboot. While nothing holds the radio, the card asks it to identify itself on the chosen port and says whether it answered.</p>

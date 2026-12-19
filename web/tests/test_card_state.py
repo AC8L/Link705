@@ -150,7 +150,7 @@ def card(tmp_path):
 
 
 TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network",
-       "default_login", "default_login_user", "ssh", "tailscale", "tci", "update"}
+       "default_login", "default_login_user", "ssh", "tailscale", "tci", "gps", "timeserver", "update"}
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
     "modes": {"bridge", "emulator", "tci", "bridge_error", "emulator_error", "tci_error"},
@@ -166,6 +166,8 @@ SHAPE = {
                   "fetch_reason", "fetch_bytes", "fetch_total", "joined", "state", "auth_url",
                   "network", "name", "address", "in_force", "bridge_bind", "ssh_only", "qft8_binds",
                   "join_reason", "key_expiry", "dns_name", "web_only"},
+    "gps": {"switch", "answered", "sources", "best", "grid", "lat", "lon", "port", "boot_ready", "radio_ports"},
+    "timeserver": {"switch", "tracking"},
 }
 
 
@@ -273,7 +275,8 @@ def test_ports(card):
     card.port(card.by_path, "platform-xhci-hcd.0-usb-0:1.3:1.0", "ttyACM0")
     # a device that has no by-id name is listed through by-path
     other = card.port(card.by_path, "platform-xhci-hcd.0-usb-0:1.4:1.0-port0", "ttyUSB2")
-    card.config(cat_device=cat, gps_device="/dev/serial/by-id/usb-gone-if00")
+    card.config(cat_device=cat)
+    write(card.root / "etc/link705/tci.env", "CAT_DEVICE=/dev/serial/by-id/usb-gone-if00\n")
     ports = card.run()["ports"]
     paths = [p["path"] for p in ports]
     assert len(ports) == 5
@@ -295,6 +298,41 @@ def test_a_port_without_a_serial_number_is_labelled_by_its_whole_name(card):
     by_path = {p["path"]: p["label"] for p in card.run()["ports"]}
     assert by_path[qmx] == "QRP Labs QMX Transceiver"
     assert by_path[long] == "Maker A Very Long Product Name That Goes"
+
+
+def test_ports_carry_their_device(card):
+    # The GPS tab compares devices: a by-id and a by-path name of one port
+    # lead to the same device, which `gps devices` reports.
+    a = card.port(card.by_id, "usb-A-if00-port0", "ttyUSB0")
+    b = card.port(card.by_path, "platform-x-usb-0:1.4:1.0-port0", "ttyUSB1")
+    card.config(cat_device="/dev/serial/by-id/usb-gone-if00")
+    devices = {p["path"]: p["device"] for p in card.run()["ports"]}
+    assert devices[a] == str(card.dev / "ttyUSB0") and devices[b] == str(card.dev / "ttyUSB1")
+    assert devices["/dev/serial/by-id/usb-gone-if00"] == "/dev/serial/by-id/usb-gone-if00"
+
+
+def test_gps_radio_ports_name_every_radio_port_and_its_device(card):
+    cat = card.port(card.by_id, "usb-CAT-if00-port0", "ttyUSB0")
+    qmx = card.port(card.by_id, "usb-QMX-if00", "ttyACM2")
+    bridge = card.port(card.by_id, "usb-BRIDGE-if00-port0", "ttyUSB3")
+    card.config(cat_device=cat)
+    write(card.root / "etc/link705/tci.env", "CAT_DEVICE=%s\n" % qmx)
+    write(card.root / "etc/link705/qft8-bridge.env", "QFT8_CAT_DEVICE=%s\n" % bridge)
+    got = set(card.run()["gps"]["radio_ports"])
+    assert {cat, qmx, bridge} <= got
+    assert {str(card.dev / d) for d in ("ttyUSB0", "ttyACM2", "ttyUSB3")} <= got
+    # with GPS off too: the tab is not there then, but the part keeps one shape
+    assert card.run()["gps"]["switch"] is False
+
+
+def test_an_old_gps_device_is_not_a_port_option(card):
+    # config.json's gps_device is from before 1.3 (the GPS port is in gps.env
+    # now): a port it names is no radio's, and is not offered as a saved one.
+    card.port(card.by_id, "usb-A-if00-port0", "ttyUSB0")
+    (card.dev / "ttyUSB7").touch()
+    for old in ("/dev/serial/by-id/usb-gone-if00", str(card.dev / "ttyUSB7")):
+        card.config(cat_device="", gps_device=old)
+        assert [p["path"] for p in card.run()["ports"]] == [str(card.by_id / "usb-A-if00-port0")], old
 
 
 def test_saved_port_that_is_listed_is_not_repeated(card):
@@ -1015,7 +1053,8 @@ def test_saved_port_that_resolves_to_a_listed_device_is_not_added(card):
 def test_saved_port_present_means_the_path_exists(card):
     card.port(card.by_id, "usb-A-if00-port0", "ttyUSB0")
     (card.dev / "ttyUSB5").touch()
-    card.config(cat_device=str(card.dev / "ttyUSB5"), gps_device=str(card.dev / "nope"))
+    card.config(cat_device=str(card.dev / "ttyUSB5"))
+    write(card.root / "etc/link705/tci.env", "CAT_DEVICE=%s\n" % (card.dev / "nope"))
     ports = card.run()["ports"]
     assert [(p["path"].split("/")[-1], p["present"]) for p in ports[1:]] == [
         ("ttyUSB5", True), ("nope", False)]
@@ -2178,6 +2217,263 @@ def test_a_joined_card_switched_off_starts_no_nft_at_all(card, switch):
     assert s["tailscale"]["ssh_only"] == "100.101.102.103"
     assert s["ssh"]["offered"] is True
     assert nft_calls(card) == []
+
+
+# ---- GPS and the time server -------------------------------------------------
+
+def load_cs():
+    """card-state.py as a module, without writing bytecode beside it."""
+    import importlib.util
+    old = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("cs_gps_under_test", str(SCRIPT))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+    finally:
+        sys.dont_write_bytecode = old
+    return m
+
+
+@pytest.fixture
+def cs():
+    m = load_cs()
+    yield m
+    assert not (SCRIPT.parent / "__pycache__").exists()
+
+
+def test_best_fix_prefers_3d(cs):
+    a = {"path": "a", "mode": 2, "sats": 12}
+    b = {"path": "b", "mode": 3, "sats": 4}
+    assert cs.best_fix([a, b]) is b
+
+
+def test_best_fix_sats_then_order(cs):
+    a = {"path": "a", "mode": 3, "sats": 5}
+    b = {"path": "b", "mode": 3, "sats": 9}
+    c = {"path": "c", "mode": 3, "sats": 9}
+    assert cs.best_fix([a, b, c]) is b
+    assert cs.best_fix([{"path": "x", "mode": 3, "uSat": 2}, {"path": "y", "mode": 3, "uSat": 7}])["path"] == "y"
+    sat = [{"used": True}, {"used": False}, {"used": True}]
+    assert cs.best_fix([{"path": "x", "mode": 3, "satellites": sat},
+                        {"path": "y", "mode": 3, "satellites": sat[:1]}])["path"] == "x"
+
+
+def test_best_fix_none_below_2d(cs):
+    assert cs.best_fix([]) is None
+    assert cs.best_fix([{"path": "a", "mode": 1, "sats": 20}, {"path": "b", "mode": 0}, {"path": "c"}]) is None
+
+
+def free_port():
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def fake_gpsd(replies, hold=0.0):
+    """A server on a free port: sends each of replies (bytes) on a connection,
+    then waits hold seconds before closing. Returns (port, thread)."""
+    import socket
+    import threading
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+
+    def serve():
+        conn, _ = srv.accept()
+        for r in replies:
+            conn.sendall(r)
+        time.sleep(hold)
+        conn.close()
+        srv.close()
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    return srv.getsockname()[1], t
+
+
+POLL = {"class": "POLL", "time": "2026-12-18T10:00:00Z", "active": 2,
+        "tpv": [{"class": "TPV", "device": "/dev/ttyGPS0", "mode": 3, "lat": 52.1, "lon": 5.2},
+                {"class": "TPV", "device": "/dev/ttyUSB1", "mode": 1}],
+        "sky": [{"class": "SKY", "device": "/dev/ttyGPS0", "uSat": 9, "nSat": 12},
+                {"class": "SKY", "device": "/dev/ttyUSB1", "nSat": 3}]}
+
+
+def test_gpsd_report_parses_poll(cs):
+    replies = [b'{"class":"VERSION","release":"3.22"}\n',
+               b'{"class":"DEVICES","devices":[]}\n{"class":"WATCH","enable":true}\n',
+               json.dumps(POLL).encode() + b"\n"]
+    port, _ = fake_gpsd(replies, hold=3)
+    t0 = time.monotonic()
+    r = cs.gpsd_report(("127.0.0.1", port))
+    assert time.monotonic() - t0 < 2
+    assert r["answered"] is True
+    by = {d["path"]: d for d in r["devices"]}
+    assert set(by) == {"/dev/ttyGPS0", "/dev/ttyUSB1"}
+    assert by["/dev/ttyGPS0"]["tpv"]["mode"] == 3 and by["/dev/ttyGPS0"]["sky"]["uSat"] == 9
+
+
+def test_gpsd_down_reports_no_fix(cs, card):
+    port = free_port()
+    assert cs.gpsd_report(("127.0.0.1", port)) == {"devices": [], "answered": False}
+    write(card.root / "etc/link705/gps", "on\n")
+    write(card.lib / "gps", "#!/bin/sh\nprintf 'ublox\\t/dev/ttyACM0\\tu-blox 7\\ni2c\\t/dev/ttyGPS0\\tPA1010D\\n'\n")
+    (card.lib / "gps").chmod(0o755)
+    env = {"PATH": "%s:/usr/bin:/bin" % card.fakes, "LINK705_ROOT": str(card.root),
+           "LINK705_RUN": str(card.run_dir), "LINK705_LIB": str(card.lib),
+           "LINK705_GPSD_PORT": str(port)}
+    t0 = time.monotonic()
+    r = subprocess.run([sys.executable, "-B", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
+    assert time.monotonic() - t0 < 10
+    assert r.returncode == 0 and r.stderr == ""
+    g = json.loads(r.stdout)["gps"]
+    assert g["switch"] is True and g["answered"] is False and g["best"] is None
+    assert [s["state"] for s in g["sources"]] == ["no-data", "no-data"]
+    assert [s["kind"] for s in g["sources"]] == ["ublox", "i2c"]
+    assert set(g["sources"][0]) == {"kind", "path", "label", "mode", "sats", "state"}
+
+
+def test_gpsd_report_survives_garbage_and_early_close(cs):
+    port, _ = fake_gpsd([b"not json\n{\"class\":\"POLL\",\"tp"])
+    assert cs.gpsd_report(("127.0.0.1", port)) == {"devices": [], "answered": False}
+
+
+def test_gpsd_report_has_a_hard_deadline(cs):
+    port, _ = fake_gpsd([b'{"class":"VERSION"}\n'] , hold=5)
+    t0 = time.monotonic()
+    assert cs.gpsd_report(("127.0.0.1", port), timeout=0.5)["answered"] is False
+    assert time.monotonic() - t0 < 1.5
+
+
+def test_gps_merges_sources_with_gpsd(cs, card, monkeypatch):
+    port, _ = fake_gpsd([json.dumps(POLL).encode() + b"\n"], hold=3)
+    monkeypatch.setattr(cs, "ROOT", str(card.root))
+    monkeypatch.setattr(cs, "LIB", str(card.lib))
+    monkeypatch.setenv("LINK705_GPSD_PORT", str(port))
+    write(card.root / "etc/link705/gps", "on\n")
+    write(card.root / "etc/link705/gps.env", "GPS_PORT=/dev/ttyUSB1\n")
+    write(card.lib / "gps", "#!/bin/sh\nprintf 'i2c\\t/dev/ttyGPS0\\tPA1010D\\nchosen\\t/dev/ttyUSB1\\tmine\\nublox\\t/dev/ttyACM0\\tu-blox\\n'\n")
+    (card.lib / "gps").chmod(0o755)
+    g = cs.gps()
+    st = {s["path"]: s for s in g["sources"]}
+    assert st["/dev/ttyGPS0"]["state"] == "fix" and st["/dev/ttyGPS0"]["sats"] == 9
+    assert st["/dev/ttyUSB1"]["state"] == "no-signal"
+    assert st["/dev/ttyACM0"]["state"] == "no-data"
+    assert g["best"]["path"] == "/dev/ttyGPS0" and g["lat"] == 52.1 and g["lon"] == 5.2
+    assert g["port"] == "/dev/ttyUSB1" and g["answered"] is True and g["grid"] == ""
+
+
+def test_gps_switch_off_contacts_nothing(card):
+    # A listening server would accept one connection: it must stay unconnected.
+    import socket
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    srv.settimeout(0.01)
+    write(card.lib / "gps", "#!/bin/sh\necho called >> %s/gps-called\n" % card.tmp)
+    (card.lib / "gps").chmod(0o755)
+    env = {"PATH": "%s:/usr/bin:/bin" % card.fakes, "LINK705_ROOT": str(card.root),
+           "LINK705_RUN": str(card.run_dir), "LINK705_LIB": str(card.lib),
+           "LINK705_GPSD_PORT": str(srv.getsockname()[1])}
+    r = subprocess.run([sys.executable, "-B", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0
+    g = json.loads(r.stdout)["gps"]
+    assert g["switch"] is False and g["answered"] is False and g["sources"] == [] and g["best"] is None
+    with pytest.raises(socket.timeout):
+        srv.accept()
+    srv.close()
+    assert not (card.tmp / "gps-called").exists()
+
+
+CHRONY_LINE = "A9FE0101,GPS,1,1766052000.123456789,0.000012345,-0.000003210,0.000100000,1.234,0.001,0.5,0.01,0.2,64.0,Normal\n"
+
+
+def test_chrony_tracking_csv(cs, card, monkeypatch):
+    card.fake("chronyc", 'echo "chronyc $*" >> "$D/calls"\nprintf %s\n' % repr(CHRONY_LINE.rstrip("\n")))
+    monkeypatch.setenv("PATH", "%s:/usr/bin:/bin" % card.fakes)
+    monkeypatch.setattr(cs, "_dead", set())
+    t = cs.chrony_tracking()
+    assert t == {"refid": "GPS", "stratum": 1, "offset": 0.000012345, "synced": True}
+    assert "chronyc -c tracking" in card.calls()
+
+
+def test_chrony_unsynced_stratum16(cs, card, monkeypatch):
+    card.fake("chronyc", "echo '00000000,,0,0.000000000,0.000000000,0.000000000,0.000000000,0.000,0.000,0.00,0.00,0.0,0.0,Not synchronised'\n")
+    monkeypatch.setenv("PATH", "%s:/usr/bin:/bin" % card.fakes)
+    monkeypatch.setattr(cs, "_dead", set())
+    assert cs.chrony_tracking()["synced"] is False
+    card.fake("chronyc", "echo '00000000,,16,0,0,0,0,0,0,0,0,0,0,Not synchronised'\n")
+    assert cs.chrony_tracking()["synced"] is False and cs.chrony_tracking()["stratum"] == 16
+
+
+def test_chrony_nan_offset_is_not_synced(cs, card, monkeypatch):
+    card.fake("chronyc", "echo 'A9FE0101,GPS,1,1,nan,0,0,0,0,0,0,0,0,Normal'\n")
+    monkeypatch.setenv("PATH", "%s:/usr/bin:/bin" % card.fakes)
+    monkeypatch.setattr(cs, "_dead", set())
+    assert cs.chrony_tracking() == {"synced": False}
+
+
+def test_chrony_missing_or_garbage_is_not_synced(cs, card, monkeypatch):
+    monkeypatch.setenv("PATH", str(card.fakes / "none"))
+    monkeypatch.setattr(cs, "_dead", set())
+    assert cs.chrony_tracking() == {"synced": False}
+    card.fake("chronyc", "echo garbage\n")
+    monkeypatch.setenv("PATH", "%s:/usr/bin:/bin" % card.fakes)
+    monkeypatch.setattr(cs, "_dead", set())
+    assert cs.chrony_tracking() == {"synced": False}
+
+
+def test_timeserver_section_reads_tracking_even_when_off(card):
+    card.fake("chronyc", "echo 'A9FE0101,GPS,1,1,0.0001,0,0,0,0,0,0,0,0,Normal'\n")
+    t = card.run()["timeserver"]
+    assert t["switch"] is False and t["tracking"]["synced"] is True
+    write(card.root / "etc/link705/timeserver", "on\n")
+    assert card.run()["timeserver"]["switch"] is True
+
+
+@pytest.mark.parametrize("cmdline, pps, i2c3, want", [
+    ("console=tty1 root=/dev/mmcblk0p2", True, True, True),
+    # the Pi's serial port is no GPS source: its console does not matter
+    ("console=serial0,115200 console=tty1", True, True, True),
+    ("console=ttyS0,115200 8250.nr_uarts=0", True, True, True),
+    ("console=tty1", False, True, False),
+    ("console=tty1", True, False, False),
+    ("console=tty1", False, False, False)])
+def test_boot_ready_is_pps_and_i2c_bus_3(cs, card, monkeypatch, cmdline, pps, i2c3, want):
+    monkeypatch.setattr(cs, "ROOT", str(card.root))
+    write(card.root / "proc/cmdline", cmdline + "\n")
+    if pps:
+        write(card.root / "dev/pps0", "")
+    if i2c3:
+        write(card.root / "dev/i2c-3", "")
+    assert cs.boot_ready() is want
+
+
+def test_gps_sources_drop_a_serial_kind(cs, card, monkeypatch):
+    # The Pi's serial port is no GPS source: a "serial" line (an older helper)
+    # is not shown.
+    monkeypatch.setattr(cs, "LIB", str(card.lib))
+    write(card.lib / "gps", "#!/bin/sh\nprintf 'serial\\t/dev/ttyAMA0\\tPi serial\\ni2c\\t/dev/ttyGPS0\\tPA1010D\\n'\n")
+    (card.lib / "gps").chmod(0o755)
+    assert [s["path"] for s in cs.gps_sources()] == ["/dev/ttyGPS0"]
+
+
+def test_gps_fallback_when_its_part_fails(card):
+    code = ("import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('cs', %r)\n"
+            "cs = importlib.util.module_from_spec(spec); spec.loader.exec_module(cs)\n"
+            "def boom(*a): raise RuntimeError('x')\n"
+            "cs.gps = boom; cs.timeserver = boom\n"
+            "cs.main()\n" % str(SCRIPT))
+    env = {"PATH": "%s:/usr/bin:/bin" % card.fakes, "LINK705_ROOT": str(card.root),
+           "LINK705_RUN": str(card.run_dir), "LINK705_LIB": str(card.lib)}
+    r = subprocess.run([sys.executable, "-B", "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    s = json.loads(r.stdout)
+    assert s["gps"]["switch"] is False and set(s["gps"]) == SHAPE["gps"]
+    assert s["timeserver"] == {"switch": False, "tracking": {"synced": False}}
 
 
 # --- the update part ---

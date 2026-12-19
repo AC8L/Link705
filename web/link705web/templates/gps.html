@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+
+<div class="box first">
+  <h2>GPS</h2>
+  {% if not g.answered %}<p class="note">gpsd is not answering yet. It is started when GPS is switched on; look again in a minute.</p>{% endif %}
+  <div class="kv"><span>Using</span><span>{{ using or "no fix yet" }}</span></div>
+  <div class="kv"><span>Time</span><span>{{ time_line }}</span></div>
+</div>
+
+<div class="box">
+  <h2>Sources</h2>
+  {% for s in sources %}
+  <div class="kv"><span>{{ s.name }}</span><span>{{ s.state }}{% if s.sats %} · {{ s.sats }} sat{% endif %}</span></div>
+  {% if s.qmx_hint %}<p class="note">{{ qmx_hint }}, then restart the radio.</p>{% endif %}
+  {% else %}
+  <p>No GPS found.</p>
+  {% endfor %}
+  {% if not g.boot_ready %}<p class="note">The card has not been restarted since it was set up for GPS: PPS and the I2C bus need a reboot.</p>{% endif %}
+</div>
+
+<div class="box">
+  <h2>A GPS port</h2>
+  <p>For a GPS on a serial port the card cannot recognise (the LiNK500MP's GPS).</p>
+  <form method="post" action="/gps/port">
+    <select name="port">
+      <option value="none"{% if not g.port %} selected{% endif %}>none</option>
+      {% for p in choices %}
+      <option value="{{ p.path }}"{% if p.path == g.port %} selected{% endif %}>{{ p.label }}{% if not p.present %} (not connected){% endif %}</option>
+      {% endfor %}
+    </select>
+    <button class="btn">Save</button>
+  </form>
+  <p class="note">The port is opened only by gpsd while GPS is on. Choose a GPS port only: a radio's port given here would be opened and could key the radio. Saving restarts gpsd.</p>
+</div>
+{% endblock %}

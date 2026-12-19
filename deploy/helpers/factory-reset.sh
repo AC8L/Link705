@@ -73,6 +73,16 @@
 #      gone, and on a card set up with the installer the owner's SSH is back
 #      on every address, as before the join. A card with nothing of Tailscale
 #      on it is fine (exit 0); a failure is counted and the reset goes on.
+#  7a. GPS and the time server, as a fresh install has them (the reset does
+#      not call gps off; it does what the switches' files and units are): the
+#      units link705-gpsd, link705-gps-i2c@3 and link705-gps-i2c@1 disabled
+#      and stopped; the switches /etc/link705/gps and /etc/link705/timeserver,
+#      the chosen port /etc/link705/gps.env, the Avahi files link705-gpsd.service
+#      and link705-ntp.service and NetworkManager's dnsmasq file
+#      link705-ntp.conf removed; then chrony restarted, so that its generated
+#      configuration follows the switches. The image's own files (chrony.conf,
+#      /etc/default/gpsd, the masks of Debian's gpsd units) stay. A failure is
+#      counted and the reset goes on.
 #   8. the SSH login of a card made from the image, as the image ships it
 #      (ssh-login reset, which tells the cards apart: a card set up with the
 #      installer keeps its owner's login and SSH, and that is said): SSH off,
@@ -594,6 +604,28 @@ ts_said=$("$LINK705_LIB/tailscale" reset 7>&- 8>&- </dev/null 2>&1)
 ts_rc=$?
 [ -z "$ts_said" ] || { if [ "$ts_rc" -eq 0 ]; then printf '%s\n' "$ts_said"; else printf '%s\n' "$ts_said" >&2; fi; }
 step "$ts_rc" "Tailscale switched off, signed out and removed; SSH is no longer tied to it" "Tailscale was not removed completely"
+
+# 7a. GPS and the time server, as a fresh install has them: the units
+# disabled and stopped, the switches and their files removed, chrony
+# restarted (its generated configuration follows the switches). Done here
+# directly, not through gps off. A failure is counted and the reset goes on.
+r=0
+# A unit that is not installed (systemctl cat fails) is nothing to do; one
+# that is installed and cannot be disabled or stopped is a failure.
+for u in link705-gpsd link705-gps-i2c@3 link705-gps-i2c@1; do
+  systemctl cat "$u" >/dev/null 2>&1 || continue
+  systemctl disable "$u" >/dev/null 2>&1 || { echo "factory-reset: $u could not be disabled" >&2; r=1; }
+  systemctl stop "$u" >/dev/null 2>&1 || { echo "factory-reset: $u could not be stopped" >&2; r=1; }
+done
+for f in "$etc/gps" "$etc/timeserver" "$etc/gps.env" \
+  "$LINK705_ROOT/etc/avahi/services/link705-gpsd.service" "$LINK705_ROOT/etc/avahi/services/link705-ntp.service" \
+  "$LINK705_ROOT/etc/NetworkManager/dnsmasq-shared.d/link705-ntp.conf"; do
+  remove_file "$f" || r=1
+done
+if systemctl cat chrony >/dev/null 2>&1; then
+  systemctl restart chrony >/dev/null 2>&1 || { echo "factory-reset: chrony could not be restarted" >&2; r=1; }
+fi
+step "$r" "GPS and the time server switched off, their files removed" "GPS and the time server were not switched off completely"
 
 # 8. the SSH login of a card made from the image, as the image ships it.
 # ssh-login tells the cards apart itself: exit 2 is a card whose login is its

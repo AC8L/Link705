@@ -1,0 +1,7 @@
+# A hot-plugged GPS is handed to gpsd by the card, not by Debian's own rules
+# (60-gpsd.rules is overridden by an empty file). Every USB serial port starts
+# the card's hotplug unit, because the GPS port the owner chose can be any of
+# them; `gps hotplug` decides: a u-blox (USB vendor 1546), the QMX+'s ports
+# other than its CAT port, or the chosen port, never a radio's port, and only
+# while the GPS switch is on. A unit, not RUN, so udev never waits on gpsd.
+ACTION=="add", SUBSYSTEM=="tty", SUBSYSTEMS=="usb", TAG+="systemd", ENV{SYSTEMD_WANTS}+="link705-gps-hotplug@%k.service"

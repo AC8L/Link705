@@ -21,6 +21,7 @@
   <a href="/sound"{% if tab == "sound" %} class="on" aria-current="page"{% endif %}>Sound</a>
   <a href="/initialize"{% if tab == "initialize" %} class="on" aria-current="page"{% endif %}>Initialize</a>
   {% if tailscale_on %}<a href="/tailscale"{% if tab == "tailscale" %} class="on" aria-current="page"{% endif %}>Tailscale</a>{% endif %}
+  {% if gps_on %}<a href="/gps"{% if tab == "gps" %} class="on" aria-current="page"{% endif %}>GPS</a>{% endif %}
   <a href="/qft8"{% if tab == "qft8" %} class="on" aria-current="page"{% endif %}>qFT8</a>
   {% if update_on %}<a href="/update"{% if tab == "update" %} class="on" aria-current="page"{% endif %}>Update</a>{% endif %}
   {% if ssh_tab %}<a href="/ssh"{% if tab == "ssh" %} class="on" aria-current="page"{% endif %}>SSH</a>{% endif %}

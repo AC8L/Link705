@@ -81,9 +81,10 @@
 #     tailscale-bind exited 0: the table inet link705_web, in the kernel
 #     only, is loaded (again) whole with nft -f, within 2 seconds; it drops
 #     what is sent to the pages' port ($web_port, as link705-web.service
-#     listens) and does not come in on tailscale0 or lo, for T seconds (30
-#     for a pass of 10 seconds or shorter, else three passes), and loading
-#     it again renews them. Clearly not: the switch off (Tailscale not
+#     listens; also $gpsd_port, gpsd's TCP port, and UDP $ntp_port, the time
+#     server's, in a second set) and does not come in on tailscale0 or lo,
+#     for T seconds (30 for a pass of 10 seconds or shorter, else three
+#     passes), and loading it again renews them. Clearly not: the switch off (Tailscale not
 #     asked); or Tailscale answered in this pass, and not "Running" with
 #     Self.Online true; or tailscale-bind exited 1; or systemctl says
 #     clearly, in time, that link705-tailscaled is not active: nft delete
@@ -153,6 +154,9 @@ bridge=qft8-bridge
 gap=30
 # The pages' port: the one deploy/link705-web.service listens on (--listen=*:80).
 web_port=80
+# gpsd (TCP) and the time server (UDP) follow the pages' rule.
+gpsd_port=2947
+ntp_port=123
 
 usage() { echo "usage: tailscale-watch [once]" >&2; exit 2; }
 case $# in
@@ -500,7 +504,7 @@ pass() {
 
 # pages_text <seconds>: the pages' table, whole, for nft -f.
 pages_text() {
-  printf '# Link-705: the pages answer through Tailscale only while the card can be reached through it\ntable inet link705_web\ndelete table inet link705_web\ntable inet link705_web {\n\tset closed {\n\t\ttype inet_service\n\t\tflags timeout\n\t\telements = { %s timeout %ss }\n\t}\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname != { "tailscale0", "lo" } tcp dport @closed drop\n\t}\n}\n' "$web_port" "$1"
+  printf '# Link-705: the pages, gpsd and the time server answer through Tailscale only while the card can be reached through it\ntable inet link705_web\ndelete table inet link705_web\ntable inet link705_web {\n\tset closed {\n\t\ttype inet_service\n\t\tflags timeout\n\t\telements = { %s timeout %ss, %s timeout %ss }\n\t}\n\tset closed_udp {\n\t\ttype inet_service\n\t\tflags timeout\n\t\telements = { %s timeout %ss }\n\t}\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname != { "tailscale0", "lo" } tcp dport @closed drop\n\t\tiifname != { "tailscale0", "lo" } udp dport @closed_udp drop\n\t}\n}\n' "$web_port" "$1" "$gpsd_port" "$1" "$ntp_port" "$1"
 }
 
 # pages_read: the state (see above) in said and loaded.

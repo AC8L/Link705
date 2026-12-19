@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# radio-save <model> <radio-port> <baud> <gps-port|none>: save the radio's
+# radio-save <model> <radio-port> <baud>: save the radio's
 # settings and ask the radio to identify itself, to catch a wrong port. Run
 # through sudo by the web page. Prints "answered" or "no-answer"; both are
 # exit 0 (the settings are saved either way).
@@ -21,8 +21,8 @@ envfile="$etc/qft8-bridge.env"
 checkfile="$etc/radio-check"
 
 refuse() { echo "radio-save: $1" >&2; exit 2; }
-[ $# -eq 4 ] || refuse "usage: radio-save <model> <radio-port> <baud> <gps-port|none>"
-model=$1 radio=$2 baud=$3 gps=$4
+[ $# -eq 3 ] || refuse "usage: radio-save <model> <radio-port> <baud>"
+model=$1 radio=$2 baud=$3
 
 . "$LINK705_LIB/card-lib.sh"
 
@@ -51,11 +51,9 @@ esac
 saved=$(python3 -I -c '
 import json, sys
 c = json.load(open(sys.argv[1]))
-for k in ("cat_device", "gps_device"):
-    v = c.get(k)
-    print(v if isinstance(v, str) else "")' "$cfg") || { echo "radio-save: $cfg is not valid JSON" >&2; exit 1; }
-saved_cat=$(printf '%s\n' "$saved" | sed -n 1p)
-saved_gps=$(printf '%s\n' "$saved" | sed -n 2p)
+v = c.get("cat_device")
+print(v if isinstance(v, str) else "")' "$cfg") || { echo "radio-save: $cfg is not valid JSON" >&2; exit 1; }
+saved_cat=$saved
 
 # port_ok <path>: exactly <dir>/<entry> for an entry in a serial directory, or
 # exactly a port that is already saved (it may be unplugged just now).
@@ -68,16 +66,9 @@ port_ok() {
     case "${p##*/}" in ''|.|..) continue ;; esac
     if [ "$p" = "$d/${p##*/}" ] && { [ -e "$p" ] || [ -L "$p" ]; }; then return 0; fi
   done
-  { [ -n "$saved_cat" ] && [ "$p" = "$saved_cat" ]; } || { [ -n "$saved_gps" ] && [ "$p" = "$saved_gps" ]; }
+  [ -n "$saved_cat" ] && [ "$p" = "$saved_cat" ]
 }
 port_ok "$radio" || refuse "$radio is not a listed serial port"
-if [ "$gps" = none ]; then
-  gps_value=""
-else
-  port_ok "$gps" || refuse "$gps is not a listed serial port"
-  [ "$gps" != "$radio" ] || refuse "the radio and the GPS cannot be the same port"
-  gps_value=$gps
-fi
 
 # One radio action at a time; held until this script ends.
 radio_lock; case $? in
@@ -90,14 +81,15 @@ esac
 # is stopped. The trailing x keeps the final newline through $( ).
 new_cfg=$(python3 -I -c '
 import json, sys
-path, model, cat, baud, gps, audio = sys.argv[1:7]
+path, model, cat, baud, audio = sys.argv[1:6]
 c = json.load(open(path))
 c["radio_model"] = model
 c["cat_device"] = cat
 c["cat_baud"] = int(baud)
-c["gps_device"] = gps
 c["audio_device"] = audio
-sys.stdout.write(json.dumps(c, indent=2) + "\n")' "$cfg" "$model" "$radio" "$baud" "$gps_value" "$audio" && echo x) \
+# The GPS port is in gps.env since 1.3; the installer carried this one over.
+c.pop("gps_device", None)
+sys.stdout.write(json.dumps(c, indent=2) + "\n")' "$cfg" "$model" "$radio" "$baud" "$audio" && echo x) \
   || { echo "radio-save: could not prepare config.json" >&2; exit 1; }
 new_cfg=${new_cfg%x}
 # KEY=value is always written; ?KEY=value only when the file has no KEY line
@@ -138,10 +130,11 @@ for unit in qft8-bridge link705d; do
   ! mode_running "$unit" || running="$running $unit"
 done
 
-rc=0; cleaned=no; probe_pid=""; probe_out=""
+rc=0; cleaned=no; probe_pid=""; probe_out=""; wrote=no
 # cleanup: runs once, on every way out (also when the helper is killed): end
-# the radio check, put the card back, then start again what was stopped. In
-# that order, so the mode never starts with the card changing.
+# the radio check, put the card back, let gpsd go of the port if it was
+# written, then start again what was stopped. In that order, so the mode never
+# starts with the card changing or with gpsd holding its port.
 cleanup() {
   # A signal now must not cut the cleanup short.
   trap '' INT TERM HUP
@@ -153,6 +146,11 @@ cleanup() {
   fi
   [ -z "$probe_out" ] || rm -f "$probe_out"
   card_close || rc=1
+  # gpsd drops a port that has become a radio's when it starts again (gps
+  # devices); try-restart does nothing when GPS is off. Not a failed save.
+  if [ "$wrote" = yes ]; then
+    systemctl try-restart link705-gpsd || echo "radio-save: gpsd could not be restarted; it lets go of the radio's port at its next start" >&2
+  fi
   for unit in $running; do
     systemctl start "$unit" || { echo "radio-save: $unit could not be started again" >&2; rc=1; }
   done
@@ -201,6 +199,7 @@ if [ "$stopped_all" = yes ]; then
   # The bridge's settings file first: it is what the return to receive
   # (RX;) uses. A power cut before config.json follows leaves the two
   # disagreeing, and card-state reports that ("mismatch") to the Main page.
+  [ "$rc" -ne 0 ] || wrote=yes
   if [ "$rc" -eq 0 ] && card_open \
     && save "$envfile" 0644 "$new_env" \
     && save "$cfg" 0640 "$new_cfg" \

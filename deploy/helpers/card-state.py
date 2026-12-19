@@ -23,9 +23,11 @@ monotonic timestamps.
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -408,6 +410,13 @@ def short_label(name, serial_len=8):
     return (label or " ".join(words)[:room]) + tail
 
 
+def device_of(path):
+    """The device a port's path leads to, without the test root: what
+    `gps devices` reports for a GPS on it."""
+    real = os.path.realpath(path)
+    return real[len(ROOT):] if ROOT and real.startswith(ROOT + "/") else real
+
+
 def ports(config, tci=None):
     result = []
     seen = set()
@@ -421,10 +430,13 @@ def ports(config, tci=None):
             real = os.path.realpath(path)
             # Later directories only add devices no earlier entry reaches.
             if index == 0 or real not in seen:
-                result.append({"path": path, "label": short_label(name), "present": True})
+                result.append({"path": path, "label": short_label(name), "present": True,
+                               "device": device_of(path)})
             seen.add(real)
     listed = {p["path"] for p in result}
-    saved = [config.get("cat_device"), config.get("gps_device"), (tci or {}).get("cat_device")]
+    # The radios' saved ports, also while unplugged. Not config.json's old
+    # gps_device: the GPS port is in gps.env since 1.3, and is no radio's.
+    saved = [config.get("cat_device"), (tci or {}).get("cat_device")]
     for v in saved:
         if not (isinstance(v, str) and v) or v in listed:
             continue
@@ -432,7 +444,7 @@ def ports(config, tci=None):
         if real in seen:
             continue
         result.append({"path": v, "label": short_label(os.path.basename(v)),
-                       "present": os.path.exists(v)})
+                       "present": os.path.exists(v), "device": device_of(v)})
         listed.add(v)
         seen.add(real)
     return result
@@ -1278,6 +1290,191 @@ NO_TAILSCALE = {"switch": False, "installed": False, "version": "", "tested": ""
                 "qft8_binds": False, "join_reason": "", "key_expiry": "", "dns_name": "",
                 "web_only": False}
 
+# ---- GPS and the time server ---------------------------------------------
+GPSD_ADDR = ("127.0.0.1", 2947)
+GPSD_TIMEOUT = 1.5
+CHRONYC_TIMEOUT = 2
+GPS_KINDS = ("ublox", "qmx", "chosen", "i2c")
+NO_TRACKING = {"synced": False}
+NO_GPS = {"switch": False, "answered": False, "sources": [], "best": None, "grid": "",
+          "lat": None, "lon": None, "port": "", "boot_ready": False, "radio_ports": []}
+
+
+def gpsd_addr():
+    try:
+        return (GPSD_ADDR[0], int(os.environ["LINK705_GPSD_PORT"]))
+    except (KeyError, ValueError):
+        return GPSD_ADDR
+
+
+def gpsd_report(addr=None, timeout=GPSD_TIMEOUT):
+    """What gpsd says about each device it has: {"devices": [{"path", "tpv",
+    "sky"}], "answered": bool}. One hard deadline for the whole exchange; a
+    refused, silent, garbling or early-closing peer gives no devices."""
+    none = {"devices": [], "answered": False}
+    deadline = time.monotonic() + timeout
+    sock = None
+    try:
+        sock = socket.create_connection(addr or gpsd_addr(), timeout=timeout)
+        sock.settimeout(max(0.01, deadline - time.monotonic()))
+        sock.sendall(b'?WATCH={"enable":true,"json":true};\n?POLL;\n')
+        buf = b""
+        while len(buf) < 1000000:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return none
+            sock.settimeout(left)
+            chunk = sock.recv(65536)
+            if not chunk:
+                return none
+            buf += chunk
+            lines = buf.split(b"\n")
+            buf = lines.pop()
+            for line in lines:
+                try:
+                    obj = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if isinstance(obj, dict) and obj.get("class") == "POLL":
+                    return {"devices": poll_devices(obj), "answered": True}
+        return none
+    except Exception:
+        return none
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+def poll_devices(poll):
+    """Merge the tpv and sky entries of a POLL object by device path."""
+    devices = {}
+    for key in ("tpv", "sky"):
+        entries = poll.get(key)
+        for e in entries if isinstance(entries, list) else []:
+            if isinstance(e, dict) and isinstance(e.get("device"), str):
+                d = devices.setdefault(e["device"], {"path": e["device"], "tpv": {}, "sky": {}})
+                d[key] = e
+    return list(devices.values())
+
+
+def sat_count(source):
+    for key in ("sats", "uSat"):
+        if isinstance(source.get(key), int) and not isinstance(source.get(key), bool):
+            return source[key]
+    sats = source.get("satellites")
+    if isinstance(sats, list):
+        return sum(1 for x in sats if isinstance(x, dict) and x.get("used"))
+    return 0
+
+
+def best_fix(sources):
+    """The source with the best fix: 3D, then 2D, then the most satellites
+    used, then the earlier one. None when no source has a fix."""
+    best, rank = None, None
+    for src in sources:
+        mode = src.get("mode")
+        if not isinstance(mode, int) or isinstance(mode, bool) or mode < 2:
+            continue
+        r = (mode, sat_count(src))
+        if rank is None or r > rank:
+            best, rank = src, r
+    return best
+
+
+def chrony_tracking():
+    """refid, stratum, offset (seconds) and synced, from chronyc -c tracking.
+    chrony reports an unsynchronised clock as stratum 0 (reference 00000000),
+    so synced is 0 < stratum < 16."""
+    out = run("chronyc", "-c", "tracking", timeout=CHRONYC_TIMEOUT)
+    try:
+        f = out.strip().split("\n")[0].split(",")
+        stratum = int(f[2])
+        offset = float(f[4])
+        if not math.isfinite(offset):
+            raise ValueError("not finite")
+        return {"refid": f[1] or f[0], "stratum": stratum, "offset": offset, "synced": 0 < stratum < 16}
+    except (AttributeError, IndexError, ValueError):
+        return dict(NO_TRACKING)
+
+
+def boot_ready():
+    """The boot settings GPS needs have taken effect: /dev/pps0 and I2C bus 3
+    (/dev/i2c-3) exist. The Pi's serial port is no GPS source, so its console
+    does not matter."""
+    return os.path.exists(under_root("/dev/pps0")) and os.path.exists(under_root("/dev/i2c-3"))
+
+
+def gps_port():
+    for line in (read_small(under_root("/etc/link705/gps.env"), 4096) or "").split("\n"):
+        if line.startswith("GPS_PORT="):
+            value = line[len("GPS_PORT="):].strip().strip("'\"")
+            return value if len(value) <= 256 and value.isprintable() else ""
+    return ""
+
+
+def gps_sources():
+    out = run(os.path.join(LIB, "gps"), "devices", timeout=TIMEOUT)
+    sources = []
+    for line in (out or "").split("\n"):
+        f = line.split("\t", 2)
+        if len(f) == 3 and f[0] in GPS_KINDS and f[1]:
+            sources.append({"kind": f[0], "path": f[1], "label": printable(f[2])})
+    return sources
+
+
+def radio_ports(config, tci):
+    """Every radio's saved port (config.json, tci.env, the bridge's settings),
+    as saved and as the device it leads to. The GPS tab offers none of them;
+    `gps port` refuses them too."""
+    out = []
+    bridge_port = bridge_settings().get("QFT8_CAT_DEVICE", "").strip().strip("'\"")
+    for v in (config.get("cat_device"), (tci or {}).get("cat_device"), bridge_port):
+        if isinstance(v, str) and v:
+            for x in (v, device_of(v)):
+                if x not in out:
+                    out.append(x)
+    return out
+
+
+def gps(config=None, tci=None):
+    out = dict(NO_GPS)
+    out["sources"] = []
+    out["radio_ports"] = safely(radio_ports, [], config or {}, tci or {})
+    out["boot_ready"] = boot_ready()
+    out["port"] = gps_port()
+    if first_line(read_small(under_root("/etc/link705/gps"), 64)) != "on":
+        return out
+    out["switch"] = True
+    listed = gps_sources()
+    report = gpsd_report()
+    out["answered"] = report["answered"]
+    seen = {d["path"]: d for d in report["devices"]}
+    fixes = {}
+    for src in listed:
+        d = seen.get(src["path"])
+        tpv, sky = (d["tpv"], d["sky"]) if d else ({}, {})
+        mode = tpv.get("mode") if isinstance(tpv.get("mode"), int) else 0
+        sats = sat_count({"uSat": sky.get("uSat"), "satellites": sky.get("satellites")})
+        src.update(mode=mode, sats=sats,
+                   state="no-data" if d is None else ("fix" if mode >= 2 else "no-signal"))
+        fixes[src["path"]] = tpv
+    out["sources"] = listed
+    out["best"] = best_fix(listed)
+    if out["best"]:
+        tpv = fixes[out["best"]["path"]]
+        for key in ("lat", "lon"):
+            v = tpv.get(key)
+            out[key] = v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return out
+
+
+def timeserver():
+    return {"switch": first_line(read_small(under_root("/etc/link705/timeserver"), 64)) == "on",
+            "tracking": chrony_tracking()}
+
 
 NO_UPDATE = {"version": "", "latest": "", "tag": "", "has_file": False, "latest_age": None,
              "notes": "", "newer": False, "installer_card": False, "fetch": "", "fetch_reason": "",
@@ -1323,6 +1520,8 @@ def main():
     }
     state["update"] = safely(update, dict(NO_UPDATE))
     state["tailscale"] = safely(tailscale, dict(NO_TAILSCALE))
+    state["gps"] = safely(gps, dict(NO_GPS, sources=[], radio_ports=[]), config, tci)
+    state["timeserver"] = safely(timeserver, {"switch": False, "tracking": dict(NO_TRACKING)})
     login_user = safely(default_login, None)
     state["default_login"] = login_user is not None
     state["default_login_user"] = login_user

@@ -34,7 +34,13 @@ mkdir -p "$tmp/bin" "$tmp/lib"
 fake() { printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n%s\n' "$1" "$tmp" "${2:-exit 0}" > "$tmp/bin/$1"; }
 # systemctl is-active answers from $tmp/active (inactive without it); the
 # update's unit from $tmp/update-active (inactive without it).
-fake systemctl '[ "$1" = is-active ] && { case "$2" in link705-update*) cat '"$tmp"'/update-active 2>/dev/null || echo inactive ;; *) cat '"$tmp"'/active 2>/dev/null || echo inactive ;; esac; }; exit 0'
+# Units listed (one per line) in $tmp/units-absent do not exist: cat, disable,
+# stop and restart of them fail (1, 1, 5, 5); stop fails for units listed in
+# $tmp/stop-fails.
+fake systemctl '[ "$1" = is-active ] && { case "$2" in link705-update*) cat '"$tmp"'/update-active 2>/dev/null || echo inactive ;; *) cat '"$tmp"'/active 2>/dev/null || echo inactive ;; esac; }
+case "$1" in cat|disable|stop|restart) [ -e '"$tmp"'/units-absent ] && grep -q -x -F "$2" '"$tmp"'/units-absent && exit 5 ;; esac
+[ "$1" = stop ] && [ -e '"$tmp"'/stop-fails ] && grep -q -x -F "$2" '"$tmp"'/stop-fails && exit 1
+exit 0'
 # flock: descriptor 7 (qFT8's lock) is taken when $tmp/fetch-busy exists, 8
 # (the radio lock) when $tmp/radio-busy does.
 # With $tmp/radio-busy-later, the radio lock is free the first time and taken after.
@@ -308,7 +314,7 @@ first_boot_files() { grep -v -E '^\./var/lib/cloud/(instances/[^/]+|data)/.* [0-
 reset_run() {
   /bin/rm -rf "$tmp/run" "$tmp/fetch-busy" "$tmp/radio-busy" "$tmp/ro-fails" "$tmp/setmode-fails" "$tmp/setmode-keeps-bridge" \
     "$tmp/boot-opts" "$tmp/boot-rw-fails" "$tmp/rm-fails" "$tmp/radio-busy-later" "$tmp/radio-n" "$tmp/stray" "$tmp/stray-survives-term" "$tmp/stray-survives-kill" \
-    "$tmp/update-active" "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
+    "$tmp/update-active" "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/units-absent" "$tmp/stop-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; echo active > "$tmp/active"
 }
 # update_run_files: what an update leaves in the run directory (made after reset_run, which empties it).
@@ -436,7 +442,7 @@ last_rm=$(grep -n -E '^rm ' "$tmp/calls" | grep -v -F "$ap." | tail -1 | cut -d:
 [ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "order: the restart is not the last call: $(calls)"
 [ "$(line_of '^systemd-run')" -gt "$(line_of '^mount -o remount,ro')" ] || fail "order: restarted before the card was closed"
 [ "$(cat "$tmp/opts")" = ro ] || fail "reset: card left writable"
-grep -q -E '^(nmcli|systemctl (reload|restart|stop|start|disable|enable))' "$tmp/calls" && fail "reset: a network reload or a unit change of its own: $(calls)"
+grep -v -E '^systemctl (cat|disable|stop) (link705-gpsd|link705-gps-i2c@[13])$|^systemctl (cat|restart) chrony$' "$tmp/calls" | grep -q -E '^(nmcli|systemctl (reload|restart|stop|start|disable|enable))' && fail "reset: a network reload or a unit change of its own: $(calls)"
 grep -q -E '^(rm|mv) .*'"$tmp/outside" "$tmp/calls" && fail "reset: a path outside the card was given to rm or mv"
 grep -q -E '^rm .*link705-ap\.nmconnection$' "$tmp/calls" && fail "reset: the card's own network file was removed: $(grep '^rm' "$tmp/calls")"
 ok "the order: qFT8's lock, standby, the card opened, qFT8, settings and sound removed, Wi-Fi last, the card's own network written, the card closed, then the restart asked for two seconds later (power's way), and nothing after it; no nmcli reload"
@@ -524,6 +530,70 @@ grep -q -x "factory-reset: failed: Tailscale was not removed completely" "$tmp/e
 [ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "tailscale fails: no restart: $(calls)"
 [ "$(cat "$tmp/opts")" = ro ] || fail "tailscale fails: card left writable"
 ok "tailscale reset that fails: counted, its words and the step's said, the SSH and Wi-Fi steps still done, the card closed and restarted"
+
+# GPS and the time server: both switches on, all their files there and their
+# units enabled; after the reset none of it is, as on a fresh install. The
+# image's own files (chrony's configuration, /etc/default/gpsd, which the
+# installer made) are not touched.
+gps_paths="etc/link705/gps etc/link705/timeserver etc/link705/gps.env etc/avahi/services/link705-gpsd.service etc/avahi/services/link705-ntp.service etc/NetworkManager/dnsmasq-shared.d/link705-ntp.conf"
+fresh_card; dirty; reset_run
+mkdir -p "$root/etc/avahi/services" "$root/etc/NetworkManager/dnsmasq-shared.d" "$root/etc/chrony"
+printf 'on\n' > "$root/etc/link705/gps"; printf 'on\n' > "$root/etc/link705/timeserver"; printf 'GPS_PORT=/dev/serial0\n' > "$root/etc/link705/gps.env"
+for f in etc/avahi/services/link705-gpsd.service etc/avahi/services/link705-ntp.service etc/NetworkManager/dnsmasq-shared.d/link705-ntp.conf; do echo gps > "$root/$f"; done
+echo 'pool 2.debian.pool.ntp.org iburst' > "$root/etc/chrony/chrony.conf"
+cp "$root/etc/chrony/chrony.conf" "$tmp/chrony.conf.before"; cp "$root/etc/default/gpsd" "$tmp/gpsd.default.before"
+run RESET
+[ "$rc" -eq 0 ] || fail "gps: exit $rc: $(cat "$tmp/err")"
+[ ! -s "$tmp/err" ] || fail "gps: said on stderr: $(cat "$tmp/err")"
+for f in $gps_paths; do [ ! -e "$root/$f" ] && [ ! -L "$root/$f" ] || fail "gps: $f is left"; done
+cmp -s "$root/etc/chrony/chrony.conf" "$tmp/chrony.conf.before" || fail "gps: chrony.conf changed or is gone"
+cmp -s "$root/etc/default/gpsd" "$tmp/gpsd.default.before" || fail "gps: /etc/default/gpsd changed or is gone"
+cmp -s "$root/etc/default/gpsd" "$tmp/fresh-root/etc/default/gpsd" || fail "gps: /etc/default/gpsd is not the image's"
+[ -d "$root/etc/avahi/services" ] && [ -d "$root/etc/NetworkManager/dnsmasq-shared.d" ] || fail "gps: a directory of the image's is gone"
+for u in link705-gpsd link705-gps-i2c@3 link705-gps-i2c@1; do
+  grep -q -E "^systemctl disable .*$u( |\$)" "$tmp/calls" || fail "gps: $u was not disabled: $(calls)"
+  grep -q -E "^systemctl stop .*$u( |\$)" "$tmp/calls" || fail "gps: $u was not stopped: $(calls)"
+done
+grep -q -x 'systemctl restart chrony' "$tmp/calls" || fail "gps: chrony was not restarted: $(calls)"
+grep -q -E '^systemctl (mask|unmask|disable|stop|enable|restart) .*(gpsd\.(service|socket)|gpsdctl)' "$tmp/calls" && fail "gps: Debian's gpsd units were touched: $(calls)"
+[ "$(grep -c '^systemctl restart chrony' "$tmp/calls")" = 1 ] || fail "gps: chrony: more than the one restart: $(calls)"
+[ "$(line_of '^systemctl disable')" -gt "$(line_of '^tailscale')" ] || fail "gps: the step is not after Tailscale: $(calls)"
+[ "$(line_of '^systemctl disable')" -lt "$(line_of '^ssh-login')" ] || fail "gps: the step is not before the SSH login: $(calls)"
+grep -q -x 'factory-reset: GPS and the time server switched off, their files removed' "$tmp/out" || fail "gps: not said: $(cat "$tmp/out")"
+[ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "gps: no restart: $(calls)"
+ok "GPS and the time server on: after the reset the switches, gps.env and the Avahi and dnsmasq files are gone, link705-gpsd and both I2C feeders disabled and stopped, chrony restarted; chrony.conf, /etc/default/gpsd and Debian's gpsd units untouched"
+
+fresh_card; dirty; reset_run
+mkdir -p "$root/etc/avahi/services"; printf 'on\n' > "$root/etc/link705/gps"; echo gps > "$root/etc/avahi/services/link705-gpsd.service"
+printf 'on\n' > "$root/etc/link705/timeserver"; echo "etc/link705/timeserver" > "$tmp/rm-fails"
+run RESET
+[ "$rc" -eq 1 ] || fail "gps fails: exit $rc"
+grep -q -x 'factory-reset: failed: GPS and the time server were not switched off completely' "$tmp/err" || fail "gps fails: not said: $(cat "$tmp/err")"
+[ ! -e "$root/etc/link705/gps" ] && [ ! -e "$root/etc/avahi/services/link705-gpsd.service" ] || fail "gps fails: the other files were not removed"
+[ -e "$root/etc/link705/timeserver" ] || fail "gps fails: setup"
+[ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "gps fails: no restart: $(calls)"
+ok "a GPS file that cannot be removed: counted, the rest done, the card restarted"
+/bin/rm -f "$tmp/rm-fails"
+/bin/rm -f "$root/etc/link705/timeserver"
+
+# A card without the GPS units and without chrony: nothing to do, no failure.
+fresh_card; dirty; reset_run
+printf '%s\n' link705-gpsd link705-gps-i2c@3 link705-gps-i2c@1 chrony > "$tmp/units-absent"
+run RESET
+[ "$rc" -eq 0 ] || fail "gps units absent: exit $rc: $(cat "$tmp/err")"
+[ ! -s "$tmp/err" ] || fail "gps units absent: said on stderr: $(cat "$tmp/err")"
+grep -q -E '^systemctl (disable|stop|restart) ' "$tmp/calls" && fail "gps units absent: a unit that is not there was changed: $(calls)"
+ok "GPS units and chrony not installed: nothing to do, no step fails, exit 0"
+
+# An installed unit whose stop fails is a failure; the others are still done.
+fresh_card; dirty; reset_run
+echo link705-gps-i2c@3 > "$tmp/stop-fails"
+run RESET
+[ "$rc" -eq 1 ] || fail "gps stop fails: exit $rc"
+grep -q -x 'factory-reset: link705-gps-i2c@3 could not be stopped' "$tmp/err" || fail "gps stop fails: not said: $(cat "$tmp/err")"
+[ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "gps stop fails: last line: $(tail -n 1 "$tmp/err")"
+grep -q -x 'systemctl stop link705-gps-i2c@1' "$tmp/calls" && grep -q -x 'systemctl restart chrony' "$tmp/calls" || fail "gps stop fails: the rest was not done: $(calls)"
+ok "an installed GPS unit that cannot be stopped: counted (1 step), the other units and chrony still done"
 
 fresh_card; dirty; reset_run; : > "$tmp/ssh-fails"
 run RESET
@@ -962,10 +1032,10 @@ for l in "$conns" "$netplan" "$root/var/lib/alsa" "$root/etc/link705"; do
   [ -L "$l" ] || fail "directory links: $l is no longer the link"
   grep -q -F "$l" "$tmp/err" || fail "directory links: $l is not named: $(cat "$tmp/err")"
 done
-[ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 3 steps failed; the card restarts" ] || fail "directory links: last line: $(tail -n 1 "$tmp/err")"
+[ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 4 steps failed; the card restarts" ] || fail "directory links: last line: $(tail -n 1 "$tmp/err")"
 [ ! -e "$root/opt/qft8/current" ] || fail "directory links: qFT8 was not removed"
 /bin/rm -rf "$tmp/outside3"
-ok "the directory of the settings, the saved networks, netplan or the sound levels a symbolic link: nothing under it removed or written, named, counted (3 steps); qFT8 still removed"
+ok "the directory of the settings, the saved networks, netplan or the sound levels a symbolic link: nothing under it removed or written, named, counted (4 steps, the GPS one among them); qFT8 still removed"
 
 fresh_card; dirty; reset_run
 /bin/rm -rf "$root/opt/qft8"; mkdir -p "$tmp/outside2/qFT8-v3.39-linux-arm64"; ln -s "$tmp/outside2" "$root/opt/qft8"

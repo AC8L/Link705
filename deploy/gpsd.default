@@ -1,0 +1,5 @@
+# Installed as /etc/default/gpsd. gpsd is started by link705-gpsd.service, not
+# by Debian's units, and never finds ports by itself.
+USBAUTO="false"
+START_DAEMON="false"
+DEVICES=""

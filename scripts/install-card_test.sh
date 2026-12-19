@@ -278,7 +278,7 @@ up_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update'
 up_rules=$(printf '%s\n' "$rules" | grep -E '/update( |$)')
 up_want=$(for v in check start on off betas-on betas-off; do echo "$up_prefix $v"; done)
 [ "$up_rules" = "$up_want" ] || fail "sudo: the update helper's lines are not exactly its six verbs: $up_rules"
-others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|update)( |$)')
+others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|gps|update)( |$)')
 [ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 11 ] || fail "sudo: not eleven other rules: $others"
 printf '%s\n' "$others" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
   fail "sudo: a line of another form: $(printf '%s\n' "$others" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
@@ -293,7 +293,132 @@ if [ -n "$real_visudo" ]; then
 else
   echo "skip - visudo is not on this machine: the sudoers file was not checked with it"
 fi
-ok "the sudo rule: ten lines of the one form and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+ok "the sudo rule: eleven lines of the one form, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+
+# --- GPS: the sudo lines (Task 6) ---
+gps_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps'
+gps_rules=$(printf '%s\n' "$rules" | grep -E '/gps( |$)')
+gps_want=$(printf '%s\n' "$gps_prefix on" "$gps_prefix off" "$gps_prefix timeserver-on" "$gps_prefix timeserver-off" "$gps_prefix port *")
+[ "$gps_rules" = "$gps_want" ] || fail "sudoers_has_gps_verbs: the gps lines are not exactly the five: $gps_rules"
+printf '%s\n' "$rules" | grep -q -E '/gps( *|\*)$' && fail "sudoers_has_gps_verbs: a line names gps with no verb or a bare wildcard"
+printf '%s\n' "$rules" | grep -E '/gps ' | grep -v -E ' (on|off|timeserver-on|timeserver-off|port \*)$' && fail "sudoers_has_gps_verbs: another verb"
+for n in gps gps-run gps-i2c gps-boot; do [ -x "$root/$lib/$n" ] || fail "sudoers_has_gps_verbs: $n is not in the tree"; done
+ok "sudoers_has_gps_verbs: gps on, off, timeserver-on, timeserver-off and port *, and no other gps line"
+
+# --- GPS: units, masks, udev, chrony, modules ---
+for u in link705-gpsd link705-gps-i2c@ link705-gps-hotplug@; do
+  want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
+done
+want etc/udev/rules.d/60-gpsd.rules 644 "$repo/deploy/gpsd-no-hotplug.rules"
+want etc/udev/rules.d/90-link705-gps.rules 644 "$repo/deploy/link705-gps.rules"
+want etc/default/gpsd 644 "$repo/deploy/gpsd.default"
+want "$share/avahi-gpsd.service" 644 "$repo/deploy/avahi-gpsd.service"
+want "$share/avahi-ntp.service" 644 "$repo/deploy/avahi-ntp.service"
+want "$share/nm-dnsmasq-ntp.conf" 644 "$repo/deploy/nm-dnsmasq-ntp.conf"
+want etc/modules-load.d/link705-i2c.conf 644 "$repo/deploy/modules-i2c.conf"
+grep -q -x 'i2c-dev' "$root/etc/modules-load.d/link705-i2c.conf" || fail "modules: i2c-dev is not named"
+grep -q -x 'After=systemd-modules-load.service' "$repo/deploy/link705-gps-i2c@.service" || fail "gps-i2c@: no After=systemd-modules-load.service"
+[ -s "$repo/deploy/gpsd-no-hotplug.rules" ] && grep -v -q -E '^[[:space:]]*(#|$)' "$repo/deploy/gpsd-no-hotplug.rules" && fail "udev_override_present: the override has a rule in it"
+ok "udev_override_present: 60-gpsd.rules (the empty override), the card's own rule, /etc/default/gpsd, the share files and modules-load are in place"
+want etc/chrony/chrony.conf 644 "$repo/deploy/chrony.conf"
+want etc/systemd/system/chrony.service.d/link705.conf 644 "$repo/deploy/chrony-link705.conf"
+ok "chrony_conf_installed: chrony.conf and its drop-in"
+# chrony.service has User=_chrony and only its ExecStart runs as root (`!`): the
+# drop-in's ExecStartPre must say `+`, or it runs as _chrony and cannot write
+# /run/link705/chrony, and chrony does not start on any card.
+grep -q -x 'ExecStartPre=+/usr/local/lib/link705/gps chrony-conf' "$root/etc/systemd/system/chrony.service.d/link705.conf" \
+  || fail "chrony_dropin_runs_as_root: the installed drop-in's ExecStartPre has no '+': $(cat "$root/etc/systemd/system/chrony.service.d/link705.conf")"
+ok "chrony_dropin_runs_as_root: ExecStartPre=+ (full privileges, not chrony.service's User=_chrony)"
+
+# chrony.conf: a Debian one is kept once as .link705-orig, never twice
+rootc="$tmp/rootc"; fresh "$rootc"
+mkdir -p "$rootc/etc/chrony"; printf 'pool 2.debian.pool.ntp.org iburst\n' > "$rootc/etc/chrony/chrony.conf"
+install "$rootc"
+[ "$rc" -eq 0 ] || fail "chrony_conf_installed_orig_kept: exit $rc: $(cat "$tmp/err")"
+[ "$(cat "$rootc/etc/chrony/chrony.conf.link705-orig")" = 'pool 2.debian.pool.ntp.org iburst' ] || fail "chrony_conf_installed_orig_kept: the original is not kept"
+cmp -s "$repo/deploy/chrony.conf" "$rootc/etc/chrony/chrony.conf" || fail "chrony_conf_installed_orig_kept: not replaced"
+install "$rootc"
+[ "$rc" -eq 0 ] || fail "chrony_conf_installed_orig_kept: second run exit $rc"
+[ "$(cat "$rootc/etc/chrony/chrony.conf.link705-orig")" = 'pool 2.debian.pool.ntp.org iburst' ] || fail "chrony_conf_installed_orig_kept: the original was overwritten by the second run"
+fresh "$rootc"; install "$rootc"
+[ ! -e "$rootc/etc/chrony/chrony.conf.link705-orig" ] || fail "chrony_conf_installed_orig_kept: an original made out of nothing"
+ok "chrony_conf_installed_orig_kept: Debian's chrony.conf is kept once as .link705-orig; none made when there was none"
+
+# the boot files
+bstock_config='dtparam=audio=on
+[all]
+arm_boost=1'
+bstock_cmdline='console=serial0,115200 console=tty1 root=PARTUUID=1234abcd-02 rootfstype=ext4 rootwait'
+rootb="$tmp/rootb"; fresh "$rootb"
+mkdir -p "$rootb/boot/firmware"
+printf '%s\n' "$bstock_config" > "$rootb/boot/firmware/config.txt"
+printf '%s\n' "$bstock_cmdline" > "$rootb/boot/firmware/cmdline.txt"
+install "$rootb"
+[ "$rc" -eq 0 ] || fail "boot_files_rewritten_with_orig_kept: exit $rc: $(cat "$tmp/err")"
+cmp -s "$rootb/boot/firmware/config.txt.link705-orig" <(printf '%s\n' "$bstock_config") || fail "boot_files: config.txt original not kept"
+grep -q -x 'dtoverlay=pps-gpio,gpiopin=4,pull=down' "$rootb/boot/firmware/config.txt" || fail "boot_files: no PPS overlay: $(cat "$rootb/boot/firmware/config.txt")"
+grep -q -x 'dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=5,i2c_gpio_scl=6' "$rootb/boot/firmware/config.txt" || fail "boot_files: no i2c-gpio overlay"
+grep -q 'enable_uart' "$rootb/boot/firmware/config.txt" && fail "boot_files: the UART turned on"
+# cmdline.txt is not the GPS's: left as it is, no original made
+cmp -s "$rootb/boot/firmware/cmdline.txt" <(printf '%s\n' "$bstock_cmdline") || fail "boot_files: cmdline.txt changed: $(cat "$rootb/boot/firmware/cmdline.txt")"
+[ ! -e "$rootb/boot/firmware/cmdline.txt.link705-orig" ] || fail "boot_files: a cmdline.txt original made"
+cp "$rootb/boot/firmware/config.txt" "$tmp/b.config"; cp "$rootb/boot/firmware/cmdline.txt" "$tmp/b.cmdline"
+install "$rootb"
+cmp -s "$tmp/b.config" "$rootb/boot/firmware/config.txt" || fail "boot_files: a second run changed config.txt"
+cmp -s "$tmp/b.cmdline" "$rootb/boot/firmware/cmdline.txt" || fail "boot_files: a second run changed cmdline.txt"
+cmp -s "$rootb/boot/firmware/config.txt.link705-orig" <(printf '%s\n' "$bstock_config") || fail "boot_files: config.txt original lost on the second run"
+ls "$rootb/boot/firmware" | grep -q 'link705-new' && fail "boot_files: a temp file is left"
+ok "boot_files_rewritten_with_orig_kept: config.txt rewritten, its original kept once, cmdline.txt untouched, a second run changes nothing"
+
+# an empty cmdline.txt is left alone, and nothing is said of it
+rooty="$tmp/rooty"; fresh "$rooty"; mkdir -p "$rooty/boot/firmware"
+printf '%s\n' "$bstock_config" > "$rooty/boot/firmware/config.txt"
+: > "$rooty/boot/firmware/cmdline.txt"
+install "$rooty"
+[ "$rc" -eq 0 ] || fail "boot refused: exit $rc: $(cat "$tmp/err")"
+[ ! -s "$rooty/boot/firmware/cmdline.txt" ] && [ ! -e "$rooty/boot/firmware/cmdline.txt.link705-orig" ] || fail "boot refused: empty cmdline.txt was touched"
+grep -q 'cmdline.txt' "$tmp/err" && fail "boot: cmdline.txt spoken of: $(cat "$tmp/err")"
+grep -q -x 'dtoverlay=pps-gpio,gpiopin=4,pull=down' "$rooty/boot/firmware/config.txt" || fail "boot: config.txt (a good file) was not done"
+ok "an empty cmdline.txt is left alone, unmentioned; config.txt is still done"
+rootn="$tmp/rootn"; fresh "$rootn"; install "$rootn"
+[ "$rc" -eq 0 ] && [ ! -e "$rootn/boot/firmware/config.txt" ] || fail "no boot files: exit $rc or a file made"
+ok "a card with no /boot/firmware files makes none"
+
+# gps_device_migrated_once
+rootm="$tmp/rootm"; fresh "$rootm"
+mkdir -p "$rootm/etc/link705"
+mkdir -p "$rootm/dev/serial/by-id"; : > "$rootm/dev/ttyACM3"; ln -s ../../ttyACM3 "$rootm/dev/serial/by-id/usb-u-blox_x-if00"
+printf '{"cat_device": "", "gps_device": "/dev/serial/by-id/usb-u-blox_x-if00"}\n' > "$rootm/etc/link705/config.json"
+install "$rootm"
+[ "$rc" -eq 0 ] || fail "gps_device_migrated_once: exit $rc: $(cat "$tmp/err")"
+[ "$(cat "$rootm/etc/link705/gps.env")" = 'GPS_PORT=/dev/serial/by-id/usb-u-blox_x-if00' ] || fail "gps_device_migrated_once: gps.env: $(cat "$rootm/etc/link705/gps.env" 2>&1)"
+[ "$(mode "$rootm/etc/link705/gps.env")" = 644 ] || fail "gps_device_migrated_once: mode"
+printf 'GPS_PORT=/dev/ttyACM9\n' > "$rootm/etc/link705/gps.env"
+install "$rootm"
+[ "$(cat "$rootm/etc/link705/gps.env")" = 'GPS_PORT=/dev/ttyACM9' ] || fail "gps_device_migrated_once: an existing gps.env was overwritten"
+for cj in '{"gps_device": ""}' '{"gps_device": 5}' '{}' 'not json {'; do
+  rootm="$tmp/rootm2"; fresh "$rootm"; mkdir -p "$rootm/etc/link705"; printf '%s\n' "$cj" > "$rootm/etc/link705/config.json"
+  install "$rootm"
+  [ "$rc" -eq 0 ] || fail "gps_device_migrated_once: '$cj': exit $rc: $(cat "$tmp/err")"
+  [ ! -e "$rootm/etc/link705/gps.env" ] || fail "gps_device_migrated_once: '$cj': a gps.env was made"
+done
+# a gps_device that is the radio's own CAT port (cat_device, tci.env, the bridge's) is not carried over
+for radio_in in 'config.json|{"cat_device": "/dev/serial/by-id/usb-cp-if00", "gps_device": "/dev/serial/by-id/usb-cp-if00"}' \
+  'tci.env|CAT_DEVICE=/dev/serial/by-id/usb-cp-if00' 'qft8-bridge.env|QFT8_CAT_DEVICE=/dev/serial/by-id/usb-cp-if00'; do
+  rootm="$tmp/rootm4"; fresh "$rootm"; mkdir -p "$rootm/etc/link705" "$rootm/dev/serial/by-id"
+  : > "$rootm/dev/ttyUSB0"; ln -s ../../ttyUSB0 "$rootm/dev/serial/by-id/usb-cp-if00"
+  printf '{"gps_device": "/dev/serial/by-id/usb-cp-if00"}\n' > "$rootm/etc/link705/config.json"
+  printf '%s\n' "${radio_in#*|}" > "$rootm/etc/link705/${radio_in%%|*}"
+  install "$rootm"
+  [ "$rc" -eq 0 ] || fail "gps_device_migrated_once: radio port ($radio_in): exit $rc: $(cat "$tmp/err")"
+  [ ! -e "$rootm/etc/link705/gps.env" ] || fail "gps_device_migrated_once: a radio's port was carried over ($radio_in): $(cat "$rootm/etc/link705/gps.env")"
+  grep -q 'was not carried over' "$tmp/out" || fail "gps_device_migrated_once: nothing said ($radio_in)"
+done
+rootm="$tmp/rootm3"; fresh "$rootm"; install "$rootm"
+[ ! -e "$rootm/etc/link705/gps.env" ] || fail "gps_device_migrated_once: the example config made a gps.env"
+ok "gps_device_migrated_once: a non-empty gps_device becomes GPS_PORT= once; an existing gps.env, an empty or odd value, or an unreadable config.json leaves none and does not fail"
+[ ! -e "$root/etc/link705/gps" ] && [ ! -e "$root/etc/link705/timeserver" ] || fail "the installer wrote a switch"
+ok "the installer leaves both switches alone"
 
 # --- nothing that changes a running system ---
 grep -q -E '^(apt-get|dpkg-query|useradd|usermod|groupadd|loginctl|visudo|systemctl|systemd-tmpfiles|nmcli|findmnt|mount|umount|amixer|alsactl|chown|pkill|udevadm) ' "$tmp/calls" &&
@@ -746,11 +871,11 @@ grep -q -x 'useradd --system --no-create-home --home-dir /nonexistent --shell /u
 grep -q -x 'usermod -G  link705web' "$tmp/calls" || fail "system: link705web's supplementary groups not emptied: $(calls)"
 grep -E '^usermod ' "$tmp/calls" | grep 'link705web' | grep -v -q -x 'usermod -G  link705web' && fail "system: link705web given a group: $(grep link705web "$tmp/calls")"
 grep -q -x "python3 -m compileall -q $sys/opt/link705/web $sys/usr/local/lib/link705/tci" "$tmp/calls" || fail "system: the web program and the TCI server were not compiled: $(calls)"
-for p in dnsmasq-base curl avahi-daemon nftables; do
+for p in dnsmasq-base curl avahi-daemon nftables gpsd chrony pps-tools; do
   grep -q -x "dpkg-query -W -f=\${Status} $p" "$tmp/calls" || fail "system: $p is not in the package list: $(grep '^dpkg-query' "$tmp/calls")"
   grep '^apt-get install' "$tmp/calls" | grep -q " $p\( \|$\)" || fail "system: $p not installed: $(grep '^apt-get' "$tmp/calls")"
 done
-ok "the pages, the network choice and the update's resume at boot are enabled, the update itself and the qFT8 download are not (and is disabled if an earlier install enabled it), no download is started, no mode is touched, link705web has no supplementary groups, the pages are compiled; dnsmasq-base, curl, avahi-daemon and nftables are installed"
+ok "the pages, the network choice and the update's resume at boot are enabled, the update itself and the qFT8 download are not (and is disabled if an earlier install enabled it), no download is started, no mode is touched, link705web has no supplementary groups, the pages are compiled; dnsmasq-base, curl, avahi-daemon, nftables, gpsd, chrony and pps-tools are installed"
 
 # A card where the disable fails (an older systemd, a unit it does not know): never fatal.
 fresh_sys
@@ -835,6 +960,13 @@ grep -q -x "chown -R root:root $sys/usr/local/lib/link705 $sys/usr/local/share/l
   fail "system: the share directory (with version) is not given to root:root: $(grep '^chown' "$tmp/calls")"
 cmp -s "$repo/VERSION" "$sys/usr/local/share/link705/version" && [ "$(mode "$sys/usr/local/share/link705/version")" = 644 ] || fail "system: version not installed 0644"
 ok "the sudo rule is checked by visudo under a name sudo ignores, then made live; the version file is root:root 0644"
+grep -q -x 'systemctl mask --now gpsd.service gpsd.socket gpsdctl@.service' "$tmp/calls" || fail "gpsd_masked: Debian's gpsd units are not masked: $(grep '^systemctl' "$tmp/calls" | tr '\n' '|')"
+grep '^apt-get install' "$tmp/calls" | grep -q -e '-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold' || fail "apt_conffile_options: the apt call has no --force-confdef/--force-confold: $(grep '^apt-get' "$tmp/calls")"
+ok "gpsd_masked: gpsd.service, gpsd.socket and gpsdctl@.service are masked and stopped (--now); apt installs with --force-confdef and --force-confold"
+grep -E '^systemctl (enable|start|restart|try-restart|disable) ' "$tmp/calls" | grep -q -E 'gps|chrony' && fail "installs_gps_units_not_enabled: a command enables or starts a GPS unit: $(grep -E '^systemctl' "$tmp/calls" | grep -E 'gps|chrony' | tr '\n' '|')"
+[ -e "$sys/etc/systemd/system/link705-gpsd.service" ] && [ -e "$sys/etc/systemd/system/link705-gps-i2c@.service" ] && [ -e "$sys/etc/systemd/system/link705-gps-hotplug@.service" ] || fail "installs_gps_units_not_enabled: a unit is missing"
+grep -q -E '^chown root:root .*link705-gpsd.service' "$tmp/calls" || fail "installs_gps_units_not_enabled: link705-gpsd.service not given to root: $(grep '^chown' "$tmp/calls")"
+ok "installs_gps_units_not_enabled: the three units are installed, and nothing enables, starts or restarts a GPS unit or chrony"
 grep -q -x "chown root:root $sys/etc/link705/sound-saved" "$tmp/calls" || fail "system: sound-saved not given to root:root: $(grep '^chown' "$tmp/calls")"
 fresh_sys; mkdir -p "$sys/etc/link705"
 ln -s "$tmp/elsewhere/nothing-here" "$sys/etc/link705/sound-saved"

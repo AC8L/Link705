@@ -9,9 +9,12 @@ import (
 
 // Config holds daemon settings. AllowTX must be set explicitly to enable transmit.
 type Config struct {
-	CATDevice   string `json:"cat_device"`
-	CATBaud     int    `json:"cat_baud"`
+	CATDevice string `json:"cat_device"`
+	CATBaud   int    `json:"cat_baud"`
+	// GPSDevice is ignored since 1.3: the position comes from gpsd. Kept so
+	// that old files, which carry it, still load.
 	GPSDevice   string `json:"gps_device"`
+	GPSDAddr    string `json:"gpsd_addr"`
 	AudioDevice string `json:"audio_device"`
 	Username    string `json:"username"`
 	Password    string `json:"password"`
@@ -26,6 +29,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		CATBaud:     9600,
+		GPSDAddr:    "127.0.0.1:2947",
 		ControlPort: 50001,
 		CIVPort:     50002,
 		AudioPort:   50003,

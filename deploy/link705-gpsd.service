@@ -1,0 +1,14 @@
+[Unit]
+Description=gpsd: the GPS sources the card recognises (serial, USB u-blox, QMX+ second port, PA1010D over I2C)
+# The I2C feeders make their pseudo-terminals first, so that gps-run lists them.
+After=link705-gps-i2c@3.service link705-gps-i2c@1.service
+
+[Service]
+# gps-run asks `gps devices` and starts gpsd (-N -n -b -G, never writing to a
+# GPS) with those paths; with none it still starts, for hotplug to add to.
+ExecStart=/usr/local/lib/link705/gps-run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -72,3 +72,23 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Fatalf("example ports/baud differ from defaults: %+v", c)
 	}
 }
+
+func TestConfigDefaultGPSDAddr(t *testing.T) {
+	if a := config.Default().GPSDAddr; a != "127.0.0.1:2947" {
+		t.Fatalf("GPSDAddr = %q", a)
+	}
+	c, err := config.Load(writeFile(t, `{"gpsd_addr":"127.0.0.1:3000"}`))
+	if err != nil || c.GPSDAddr != "127.0.0.1:3000" {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
+
+func TestConfigOldGPSDeviceAccepted(t *testing.T) {
+	c, err := config.Load(writeFile(t, `{"gps_device":"/dev/serial/by-id/usb-x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.GPSDAddr != "127.0.0.1:2947" {
+		t.Fatalf("%+v", c)
+	}
+}

@@ -1,7 +1,7 @@
 {
   "cat_device": "",
   "cat_baud": 9600,
-  "gps_device": "",
+  "gpsd_addr": "127.0.0.1:2947",
   "audio_device": "",
   "username": "CHANGE-ME-USERNAME",
   "password": "CHANGE-ME-PASSWORD",

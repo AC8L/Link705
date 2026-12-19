@@ -558,7 +558,7 @@ name="sshd, an earlier build's drop-in, no address, tailscaled not active, SSH's
 
 # ---- 5. the pages answer through Tailscale only while the card can be reached through it (Task 18) ----
 # web_text <limit>: the pages' table, exactly as the watcher loads it.
-web_text() { printf '# Link-705: the pages answer through Tailscale only while the card can be reached through it\ntable inet link705_web\ndelete table inet link705_web\ntable inet link705_web {\n\tset closed {\n\t\ttype inet_service\n\t\tflags timeout\n\t\telements = { 80 timeout %s }\n\t}\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname != { "tailscale0", "lo" } tcp dport @closed drop\n\t}\n}\n' "$1"; }
+web_text() { printf '# Link-705: the pages, gpsd and the time server answer through Tailscale only while the card can be reached through it\ntable inet link705_web\ndelete table inet link705_web\ntable inet link705_web {\n\tset closed {\n\t\ttype inet_service\n\t\tflags timeout\n\t\telements = { 80 timeout %s, 2947 timeout %s }\n\t}\n\tset closed_udp {\n\t\ttype inet_service\n\t\tflags timeout\n\t\telements = { 123 timeout %s }\n\t}\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname != { "tailscale0", "lo" } tcp dport @closed drop\n\t\tiifname != { "tailscale0", "lo" } udp dport @closed_udp drop\n\t}\n}\n' "$1" "$1" "$1"; }
 loads() { grep -c '^nft -f ' "$tmp/calls"; }
 deletes() { count "nft delete table inet link705_web"; }
 said() { grep -c -x -F -- "$1" "$tmp/journal"; }
@@ -572,6 +572,17 @@ name="pages: reached"; reset; online; once
 loaded_with 30s || fail "$name: loaded '$(cat "$tmp/nft-web")'"
 [ "$(said "$J1")" = 1 ] || fail "$name: said '$(cat "$tmp/journal")'"
 ok "$name (Running, Online true, tailscale-bind 0): the table loaded, exactly, with timeout 30s"
+name="web_table_closes_gpsd_port"; reset; online; once
+grep -qF 'elements = { 80 timeout 30s, 2947 timeout 30s }' "$tmp/nft-web" || fail "$name: loaded '$(cat "$tmp/nft-web")'"
+grep -qF 'tcp dport @closed drop' "$tmp/nft-web" || fail "$name: no TCP rule"
+ok "$name: gpsd's port 2947 is in the set closed beside 80, with the same timeout"
+name="web_table_closes_ntp_udp"
+grep -qF 'set closed_udp {' "$tmp/nft-web" && grep -qF 'elements = { 123 timeout 30s }' "$tmp/nft-web" || fail "$name: loaded '$(cat "$tmp/nft-web")'"
+grep -qF 'iifname != { "tailscale0", "lo" } udp dport @closed_udp drop' "$tmp/nft-web" || fail "$name: no UDP rule"
+ok "$name: UDP 123 is in the set closed_udp, same timeout, dropped off tailscale0 and lo"
+name="web_table_still_closes_80"
+grep -qF 'iifname != { "tailscale0", "lo" } tcp dport @closed drop' "$tmp/nft-web" && grep -qE '80 timeout 30s' "$tmp/nft-web" || fail "$name: loaded '$(cat "$tmp/nft-web")'"
+ok "$name: port 80 and its TCP rule are still there"
 name="pages: reached, a second pass"; once
 [ "$(loads)" = 2 ] && [ "$(deletes)" = 0 ] && loaded_with 30s || fail "$name: $(cat "$tmp/calls")"
 ok "$name: loaded again (which renews the 30 seconds)"

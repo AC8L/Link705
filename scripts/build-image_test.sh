@@ -80,6 +80,16 @@ mine=$(sed -n "s/^page_version_re='^\(.*\)\$'\$/\1/p" "$real")
 [ "$page" = "$mine" ] || fail "page_version_re in build-image.sh ($mine) is not CARD_VERSION_RE in app.py ($page)"
 ok "build-image.sh's rule for the card's version is app.py's CARD_VERSION_RE"
 
+# The update file and the base OS (image/build-image.sh): base-os is written
+# after the Digirig driver step, make-update-file.sh is called, and sha256sum
+# is given both files.
+bo=$(grep -n '> "\$mnt/usr/local/share/link705/base-os"' "$real" | head -1 | cut -d: -f1)
+dg=$(grep -n 'digirig-zero-driver.sh" "\$stage/deploy' "$real" | head -1 | cut -d: -f1)
+[ -n "$bo" ] && [ -n "$dg" ] && [ "$bo" -gt "$dg" ] || fail "base-os is not written after the Digirig driver step (base-os line '$bo', driver line '$dg')"
+grep -q 'scripts/make-update-file.sh' "$real" || fail "build-image.sh does not call make-update-file.sh"
+grep -q '^(cd "\$out" && sha256sum "\$name.img.xz" "\$name-update.tar.gz" > SHA256SUMS)$' "$real" || fail "sha256sum is not given both the .img.xz and the -update.tar.gz"
+ok "build-image.sh writes base-os after the driver step, calls make-update-file.sh and sums both files"
+
 # ===== The image's first boot (image/link705-firstboot.sh) =====
 # Its record of the sudo rules the image ships (/etc/link705/sudoers-shipped),
 # which the factory reset's ssh-login reset reads. The first boot is run

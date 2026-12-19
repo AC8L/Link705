@@ -27,9 +27,8 @@ def test_head_line(client, card):
     assert "Lab599 TX-500MP" not in text and "no radio chosen" not in text
     assert head(text).endswith(" · SD card is read-only")
     assert "card writable" not in text
-    for tab in ("Main", "Wi-Fi", "Sound", "qFT8"):
+    for tab in ("Main", "Wi-Fi", "Sound", "Initialize", "qFT8"):   # Initialize: the TCI server's radio
         assert ">%s<" % tab in text
-    assert ">Initialize<" not in text
     card.state_value["card"] = "rw"
     assert head(page(client.get("/"))).endswith(" · SD card is writable")
     card.state_value["radio"]["model"] = ""
@@ -152,9 +151,10 @@ def test_unknown_mode_is_refused(client, card):
     assert card.named("set_mode") == []
 
 
-OLD_NOTE = ("Only one holds the radio. Switching one on switches the other off. Both off = standby. "
+OLD_NOTE = ("Only one holds the radio: switching one on switches the others off. All off = standby. "
             "The choice is kept across reboots.")
-NEW_NOTE = "Off = standby: nothing holds the radio. The choice is kept across reboots."
+NEW_NOTE = ("Only one holds the radio: switching the bridge or TCI on switches the other off. "
+            "Both off = standby. The choice is kept across reboots.")
 
 
 def test_the_emulator_is_hidden_until_it_is_built(card, make_client):
@@ -328,7 +328,7 @@ def test_phone_settings_box(client, card):
     assert 'value="show"' in b and ">New password<" in b and ">Set password<" in b
     assert '<p class="note">%s</p>' % PASS_THROUGH in html.unescape(b)
     for gone in ("Radio type", "Radio port", "Baud", "TX-500<", "CP2102N", "9600",
-                 "select DIG by hand", "Never select a CW mode"):
+                 "selects DIG on the radio itself", "Never select a CW mode"):
         assert gone not in b, gone
     assert "kept-secret-1" not in text
     assert card.named("bridge_password") == []
@@ -343,7 +343,7 @@ def test_phone_settings_box_once_the_emulator_is_built(make_client, card):
     assert "TX-500" in text
     assert "CP2102N USB to UART Bridge …709d3b5f" in text
     assert "9600" in text
-    assert "select DIG by hand" in text
+    assert "it selects DIG on the radio itself" in text
     assert "Never select a CW mode in qFT8" in text
     assert PASS_THROUGH not in html.unescape(text)
     assert "kept-secret-1" not in text

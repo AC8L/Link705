@@ -14,8 +14,10 @@
 #
 # The image is built natively on an arm64 runner: image/build-image.sh
 # downloads the pinned Raspberry Pi OS Lite (64-bit) image, checks its SHA-256
-# and runs scripts/install-card.sh inside it. A release holds one file, the
-# image; its SHA-256 is in the release notes. install.sh needs no release: it
+# and runs scripts/install-card.sh inside it. A release holds three files:
+# the image, the update file (link705-<VERSION>-update.tar.gz, which a card on
+# 1.3 or later installs from its Update page) and SHA256SUMS; the SHA-256 of
+# the image and of the update file are also in the release notes. install.sh needs no release: it
 # builds from the git repository. The stock Raspberry Pi OS image is only kept
 # in the workflow's cache.
 #
@@ -117,12 +119,19 @@ jobs:
         if: github.event.repository.private
         run: |
           image=$(cd dist && ls *.img.xz)
+          update=$(cd dist && ls *-update.tar.gz)
           sum=$(grep " $image\$" dist/SHA256SUMS | cut -d' ' -f1)
           [ -n "$sum" ] || { echo "no SHA-256 of $image in SHA256SUMS" >&2; exit 1; }
+          usum=$(grep " $update\$" dist/SHA256SUMS | cut -d' ' -f1)
+          [ -n "$usum" ] || { echo "no SHA-256 of $update in SHA256SUMS" >&2; exit 1; }
           {
             echo "Image: \`$image\`"
             echo ""
             echo "SHA-256: \`$sum\`"
+            echo ""
+            echo "Update file: \`$update\`"
+            echo ""
+            echo "SHA-256 of the update file: \`$usum\`"
             echo ""
             echo "Download the artifact, unzip it, and flash the .img.xz with Raspberry Pi Imager (Choose OS, Use custom)."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -159,6 +168,9 @@ jobs:
           tag="v${version}-build.${GITHUB_RUN_NUMBER}"
           image=$(cd dist && ls *.img.xz)
           sha=$(grep " $image\$" dist/SHA256SUMS | cut -d' ' -f1)
+          update=$(cd dist && ls *-update.tar.gz)
+          usha=$(grep " $update\$" dist/SHA256SUMS | cut -d' ' -f1)
+          [ -n "$sha" ] && [ -n "$usha" ] || { echo "a SHA-256 is missing from SHA256SUMS" >&2; exit 1; }
           prerelease=''
           case "$version" in *[Aa]lpha*|*[Bb]eta*|*[Rr][Cc]*) prerelease=--prerelease ;; esac
           cat > notes.md <<EOF
@@ -181,9 +193,11 @@ jobs:
 
           SHA-256 of the image: \`${sha}\`
 
+          Cards on 1.3 or later update from their Update page, with \`${update}\` (the Link705 software only; the card's settings are kept). SHA-256 of the update file: \`${usha}\`
+
           qFT8 is not included in the image: it is © Luis Quesada Torres (https://qft8.com), and the card downloads it when you press Install.
           EOF
           sed -i 's/^          //' notes.md
-          gh release create "$tag" "dist/$image" --target "$GITHUB_SHA" \
+          gh release create "$tag" "dist/$image" "dist/$update" dist/SHA256SUMS --target "$GITHUB_SHA" \
             --title "Link705 ${version} (build ${GITHUB_RUN_NUMBER})" \
             --notes-file notes.md $prerelease

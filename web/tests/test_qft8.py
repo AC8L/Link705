@@ -54,9 +54,8 @@ def test_the_page_and_its_tab(client, card):
     assert r.status_code == 200
     text = page(r)
     assert 'aria-current="page">qFT8<' in text
-    for tab in ("Main", "Wi-Fi", "qFT8"):
+    for tab in ("Main", "Wi-Fi", "Initialize", "qFT8"):   # Initialize: the TCI server's radio
         assert ">%s<" % tab in text
-    assert ">Initialize<" not in text and 'href="/initialize"' not in text
     assert "qFT8 on this card" in text
     assert kv(text, "Installed") == "3.39"
     assert kv(text, "Latest available").startswith("3.39")
@@ -313,7 +312,7 @@ def test_not_unpacked_offers_finish_installing(client, card, latest):
     text = page(r)
     assert "qFT8 3.39 has not finished installing." in text
     assert main_buttons(text) == [("/qft8/fetch", "Finish installing", False)]
-    assert "up to date" not in text and "Update" not in text
+    assert "up to date" not in text and "Update" not in text.replace(">Update</a>", "")
     assert REFRESH not in r.data
 
 

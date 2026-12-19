@@ -322,7 +322,7 @@ def test_not_installed_offers_install_alone(client, card):
     ts(card, installed=False, version="", state="not-installed", latest="")
     text = page(client.get("/tailscale"))
     assert [x for x in tab_forms(text) if x[0] == "/tailscale/install"] == [("/tailscale/install", "Install", False)]
-    assert LOOK_UP_FIRST not in text and "Update" not in text
+    assert LOOK_UP_FIRST not in text and "Update" not in text.replace(">Update</a>", "")
 
 
 def test_an_update_asks_first(client, card):

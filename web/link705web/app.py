@@ -24,7 +24,7 @@ from flask import Flask, abort, g, redirect, render_template, request
 
 from .card import TIMED_OUT, Card, CardError
 
-MODES = ("bridge", "emulator", "standby")
+MODES = ("bridge", "emulator", "tci", "standby")
 FETCH_BUSY = ("downloading", "checking", "installing", "removing")
 
 STILL_WORKING = "The card is still working on it. Look again in a minute."
@@ -33,6 +33,8 @@ INSTALLING = "qFT8 is being installed. Wait until it is done."
 REMOVING = "qFT8 is being removed. Wait until it is done."
 NOT_INSTALLED = "qFT8 is not installed."
 RESET_HINT = "Type RESET, in capital letters, to confirm."
+NO_TCI_RADIO = "Choose the TCI Server's radio on the Initialize page first."
+TCI_PORT = 40001
 RESETTING = ('In about a minute it comes up as its own network "Link-705" with the password '
              '"abcdefgh". Join it and open http://10.42.0.1.')
 # The line tailscale reset prints when the card could not sign out (no internet,
@@ -165,23 +167,19 @@ def shown_modes(state, with_emulator):
     modes = state.get("modes", {})
     bridge = modes.get("bridge", "inactive") if state.get("qft8", {}).get("installed") else "inactive"
     emulator = modes.get("emulator", "inactive") if with_emulator else "inactive"
-    return {"bridge": bridge, "emulator": emulator}
+    return {"bridge": bridge, "emulator": emulator, "tci": modes.get("tci", "inactive")}
 
 
 def running_line(state, with_emulator):
     """The state part of the line under the title: the bridge's, or the
-    emulator's when it is the one running (or failed while the bridge is
-    off)."""
+    emulator's or TCI's when it is the one running (or failed while the
+    bridge is off)."""
     shown = shown_modes(state, with_emulator)
-    bridge, emulator = shown["bridge"], shown["emulator"]
-    if bridge == "active":
-        return state_words("Bridge", bridge)
-    if emulator == "active":
-        return state_words("Emulator", emulator)
-    if bridge == "failed":
-        return state_words("Bridge", bridge)
-    if emulator == "failed":
-        return state_words("Emulator", emulator)
+    named = (("Bridge", shown["bridge"]), ("Emulator", shown["emulator"]), ("TCI", shown["tci"]))
+    for word in ("active", "failed"):
+        for who, w in named:
+            if w == word:
+                return state_words(who, w)
     return state_words("Bridge", "inactive")
 
 
@@ -442,6 +440,18 @@ def bridge_block(state):
     return None
 
 
+def tci_part(state):
+    """The TCI server's radio as the pages show it: its profile (or None),
+    whether one is chosen, and where TCI programs connect."""
+    tci = state.get("tci") or {}
+    model = next((m for m in state.get("models", []) if m.get("id") == tci.get("model")), None)
+    net = state.get("network", {})
+    host = net.get("mdns") or next(iter(state.get("hosts") or []), "")
+    return {"chosen": bool(tci.get("chosen")), "model": model, "model_id": tci.get("model", ""),
+            "cat_device": tci.get("cat_device", ""),
+            "address": "%s:%d" % (host, TCI_PORT) if host else ""}
+
+
 def fetch_busy(state):
     """Whether qFT8 is being downloaded, checked, installed or removed."""
     return state["qft8"].get("fetch") in FETCH_BUSY
@@ -450,6 +460,43 @@ def fetch_busy(state):
 def busy_refusal(state):
     """What a change refused while qFT8 is busy says."""
     return REMOVING if state["qft8"].get("fetch") == "removing" else INSTALLING
+
+
+# The Update tab: the words of update's status that mean it is at work, the
+# release page, and the helper's own refusals that the page makes first.
+UPDATE_BUSY = ("downloading", "checking", "installing", "restarting")
+FRESH_FLASH = "this release needs a fresh flash"
+# update.sh's fresh-flash reason names the release it was for.
+FRESH_FLASH_FOR = re.compile(r"this release needs a fresh flash: ([0-9][0-9.]*(?:-beta[0-9]+)?) is made for ")
+RELEASES_URL = "https://github.com/AC8L/Link705/releases"
+INSTALLER_CMD = "curl -fsSL https://raw.githubusercontent.com/AC8L/Link705/main/install.sh | sudo bash"
+INSTALLER_REFUSAL = ("this card was set up with the installer: update it with the installer: "
+                     + INSTALLER_CMD)
+UPDATE_BUSY_REFUSAL = "another action is in progress; try again in a moment"
+
+
+def fresh_flash_latest(up):
+    """Whether the last update failed because the latest release needs a
+    fresh flash: pressing Update again would fail the same way. A reason
+    that names no release counts as the latest's."""
+    reason = up.get("fetch_reason") or ""
+    if up.get("fetch") != "failed" or not reason.startswith(FRESH_FLASH):
+        return False
+    m = FRESH_FLASH_FOR.match(reason)
+    return m is None or m.group(1) == up.get("latest")
+
+
+def update_busy_line(up):
+    """The line on the Update page while something is in progress."""
+    word, latest = up.get("fetch"), up.get("latest") or ""
+    if word == "downloading":
+        return "Downloading %s…" % latest if latest else "Downloading…"
+    if word == "restarting":
+        # Nothing looked up (a resume at boot): no version to name.
+        return ("The card is restarting with %s. Open this page again in a minute." % latest
+                if latest else "The card is restarting. Open this page again in a minute.")
+    return {"checking": "Checking the download…",
+            "installing": "Installing %s…" % latest if latest else "Installing…"}.get(word, "")
 
 
 MB = 1000 * 1000
@@ -643,21 +690,21 @@ def notice_for(result):
 
 def create_app(card: Card | None = None, emulator_ready: bool = False,
                version_file: str = CARD_VERSION_FILE) -> Flask:
-    """version_file: where the card's version is read, once, here (the tests
-    give their own)."""
+    """version_file: where the card's version is read, for every page, so
+    that an install by hand shows at once (the tests give their own)."""
     app = Flask(__name__)
-    version = read_card_version(version_file)
     app.jinja_env.trim_blocks = True
     app.jinja_env.lstrip_blocks = True
     card = Card() if card is None else card
 
     @app.context_processor
     def pages_know_the_emulator():
-        # The tab row (base.html) shows Initialize only with the emulator.
+        # emulator_ready: the emulator's parts of the pages (the Initialize
+        # tab is on every card, for the TCI server's radio).
         # tailscale_on: the Tailscale tab is shown only while its switch is on.
         # ssh_tab: the SSH tab, only where the SSH page is (ssh_page_offered).
         state = g.get("state")
-        return {"emulator_ready": emulator_ready, "version": version, "callsign": CALLSIGN,
+        return {"emulator_ready": emulator_ready, "version": read_card_version(version_file), "callsign": CALLSIGN,
                 "copyright_year": COPYRIGHT_YEAR,
                 "tailscale_on": bool(state) and tailscale_part(state)["switch"] is True,
                 "ssh_tab": bool(state) and ssh_page_offered(state)}
@@ -740,7 +787,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
                     and tailscale_part(g.get("state") or {})["switch"] is not True:
                 return not_found(_error)
             for prefix, page in (("/wifi/", "/wifi"), ("/sound/", "/sound"),
-                                 ("/qft8/", "/qft8"), ("/initialize/", "/initialize"),
+                                 ("/qft8/", "/qft8"), ("/update/", "/update"), ("/initialize/", "/initialize"),
                                  ("/tailscale/switch", "/"), ("/tailscale/", "/tailscale"),
                                  ("/bridge-name", "/")):
                 if request.path.startswith(prefix):
@@ -760,7 +807,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         so it is read again. It is also read again when a mode has failed, this
         time clearing the failure, because this page now shows its reason once."""
         modes = g.state.get("modes", {})
-        if fresh or "failed" in (modes.get("bridge"), modes.get("emulator")):
+        if fresh or "failed" in (modes.get("bridge"), modes.get("emulator"), modes.get("tci")):
             try:
                 g.state = card.state(clear_failed=True)
             except CardError:
@@ -778,6 +825,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             modes=state["modes"], qft8=state["qft8"], bridge=state["bridge"],
             radio=state["radio"], model=model, port=port,
             bridge_block=bridge_block(state), emulator_ready=emulator_ready,
+            tci=tci_part(state),
             address=address_line(state), wifi_line=wifi_line(state),
             ts_way=bool(tailscale_way(ts) or tailscale_address(ts["bridge_bind"])),
             ts_named=bool(tailscale_way(ts)) and bool(ts["dns_name"]),
@@ -804,7 +852,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def mode():
         want = request.form.get("mode", "")
         if want not in MODES:
-            return refused("Unknown mode. Choose bridge, emulator or standby.")
+            return refused("Unknown mode. Choose bridge, emulator, tci or standby.")
         if want == "bridge" and fetch_busy(g.state):
             return refused(busy_refusal(g.state))
         if want == "bridge" and g.state["modes"].get("bridge") != "active":
@@ -813,6 +861,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
                 return refused(NO_QFT8)
         if want == "emulator" and not emulator_ready:
             return refused(NOT_BUILT)
+        if want == "tci" and not tci_part(g.state)["chosen"]:
+            return refused(NO_TCI_RADIO)
         result = card.set_mode(want)
         return main_page(None if result.ok else notice_for(result), fresh=True)
 
@@ -1258,6 +1308,64 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
                                back="/qft8")
         return qft8_after(card.qft8_fetch())
 
+    # The Update tab
+
+    def update_page(notice=None, status=200):
+        up = g.state["update"]
+        busy = up.get("fetch") in UPDATE_BUSY
+        reason = up.get("fetch_reason") or ""
+        return render_template(
+            "update.html", tab="update", head=head_of(g.state), up=up, notice=notice, busy=busy,
+            busy_line=update_busy_line(up), bar=progress_bar(up), looked_up=ago(up.get("latest_age")),
+            failed=up.get("fetch") == "failed", failure="The last update failed: " + reason,
+            fresh_flash=reason.startswith(FRESH_FLASH), releases=RELEASES_URL,
+            installer_cmd=INSTALLER_CMD,
+            offer=bool(up.get("newer") and up.get("has_file") and not up.get("installer_card"))
+            and not busy and not fresh_flash_latest(up)), status
+
+    def update_refused(text):
+        return update_page({"kind": "error", "text": text}, 400)
+
+    @app.get("/update")
+    def update():
+        if g.state["update"].get("fetch") not in UPDATE_BUSY and needs_lookup(g.state, "update"):
+            card.update_check()  # its answer is in the state; a failure is shown there too
+            fresh_state()
+        return update_page()
+
+    @app.post("/update/check")
+    def update_check():
+        result = card.update_check()
+        fresh_state()
+        return update_page(None if result.ok else notice_for(result))
+
+    @app.post("/update/start")
+    def update_start():
+        up = g.state["update"]
+        # The helper makes these refusals too; the page makes them first, as it
+        # does for qFT8, so nothing is asked of the card that cannot happen.
+        if up.get("fetch") in UPDATE_BUSY:
+            return update_refused(UPDATE_BUSY_REFUSAL)
+        if up.get("installer_card"):
+            return update_refused(INSTALLER_REFUSAL)
+        if not up.get("latest"):
+            return update_refused("look the latest release up first")
+        if not up.get("newer"):
+            return update_refused("the card is up to date")
+        if not up.get("has_file"):
+            return update_refused("this release has no update file")
+        if request.form.get("confirm") != "yes":
+            return confirm("Update to %s?" % up["latest"],
+                           "The radio is put in standby, the card downloads and installs %s and "
+                           "restarts: a few minutes. Settings, Wi-Fi, qFT8, the bridge password "
+                           "and Tailscale are kept." % up["latest"], "Update", {}, tab="update",
+                           back="/update")
+        result = card.update_start()
+        if not result.ok:
+            fresh_state()
+            return update_page(notice_for(result))
+        return redirect("/update", 303)
+
     @app.post("/qft8/back")
     def qft8_back():
         previous = g.state["qft8"].get("previous", "")
@@ -1463,7 +1571,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         fresh_state()  # the saved level is read again
         return sound_page({"kind": "ok", "text": "Saved."} if result.ok else notice_for(result))
 
-    # The Initialize page: hidden with the emulator, which talks to one
+    # The Initialize page: the TCI server's radio, on every card; and the
+    # emulator's radio and GPS, hidden with the emulator, which talks to one
     # radio and needs it chosen. The bridge needs no radio settings.
 
     def hidden():
@@ -1474,7 +1583,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         form instead of the saved ports (nothing is saved)."""
         state = g.state
         radio = state["radio"]
-        models = state.get("models", [])
+        models = [m for m in state.get("models", []) if m.get("emulator", True)]
         model = model_of(state) or (models[0] if models else None)
         ports = list(state.get("ports", []))
         listed = {p.get("path") for p in ports}
@@ -1494,8 +1603,14 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         found = found or {}
         cat = found.get("cat") or radio.get("cat_device", "")
         gps = found.get("gps") or radio.get("gps_device", "") or "none"
+        tci = tci_part(state)
+        tci_models = [m for m in state.get("models", []) if m.get("tci_driver")]
+        tci_listed = tci["cat_device"] in {p.get("path") for p in state.get("ports", [])}
         return render_template(
             "initialize.html", tab="initialize", head=head_of(state), notice=notice,
+            tci=tci, tci_models=tci_models, tci_model=tci["model"] or (tci_models[0] if tci_models else None),
+            tci_port=tci["cat_device"], tci_listed=bool(tci["cat_device"]) and tci_listed,
+            tci_on=state["modes"].get("tci") == "active",
             models=models, model=model, ports=ports, bauds=bauds, baud=baud,
             cat=cat, cat_listed=cat in listed, gps=gps,
             present=[p for p in ports if p.get("present")],
@@ -1503,9 +1618,23 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
 
     @app.get("/initialize")
     def initialize():
-        if not emulator_ready:
-            return hidden()
         return initialize_page()
+
+    @app.post("/initialize/tci")
+    def initialize_tci():
+        model = next((m for m in g.state.get("models", [])
+                      if m.get("id") == request.form.get("tci_model", "") and m.get("tci_driver")),
+                     None)
+        if model is None:
+            return initialize_page({"kind": "error", "text": "Choose a radio the TCI Server can serve."},
+                                   400)
+        was_on = g.state["modes"].get("tci") == "active"
+        result = card.tci_save(model["id"], request.form.get("tci_port", ""), model["default_baud"])
+        fresh_state()
+        if not result.ok:
+            return initialize_page(notice_for(result))
+        text = "Saved. The TCI Server was restarted with this radio." if was_on else "Saved."
+        return initialize_page({"kind": "ok", "text": text})
 
     @app.post("/initialize/find")
     def initialize_find():

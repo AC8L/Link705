@@ -40,10 +40,15 @@
 # for the image's kernels (image/digirig-zero-driver.sh), and the hat's
 # overlay: a hat with a programmed EEPROM is found at boot.
 #
-# Writes <out>/link705-<VERSION>[-<LABEL>].img.xz and <out>/SHA256SUMS with its
-# checksum. (The name leaves out Raspberry Pi OS on purpose: the file must
-# not be mistaken for the stock image.) The downloaded image is kept in <work> and reused if its checksum
-# still matches.
+# Writes <out>/link705-<VERSION>[-<LABEL>].img.xz, the update file
+# <out>/link705-<VERSION>[-<LABEL>]-update.tar.gz (the same staged files, packed
+# by scripts/make-update-file.sh, for a card to install from the release page),
+# and <out>/SHA256SUMS with the checksums of both. (The name leaves out
+# Raspberry Pi OS on purpose: the file must not be mistaken for the stock
+# image.) The image records its base OS in /usr/local/share/link705/base-os
+# (raspios= and kernels=), and the update file's MANIFEST repeats it: a card
+# updates only from a file made for the base OS it has. The downloaded image is
+# kept in <work> and reused if its checksum still matches.
 # Exit 0 done, 1 failed, 2 refused arguments.
 set -euo pipefail
 
@@ -198,19 +203,14 @@ chmod 755 "$mnt/usr/sbin/policy-rc.d"
 say "installing Link705 $card_version ($commit) with scripts/install-card.sh --no-live"
 stage=/var/tmp/link705-install
 rm -rf "$mnt$stage"
-mkdir -p "$mnt$stage/bin" "$mnt$stage/web" "$mnt$stage/scripts"
-cp -a "$src"/bin/linux-arm64/. "$mnt$stage/bin/"
-cp -a "$src/deploy" "$mnt$stage/deploy"
-cp -a "$src/web/link705web" "$mnt$stage/web/link705web"
-find "$mnt$stage/web" \( -name __pycache__ -o -name .pytest_cache \) -prune -exec rm -rf {} +
-if [ -n "$build_label" ]; then
-  printf '%s\n' "$card_version" > "$mnt$stage/VERSION"
-else
-  cp -a "$src/VERSION" "$mnt$stage/VERSION"
-fi
-for f in install-card.sh install-qft8.sh bridge-env-update.sh watch-cat.sh; do
-  cp -a "$src/scripts/$f" "$mnt$stage/scripts/$f"
-done
+# Staged on the host first, by the one script every way onto a card uses; the
+# host copy is what the update file is packed from.
+rm -rf "$work/stage"
+stage_version=''
+[ -z "$build_label" ] || stage_version=$card_version
+"$src/scripts/stage-card.sh" "$src" "$work/stage" "$src/bin/linux-arm64" $stage_version
+mkdir -p "$mnt$stage"
+cp -a "$work/stage/." "$mnt$stage/"
 chroot "$mnt" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
   bash "$stage/scripts/install-card.sh" --no-live
@@ -222,6 +222,16 @@ install -m 755 "$here/digirig-zero-driver.sh" "$mnt$stage/scripts/digirig-zero-d
 chroot "$mnt" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
   bash "$stage/scripts/digirig-zero-driver.sh" "$stage/deploy/digirig-zero"
+
+say "the base OS the update file is made for"
+# What the Digirig driver (built for these kernels) and the packages depend on:
+# the release of Raspberry Pi OS and its kernels. The update file's MANIFEST
+# carries the same two lines (scripts/make-update-file.sh).
+kernels=$(ls "$mnt/lib/modules" | LC_ALL=C sort | tr '\n' ' ')
+printf 'raspios=%s\nkernels=%s\n' "$release" "${kernels% }" > "$mnt/usr/local/share/link705/base-os"
+chmod 644 "$mnt/usr/local/share/link705/base-os"
+cp "$mnt/usr/local/share/link705/base-os" "$work/base-os"
+cat "$work/base-os"
 
 say "first boot"
 # install-card.sh made fstab read-only and switched cloud-init off. On the
@@ -293,6 +303,9 @@ say "packing"
 xz -T0 -6 -c "$img" > "$out/$name.img.xz.part"
 mv -f "$out/$name.img.xz.part" "$out/$name.img.xz"
 rm -f "$img"
-(cd "$out" && sha256sum "$name.img.xz" > SHA256SUMS)
+say "the update file"
+"$src/scripts/make-update-file.sh" --stage "$work/stage" --base-os "$work/base-os" \
+  --commit "$commit" --out "$out" --name "$name"
+(cd "$out" && sha256sum "$name.img.xz" "$name-update.tar.gz" > SHA256SUMS)
 cat "$out/SHA256SUMS"
-echo "built $out/$name.img.xz"
+echo "built $out/$name.img.xz and $out/$name-update.tar.gz"

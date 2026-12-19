@@ -196,7 +196,7 @@ printf 'x' | write_atomic "$tmp/nodir/out.txt" 0640 2>/dev/null && fail "wrote i
 ok "write_atomic writes content and mode; fails cleanly"
 
 [ "$(model_get tx500mp RX_COMMAND)" = "RX;" ] || fail "RX_COMMAND"
-[ "$(model_get tx500mp NOTE_1)" = "On the radio, select DIG by hand. qFT8 never selects a mode with the TX-500 type." ] || fail "NOTE_1"
+[ "$(model_get tx500mp NOTE_1)" = "In qFT8, choose the radio type Lab599 TX-500MP: it selects DIG on the radio itself." ] || fail "NOTE_1"
 model_get ../x NAME 2>/dev/null && fail "bad model id accepted"
 model_get nosuch NAME 2>/dev/null && fail "missing model accepted"
 model_get tx500mp NOSUCHKEY 2>/dev/null && fail "missing key accepted"

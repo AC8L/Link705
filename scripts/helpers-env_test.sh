@@ -65,6 +65,7 @@ bare 2 "$helpers/radio-save.sh"
 bare 2 "$helpers/bridge-password.sh" bogus
 bare 2 "$helpers/bridge-once.sh" bogus
 bare 2 "$helpers/qft8-fetch.sh" bogus
+bare 2 "$helpers/update.sh" bogus
 bare 2 "$helpers/power.sh" bogus
 bare 2 "$helpers/find-ports.sh" extra
 bare 2 "$helpers/readonly-fstab.sh" "$tmp/no-such-fstab"

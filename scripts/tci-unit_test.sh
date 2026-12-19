@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Checks of the TCI server's service unit, the units it must never run
+# beside, and its settings file as installed.
+set -u
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+deploy="$here/../deploy"
+unit="$deploy/link705-tci.service"
+fail() { echo "FAIL: $1" >&2; exit 1; }
+ok() { echo "ok - $1"; }
+has() { grep -qxF -- "$2" "$1" || fail "$(basename "$1") is missing the line: $2"; }
+LIB=/usr/local/lib/link705
+
+has "$unit" "Conflicts=qft8-bridge.service link705d.service"
+has "$deploy/qft8-bridge.service" "Conflicts=link705d.service link705-tci.service"
+has "$deploy/link705d.service" "Conflicts=link705-tci.service"
+ok "TCI, the bridge and the emulator each stop the others when started"
+
+has "$unit" "User=link705"
+has "$unit" "EnvironmentFile=/etc/link705/tci.env"
+first_pre=$(grep -n '^ExecStartPre=' "$unit" | head -1)
+[[ "${first_pre#*:}" == "ExecStartPre=$LIB/tci-precheck" ]] || fail "the precheck is not the first ExecStartPre: ${first_pre#*:}"
+grep '^ExecStartPre=' "$unit" | grep -v -x -F "ExecStartPre=$LIB/tci-precheck" | grep -q -v '^ExecStartPre=-' &&
+  fail "an ExecStartPre other than the precheck can stop the start"
+has "$unit" "ExecStartPre=-$LIB/tci-run rx"
+has "$unit" "ExecStart=$LIB/tci-run"
+has "$unit" "ExecStopPost=-$LIB/tci-run rx"
+grep '^ExecStopPost=' "$unit" | grep -q -v '^ExecStopPost=-' && fail "an ExecStopPost is not allowed to fail"
+ok "as link705 with tci.env; the precheck first; the radio returned to receive before every start and after every stop"
+
+has "$unit" "Restart=always"; has "$unit" "RestartSec=2"
+has "$unit" "SuccessExitStatus=143 129 130"
+ok "restarted after any exit; a stop by a signal is not a failure"
+
+env_example="$deploy/tci.env.example"
+for key in CAT_DRIVER CAT_DEVICE CAT_BAUD HAMLIB_MODEL HAMLIB_DIGU HAMLIB_DIGL TCI_AUDIO_DEVICE TCI_DEVICE_NAME TCI_RADIO; do
+  grep -qx "$key=" "$env_example" || fail "tci.env.example: $key is not empty"
+done
+has "$env_example" "TCI_PORT=40001"
+has "$env_example" "TCI_MAX_TX_SECONDS=180"
+has "$env_example" "TCI_TX_BUFFER_MS=300"
+ok "the settings file as shipped names no radio, and the server's own keys have their defaults"

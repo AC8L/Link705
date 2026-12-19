@@ -41,7 +41,7 @@ has "RuntimeDirectory=qft8-bridge"
 has "After=link705-tailscaled.service"
 grep -E '^(Wants|Requires|BindsTo|PartOf|Requisite)=.*link705-tailscaled' "$unit" && fail "the unit pulls link705-tailscaled in: ordering only is allowed"
 ok "the unit has a runtime directory (the bind file) and starts after link705-tailscaled, with no Wants/Requires on it"
-has "Conflicts=link705d.service"
+has "Conflicts=link705d.service link705-tci.service"
 ok "the bridge and link705d conflict"
 if grep -E '^Exec' "$unit" | grep -q -E 'RX;|Device|Speaker|Mic'; then fail "the unit names the radio itself"; fi
 ok "the unit names nothing of the radio itself"

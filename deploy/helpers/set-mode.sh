@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
-# set-mode bridge|emulator|standby: choose which service holds the radio.
-# Run through sudo by the web page. Exit 0 done, 1 failed, 2 refused input.
+# set-mode bridge|emulator|tci|standby: choose which service holds the radio:
+# the qFT8 bridge, the IC-705 emulator (link705d) or the TCI server
+# (link705-tci); never two at once. Run through sudo by the web page.
+# Exit 0 done, 1 failed, 2 refused input.
+#
+# The TCI server's unit returns its own radio to receive after every stop
+# (tci-run rx, from its settings).
 #
 # Stopping the bridge's unit puts the radio back in receive: qFT8 does it
 # itself, and the unit's after-stop step sends the settings' RX command once
-# every process of the bridge has gone. In emulator and standby nothing
+# every process of the bridge has gone. In emulator, tci and standby nothing
 # starts the bridge again, so this sends the RX command once more (card-lib's
 # radio_rx; nothing when the settings name no RX command; a failure is said
-# and the mode change goes on): in emulator once the bridge's stop has
-# returned, before the emulator is enabled; in standby once both stops have
-# returned, so the port is free whichever of the two held it. Not in bridge.
+# and the mode change goes on), once every stop has returned, so the port is
+# free whichever held it, and before the wanted mode is enabled. Not in bridge.
 set -u
 : "${LINK705_LIB:=/usr/local/lib/link705}"
 
-if [ $# -ne 1 ]; then echo "usage: set-mode bridge|emulator|standby" >&2; exit 2; fi
+if [ $# -ne 1 ]; then echo "usage: set-mode bridge|emulator|tci|standby" >&2; exit 2; fi
 mode=$1
 case "$mode" in
-  bridge|emulator|standby) ;;
-  *) echo "set-mode: unknown mode: $mode (use bridge, emulator or standby)" >&2; exit 2 ;;
+  bridge|emulator|tci|standby) ;;
+  *) echo "set-mode: unknown mode: $mode (use bridge, emulator, tci or standby)" >&2; exit 2 ;;
 esac
 
 # One radio action at a time; held until this script ends.
@@ -28,9 +32,12 @@ radio_lock; case $? in
   *) echo "set-mode: cannot use the lock in $LINK705_RUN" >&2; exit 1 ;;
 esac
 
-# Check the bridge can start before anything is stopped or the card opened.
+# Check the bridge (or TCI) can start before anything is stopped or the card opened.
 if [ "$mode" = bridge ]; then
   "$LINK705_LIB/bridge-precheck" || { echo "set-mode: the bridge cannot be started; nothing was changed" >&2; exit 1; }
+fi
+if [ "$mode" = tci ]; then
+  "$LINK705_LIB/tci-precheck" || { echo "set-mode: the TCI server cannot be started; nothing was changed" >&2; exit 1; }
 fi
 
 # The traps come first: a signal during the open must still end in card_close.
@@ -49,14 +56,22 @@ step() { "$@" || { echo "set-mode: failed: $*" >&2; exit 1; }; }
 case "$mode" in
   bridge)
     step systemctl disable --now link705d
+    step systemctl disable --now link705-tci
     step systemctl enable qft8-bridge ;;
   emulator)
     step systemctl disable --now qft8-bridge
+    step systemctl disable --now link705-tci
     radio_rx set-mode
     step systemctl enable link705d ;;
+  tci)
+    step systemctl disable --now qft8-bridge
+    step systemctl disable --now link705d
+    radio_rx set-mode
+    step systemctl enable link705-tci ;;
   standby)
     step systemctl disable --now qft8-bridge
     step systemctl disable --now link705d
+    step systemctl disable --now link705-tci
     radio_rx set-mode ;;
 esac
 
@@ -73,5 +88,6 @@ start() {
 case "$mode" in
   bridge) start qft8-bridge restart ;;
   emulator) start link705d start ;;
+  tci) start link705-tci restart ;;
 esac
 exit "$rc"

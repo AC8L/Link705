@@ -251,6 +251,29 @@ the top of [`image/build-image.sh`](image/build-image.sh).
    connection → qFT8 bridge*, pick the bridge by its name, enter its password,
    then choose your radio's type, its port and its sound device. 73 and enjoy!
 
+### Updating a card
+
+From version 1.3 the card updates itself from the latest release. Open the
+**Update** tab (the version at the foot of every page links to it): it shows
+the card's version, the latest release and its notes. Press **Update to X.Y**
+and confirm once. The card puts the radio in standby, downloads the release's
+update file, checks it against the release's `SHA256SUMS`, installs it and
+restarts. Your settings stay: Wi-Fi, qFT8, the bridge password, Tailscale and
+the mode. A power cut during the install is finished at the next boot.
+
+- Only newer releases are offered. To go back, flash an older image.
+- Betas (versions such as `1.3-beta2`, marked pre-release on the release page)
+  are offered only to a card that is already on a beta. A card on a beta is
+  offered the next beta or the release, whichever is newer; once it is on the
+  release it no longer sees betas. To join the betas, flash a beta's image.
+- A release built on another Raspberry Pi OS than the card's says it needs a
+  fresh flash.
+- A card on 1.2 or older has no Update tab: flash the new image once, or run
+  the one-line installer over SSH (see
+  [B](#b-install-on-your-own-raspberry-pi-os-card)).
+- A card set up with the one-line installer updates with the installer:
+  `curl -fsSL https://raw.githubusercontent.com/AC8L/Link705/main/install.sh | sudo bash`
+
 ### Remote operation with Tailscale
 
 Tailscale is a VPN: it puts your devices into one private network of their
@@ -415,8 +438,8 @@ on the bench]; press "Generate" there for a password of the card's own, or
 "Switch SSH off".
 
 > [!WARNING]
-> **Lab599 TX-500MP owners:** select **DIG** on the radio by hand, choose radio
-> type **TX-500** in qFT8, and **never select a CW mode in qFT8**: with this
+> **Lab599 TX-500MP owners:** choose radio type **Lab599 TX-500MP** in qFT8
+> (it selects DIG itself), and **never select a CW mode in qFT8**: with this
 > setup the radio then transmits continuously. See
 > [`docs/pi-setup.md`](docs/pi-setup.md), "Client settings".
 
@@ -502,11 +525,53 @@ On your device, in qFT8's settings:
 The pictures come from the bench: the TX-500MP on radio B (`/dev/ttySC1`),
 with the hat's DIP 8 OFF.
 
+## TCI Server
+
+The card can also serve one radio over **TCI** (Expert Electronics'
+Transceiver Control Interface), for JTDX, WSJT-X Improved, MSHV and other
+programs that speak it. The program on your computer gets the radio's
+frequency, mode, transmit and audio over the network, with nothing to install
+but the program itself. The TCI Server and the qFT8 Bridge use the same radio
+and sound card, so only one of them runs at a time: switching one on
+switches the other off.
+
+1. Plug the radio into a USB port of the card: its CAT port and its sound
+   card. Tried: the QRP Labs QMX+ (one USB cable). The TX-500MP has its own
+   driver (no Hamlib), with its sound device from a USB interface.
+2. On the **Initialize** page, under **Radio for the TCI Server**, choose the
+   radio and its USB port, and press **Save**. Nothing is sent to the radio.
+3. On the **Main** page, switch the **TCI Server** on. Its row says where the
+   program connects: `<card name>.local:40001`.
+4. In the program: JTDX, for example, has *Settings → Radio → Rig: TCI Client
+   RX1*, server `link705.local:40001`, PTT method CAT.
+
+A few things to know:
+
+- **TCI has no password and no encryption.** Anyone who can reach the card's
+  port can key your transmitter. The server takes clients from the card's
+  own networks only (Wi-Fi, its Access Point); it is not offered through
+  Tailscale.
+- **One program at a time.** A second program from another computer is
+  refused while one is connected. The same computer connecting again takes
+  over, as JTDX does when its settings are saved.
+- **CW is never offered**, and the radio is returned to receive when the
+  program goes away, when its audio stops for a second, after 3 minutes of
+  transmitting, and whenever the server stops or restarts.
+- **On a Mac,** a program blocked by *Privacy & Security → Local Network*
+  cannot reach the card, and JTDX then says "TCI websocket error: Network".
+  Allow it there. If it is allowed and still blocked, the app may be signed
+  under another name than its bundle's (JTDX 2.2.159 is): sign it again with
+  `codesign --force --deep --sign - --identifier tech.jtdx /Applications/jtdx.app`,
+  start it, and allow it once more.
+- The Digirig Zero hat's radios A and B are not offered to the TCI Server
+  yet: their audio is one channel each of the hat's stereo sound card.
+
 ## Tested with
 
 - Raspberry Pi Zero 2 W, Raspberry Pi OS Lite (64-bit, Debian 13 "trixie")
 - Lab599 TX-500MP with the LiNK500MP MK3 interface (CAT, GPS and audio on one USB cable)
-- QRP Labs QMX+ (receive and transmit)
+- QRP Labs QMX+ (receive and transmit), and through the TCI Server with JTDX
+  2.2.159 on a Mac (FT8 on 40 m, 2026-12-17)
 - qFT8 3.42 as the bridge on the card, with the qFT8 3.41 app on an iPhone
 - qFT8 3.46 as the bridge on the card, with qFT8 on a Mac, on the Wi-Fi and
   through Tailscale 1.106.5 (version 1.1, 2026-12-13)
@@ -520,7 +585,10 @@ not been tried.
 
 ## Status
 
-**1.2.** Adds the [Digirig Zero hat](#digirig-zero-hat); radio A
+**1.3-beta1**, a beta of 1.3. Adds the [TCI Server](#tci-server) and
+[updates from the card's Update tab](#updating-a-card). Betas are offered
+only to a card already on a beta: a card on 1.2 flashes this image to join
+them. 1.2 added the [Digirig Zero hat](#digirig-zero-hat); its radio A
 (`/dev/ttySC0`) has not been tried with a radio yet. The qFT8 bridge
 appliance is the part that is ready. The
 repository also holds `link705d`, the start of an **Icom IC-705 network
@@ -551,6 +619,7 @@ installs the working tree on a card over SSH. See
 |---|---|
 | `web/` | The card's web pages: a small Flask app, plain files that are easy to change, with their tests |
 | `deploy/` | systemd units, the helpers behind the pages, radio model files, settings examples |
+| `tci/` | The TCI server: plain Python (the standard library only), with its tests |
 | `install.sh` | The one-line installer for a running Raspberry Pi OS card |
 | `scripts/` | The card installer, the qFT8 installer, and the shell tests |
 | `image/` | The image builder (`docker-build.sh`, `build-image.sh`), the pinned stock image, and the card's first-boot step |

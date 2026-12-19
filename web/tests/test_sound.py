@@ -87,12 +87,12 @@ def test_the_tab_and_its_place(client, make_client):
     r = client.get("/sound")
     assert r.status_code == 200
     t = tabs(page(r))
-    assert [label for _, _, label in t] == ["Main", "Wi-Fi", "Sound", "qFT8"]
+    assert [label for _, _, label in t] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8", "Update"]
     assert [(href, 'class="on"' in attrs) for href, attrs, _ in t if href == "/sound"] == [("/sound", True)]
     assert 'aria-current="page"' in [a for h, a, _ in t if h == "/sound"][0]
     t = tabs(page(make_client(emulator_ready=True).get("/sound")))
-    assert [label for _, _, label in t] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8"]
-    assert [label for _, _, label in tabs(page(client.get("/")))] == ["Main", "Wi-Fi", "Sound", "qFT8"]
+    assert [label for _, _, label in t] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8", "Update"]
+    assert [label for _, _, label in tabs(page(client.get("/")))] == ["Main", "Wi-Fi", "Sound", "Initialize", "qFT8", "Update"]
 
 
 def test_the_list_is_read_when_the_page_is_drawn(client, card):

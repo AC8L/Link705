@@ -32,7 +32,7 @@ def card(lib):
 
 def test_arguments_are_passed_as_they_are(lib, card, tmp_path):
     out = tmp_path / "args"
-    for name in ("set-mode", "power", "wifi", "radio-save", "qft8-fetch", "find-ports"):
+    for name in ("set-mode", "power", "wifi", "radio-save", "qft8-fetch", "find-ports", "tci-save", "update"):
         helper(lib, name, 'for a in "$@"; do printf "%%s|" "$a"; done > "%s.%s"\n' % (out, name))
     assert card.set_mode("bridge; reboot") == Result(True, "", "")
     assert (tmp_path / "args.set-mode").read_text() == "bridge; reboot|"
@@ -42,12 +42,18 @@ def test_arguments_are_passed_as_they_are(lib, card, tmp_path):
     assert (tmp_path / "args.wifi").read_text() == "forget|11111111-2222-3333-4444-555555555555|"
     card.radio_save("tx500mp", "/dev/serial/by-id/a b", 9600, "none")
     assert (tmp_path / "args.radio-save").read_text() == "tx500mp|/dev/serial/by-id/a b|9600|none|"
+    card.tci_save("qmx", "/dev/serial/by-id/a b", 115200)
+    assert (tmp_path / "args.tci-save").read_text() == "qmx|/dev/serial/by-id/a b|115200|"
     card.qft8_fetch()
     assert (tmp_path / "args.qft8-fetch").read_text() == "start|"
     card.qft8_check()
     assert (tmp_path / "args.qft8-fetch").read_text() == "check|"
     card.qft8_back()
     assert (tmp_path / "args.qft8-fetch").read_text() == "back|"
+    card.update_check()
+    assert (tmp_path / "args.update").read_text() == "check|"
+    card.update_start()
+    assert (tmp_path / "args.update").read_text() == "start|"
     card.find_ports()
     assert (tmp_path / "args.find-ports").read_text() == ""
     card.qft8_remove()
@@ -256,3 +262,11 @@ def test_tailscale_has_no_removal_and_start_remove_is_refused_before_sudo(lib, t
     for verb in ("start-remove", "remove"):
         assert card.tailscale(verb).ok is False
     assert not seen.exists()
+
+
+def test_the_sudo_rule_names_the_two_update_verbs_and_no_bare_update():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[2] / "deploy" / "link705-web.sudoers").read_text()
+    rules = [l.strip() for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    prefix = "link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update"
+    assert [r for r in rules if "/update" in r] == [prefix + " check", prefix + " start"]

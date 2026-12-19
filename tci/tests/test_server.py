@@ -1,0 +1,689 @@
+"""The TCI server end to end, on localhost.
+
+The real WebSocket layer, protocol, watchdog and TX-500MP driver, with the
+fake radio (fake_tx500mp) and in-memory audio in place of arecord and aplay.
+A small client here speaks WebSocket as a TCI client does.
+"""
+import asyncio
+import os
+import struct
+
+import pytest
+
+from fake_tx500mp import FakeTX500MP
+from link705tci import frames, wsproto
+from link705tci.cat_lab599 import Lab599
+from link705tci.server import Server, Settings
+
+
+# In-memory audio
+
+class FakeCapture:
+    """Gives blocks of a steady test signal, as arecord would, at real-time pace."""
+    started = 0
+
+    def __init__(self):
+        self.running = False
+
+    async def start(self):
+        FakeCapture.started += 1
+        self.running = True
+
+    async def read(self):
+        await asyncio.sleep(0.01)
+        return [0.25] * 480 if self.running else None
+
+    async def stop(self):
+        self.running = False
+
+
+class FakePlayback:
+    def __init__(self, radio=None, stop_delay=0.0):
+        self.stop_delay = stop_delay
+        self.samples = []
+        self.running = False
+        self.failed = False
+        self.radio = radio
+        self.keyed_at_stop = None
+
+    async def start(self):
+        self.running = True
+
+    async def write(self, samples):
+        self.samples += samples
+
+    async def stop(self):
+        await asyncio.sleep(self.stop_delay)    # aplay playing out what it holds
+        self.running = False
+        if self.radio is not None:
+            self.keyed_at_stop = self.radio.tx
+
+
+# A TCI client
+
+class Client:
+    @classmethod
+    async def connect(cls, port, request=None):
+        self = cls()
+        self.r, self.w = await asyncio.open_connection("127.0.0.1", port)
+        key = "dGhlIHNhbXBsZSBub25jZQ=="
+        self.w.write(request or (
+            "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        self.status = (await self.r.readuntil(b"\r\n\r\n")).decode()
+        self.texts, self.binaries = [], []
+        return self
+
+    def send(self, opcode, payload):
+        mask = os.urandom(4)
+        n = len(payload)
+        head = bytes([0x80 | opcode])
+        if n < 126:
+            head += bytes([0x80 | n])
+        elif n < 65536:
+            head += bytes([0xFE]) + struct.pack(">H", n)
+        else:
+            head += bytes([0xFF]) + struct.pack(">Q", n)
+        self.w.write(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def text(self, s):
+        self.send(wsproto.TEXT, s.encode())
+
+    async def frame(self, timeout=2.0):
+        async def one():
+            b0, b1 = await self.r.readexactly(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", await self.r.readexactly(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", await self.r.readexactly(8))[0]
+            return b0 & 0x0F, await self.r.readexactly(n)
+        return await asyncio.wait_for(one(), timeout)
+
+    async def until_text(self, want, timeout=3.0):
+        """Reads frames until a text line equal to want (or for which want(line) is true)."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while True:
+            op, data = await self.frame(max(0.01, end - loop.time()))
+            if op == wsproto.TEXT:
+                line = data.decode()
+                self.texts.append(line)
+                if (want(line) if callable(want) else line == want):
+                    return line
+            elif op == wsproto.BINARY:
+                self.binaries.append(frames.decode(data))
+
+    async def until_binary(self, stream_type, timeout=3.0):
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while True:
+            op, data = await self.frame(max(0.01, end - loop.time()))
+            if op == wsproto.BINARY:
+                f = frames.decode(data)
+                if f.type == stream_type:
+                    return f
+            elif op == wsproto.TEXT:
+                self.texts.append(data.decode())
+
+    async def close(self):
+        self.w.close()
+        try:
+            await self.w.wait_closed()
+        except (ConnectionError, OSError):
+            pass
+
+
+# The server under test
+
+class Bench:
+    def __init__(self, radio, server, playbacks):
+        self.radio, self.server, self.playbacks = radio, server, playbacks
+
+    @property
+    def port(self):
+        return self.server.port
+
+
+@pytest.fixture
+def bench():
+    def make(**kw):
+        radio = kw.pop("radio", None) or FakeTX500MP(mode=6)
+        playbacks = []
+        stop_delay = kw.pop("stop_delay", 0.0)
+
+        def new_playback():
+            p = FakePlayback(radio, stop_delay)
+            playbacks.append(p)
+            return p
+        settings = Settings(host="127.0.0.1", port=0, program="Link705",
+                            device="Lab599 TX-500MP", vfo_limits=(100000, 56000000),
+                            silence=kw.pop("silence", 0.3), max_tx=kw.pop("max_tx", 30.0),
+                            poll=kw.pop("poll", 0.1), tx_lead=kw.pop("tx_lead", 0.0))
+        driver = Lab599(radio, timeout=0.05)
+        driver._dig = True
+        server = Server(settings, driver, capture=FakeCapture, playback=new_playback)
+        return Bench(radio, server, playbacks)
+    return make
+
+
+def run(coro):
+    return asyncio.run(asyncio.wait_for(coro, 20))
+
+
+async def until_unkeyed(radio, timeout=1.0):
+    """The echo of trx:0,false comes first; the radio unkeys just after it."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while radio.tx and loop.time() < end:
+        await asyncio.sleep(0.02)
+    return not radio.tx
+
+
+def test_a_client_gets_the_greeting_ending_in_ready_and_start(bench):
+    async def go():
+        b = bench()
+        await b.server.start()
+        c = await Client.connect(b.port)
+        assert c.status.startswith("HTTP/1.1 101")
+        await c.until_text("ready;")
+        await c.until_text("start;")
+        assert "protocol:Link705,2.1;" in c.texts
+        assert "vfo:0,0,7074000;" in c.texts and "modulation:0,digu;" in c.texts
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_frequency_from_the_client_reaches_the_radio_and_is_echoed(bench):
+    async def go():
+        b = bench()
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("vfo:0,0,14074000;")
+        await c.until_text("vfo:0,0,14074000;")
+        assert b.radio.freq == 14074000
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_cw_is_refused_and_never_reaches_the_radio(bench):
+    async def go():
+        b = bench()
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("modulation:0,cw;")
+        await c.until_text("modulation:0,digu;")
+        assert b.radio.mode == 6
+        assert not any(w.startswith(("MD3", "MD7")) for w in b.radio.writes)
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_change_made_on_the_radio_is_told_to_the_client(bench):
+    async def go():
+        b = bench()
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        b.radio.freq = 10136000
+        await c.until_text("vfo:0,0,10136000;")
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_client_on_another_host_is_refused_while_one_is_connected(bench):
+    async def go():
+        b = bench()
+        await b.server.start()
+        c1 = await Client.connect(b.port)
+        await c1.until_text("start;")
+        first = c1.w.get_extra_info("sockname")[1]
+        b.server.allow = lambda ip: True
+        # every connection but the first comes from another machine
+        b.server.host_of = lambda peer: peer[0] if peer[1] == first else "192.168.1.50"
+        c2 = await Client.connect(b.port)
+        assert c2.status.startswith("HTTP/1.1 503")
+        c1.text("vfo:0,0,14074000;")
+        await c1.until_text("vfo:0,0,14074000;")   # the first keeps its session
+        b.server.host_of = lambda peer: peer[0]
+        await c2.close()
+        await c1.close()
+        await asyncio.sleep(0.2)
+        c3 = await Client.connect(b.port)
+        assert c3.status.startswith("HTTP/1.1 101")
+        await c3.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_new_connection_from_the_same_host_takes_over_and_unkeys_the_old(bench):
+    # JTDX opens its next connection before it closes the last one (Test CAT,
+    # the settings dialog); refusing it left JTDX with no session at all.
+    async def go():
+        b = bench(silence=5.0)
+        await b.server.start()
+        c1 = await Client.connect(b.port)
+        await c1.until_text("start;")
+        c1.text("trx:0,true;")
+        await c1.until_text("trx:0,true;")
+        assert b.radio.tx
+        c2 = await Client.connect(b.port)
+        assert c2.status.startswith("HTTP/1.1 101")
+        assert not b.radio.tx                      # unkeyed before the new one is served
+        await c2.until_text("start;")
+        with pytest.raises((asyncio.IncompleteReadError, ConnectionError)):
+            while True:                            # the old connection is closed
+                await c1.frame(1.0)
+        c2.text("vfo:0,0,14074000;")
+        await c2.until_text("vfo:0,0,14074000;")   # and the new one is the session
+        await c1.close()
+        await c2.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_request_that_is_not_websocket_gets_400(bench):
+    async def go():
+        b = bench()
+        await b.server.start()
+        c = await Client.connect(b.port, request=b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert c.status.startswith("HTTP/1.1 400")
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_receive_audio_comes_in_the_clients_format_and_block_size(bench):
+    async def go():
+        b = bench()
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("audio_stream_sample_type:int16;audio_stream_channels:1;"
+               "audio_stream_samples:960;audio_start:0;")
+        await c.until_text("audio_start:0;")
+        f = await c.until_binary(frames.RX_AUDIO_STREAM)
+        assert (f.fmt, f.channels, f.length, f.rate) == (frames.INT16, 1, 960, 48000)
+        assert f.samples[0] == pytest.approx(0.25, abs=1e-4)
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_stereo_receive_audio_carries_the_sample_in_both_channels(bench):
+    async def go():
+        b = bench()
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("audio_start:0;")
+        f = await c.until_binary(frames.RX_AUDIO_STREAM)
+        assert (f.fmt, f.channels, f.length) == (frames.FLOAT32, 2, 2048)
+        assert f.samples[:4] == pytest.approx([0.25] * 4)
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_transmit_keys_the_radio_sends_chrono_and_plays_the_clients_audio(bench):
+    async def go():
+        b = bench(silence=5.0)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("audio_start:0;trx:0,true,tci;")
+        await c.until_text("trx:0,true;")
+        assert b.radio.tx
+        chrono = await c.until_binary(frames.TX_CHRONO)
+        assert chrono.length == 2048 and chrono.channels == 2
+        tone = [0.5, 0.0] * 1024           # stereo: left 0.5, right 0
+        c.send(wsproto.BINARY, frames.encode(frames.TX_AUDIO_STREAM, tone, fmt=frames.FLOAT32,
+                                             rate=48000, channels=2))
+        await asyncio.sleep(0.2)
+        played = b.playbacks[-1].samples
+        assert len(played) == 1024 and played[0] == pytest.approx(0.5)
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;")
+        assert await until_unkeyed(b.radio)
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_transmit_asks_for_the_lead_at_once_then_keeps_pace(bench):
+    async def go():
+        b = bench(silence=5.0, tx_lead=0.2)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_binary(frames.TX_CHRONO)
+        loop = asyncio.get_running_loop()
+        end = loop.time() + 0.05
+        n = 1
+        while loop.time() < end:
+            try:
+                op, data = await c.frame(max(0.001, end - loop.time()))
+            except asyncio.TimeoutError:
+                break
+            if op == wsproto.BINARY and frames.decode(data).type == frames.TX_CHRONO:
+                n += 1
+        # 0.2 s of 1024-sample blocks is 10 frames; without a lead, 3 at most in 50 ms
+        assert n >= 10
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;")
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_when_the_client_unkeys_the_audio_in_hand_plays_out_before_the_radio_unkeys(bench):
+    async def go():
+        b = bench(silence=5.0)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;")
+        assert await until_unkeyed(b.radio)
+        assert b.playbacks[-1].keyed_at_stop is True
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_the_unkey_echo_does_not_wait_for_the_audio_to_play_out(bench):
+    # JTDX waits 1 s for the trx echo, then counts the rig as failed and
+    # starts its connection again (TCITransceiver::do_ptt).
+    async def go():
+        b = bench(silence=5.0, stop_delay=1.5, poll=0.1)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;", timeout=3)
+        assert loop.time() - t0 < 0.5
+        # while the audio plays out the radio is still keyed: the poll must
+        # not tell the client so
+        with pytest.raises(asyncio.TimeoutError):
+            await c.until_text("trx:0,true;", timeout=1.7)
+        for _ in range(20):
+            if not b.radio.tx:
+                break
+            await asyncio.sleep(0.05)
+        assert not b.radio.tx and b.playbacks[-1].keyed_at_stop is True
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_client_that_goes_away_while_the_audio_plays_out_leaves_the_radio_unkeyed(bench):
+    async def go():
+        b = bench(silence=5.0, stop_delay=1.0)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;")
+        await c.close()                  # during the play-out
+        await asyncio.sleep(2.0)
+        assert not b.radio.tx
+        await b.server.close()
+    run(go())
+
+
+def test_an_unkey_cut_off_by_the_client_leaving_still_stops_the_audio(bench, caplog):
+    # On the bench: JTDX left during a transmission, the silence watchdog's
+    # unkey was cancelled with the watchdog when the session ended, and the
+    # aplay it was to stop held the sound card from then on.
+    async def go():
+        b = bench(silence=0.3)
+        slow = b.server.cat.unkey
+
+        def slow_unkey():
+            import time
+            time.sleep(0.5)
+            slow()
+        b.server.cat.unkey = slow_unkey
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        await asyncio.sleep(0.5)          # the watchdog's unkey has begun
+        await c.close()
+        await asyncio.sleep(1.5)
+        assert not b.radio.tx
+        assert b.playbacks[-1].running is False
+        await b.server.close()
+    caplog.set_level("INFO")
+    run(go())
+    assert any("unkeyed" in r.getMessage() for r in caplog.records)
+
+
+def test_a_safety_unkey_unkeys_the_radio_before_the_audio_stops(bench):
+    async def go():
+        b = bench(silence=0.3)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        await c.until_text("trx:0,false;", timeout=3)
+        assert b.playbacks[-1].keyed_at_stop is False
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_the_unkey_line_counts_what_the_transmission_carried(bench, caplog):
+    async def go():
+        b = bench(silence=5.0)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_binary(frames.TX_CHRONO)
+        c.send(wsproto.BINARY, frames.encode(frames.TX_AUDIO_STREAM, [0.1, 0.0] * 1024,
+                                             fmt=frames.FLOAT32, rate=48000, channels=2))
+        await asyncio.sleep(0.1)
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;")
+        await c.close()
+        await b.server.close()
+    caplog.set_level("INFO")
+    run(go())
+    line = next(r.getMessage() for r in caplog.records if "unkeyed" in r.getMessage())
+    assert "1 audio frames" in line and "1024 samples" in line and "chrono" in line
+
+
+def test_transmit_audio_is_read_with_the_agreed_channels_not_the_frame_header(bench):
+    # JTDX never fills in the channels field of its TX_AUDIO_STREAM frames:
+    # it holds whatever the reused buffer held before.
+    async def go():
+        b = bench(silence=5.0)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_binary(frames.TX_CHRONO)
+        c.send(wsproto.BINARY, frames.encode(frames.TX_AUDIO_STREAM, [0.5, 0.0] * 1024,
+                                             fmt=frames.FLOAT32, rate=48000, channels=7))
+        await asyncio.sleep(0.1)
+        played = b.playbacks[-1].samples
+        assert len(played) == 1024 and all(v == pytest.approx(0.5) for v in played)
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;")
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_no_transmit_audio_unkeys_the_radio(bench):
+    async def go():
+        b = bench(silence=0.3)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        assert b.radio.tx
+        await c.until_text("trx:0,false;", timeout=3)
+        assert not b.radio.tx
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_the_key_down_limit_unkeys_with_audio_flowing(bench):
+    async def go():
+        b = bench(silence=5.0, max_tx=0.5)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        audio = frames.encode(frames.TX_AUDIO_STREAM, [0.1] * 200, fmt=frames.FLOAT32,
+                              rate=48000, channels=2)
+
+        async def feed():
+            while True:
+                c.send(wsproto.BINARY, audio)
+                await asyncio.sleep(0.05)
+        t = asyncio.ensure_future(feed())
+        await c.until_text("trx:0,false;", timeout=3)
+        t.cancel()
+        assert not b.radio.tx
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_client_that_goes_away_while_transmitting_leaves_the_radio_unkeyed(bench):
+    async def go():
+        b = bench(silence=5.0)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        assert b.radio.tx
+        await c.close()
+        for _ in range(50):
+            if not b.radio.tx:
+                break
+            await asyncio.sleep(0.05)
+        assert not b.radio.tx and b.radio.writes[-1] == "RX;"
+        await b.server.close()
+    run(go())
+
+
+def test_closing_the_server_while_transmitting_unkeys(bench):
+    async def go():
+        b = bench(silence=5.0)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        await b.server.close()
+        assert not b.radio.tx
+        await c.close()
+    run(go())
+
+
+def test_ping_is_answered_with_pong(bench):
+    async def go():
+        b = bench()
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.send(wsproto.PING, b"hi")
+        while True:
+            op, data = await c.frame()
+            if op == wsproto.PONG:
+                assert data == b"hi"
+                break
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_radio_that_does_not_answer_at_connect_closes_the_client(bench):
+    async def go():
+        b = bench(radio=FakeTX500MP(silent=True))
+        await b.server.start()
+        c = await Client.connect(b.port)
+        assert c.status.startswith("HTTP/1.1 503")
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+# Only the local network
+
+@pytest.mark.parametrize("ip,ok", [("192.168.1.13", True), ("10.42.0.5", True),
+                                   ("172.16.4.4", True), ("127.0.0.1", True),
+                                   ("100.101.102.103", True),          # Tailscale
+                                   ("169.254.9.9", True), ("fe80::1", True), ("::1", True),
+                                   ("fd7a:115c:a1e0::1", True),        # Tailscale IPv6
+                                   ("8.8.8.8", False), ("2001:4860::8888", False),
+                                   ("100.128.0.1", False), ("not an address", False)])
+def test_local_addresses(ip, ok):
+    from link705tci.server import is_local_address
+    assert is_local_address(ip) is ok
+
+
+def test_a_client_from_outside_the_local_network_is_refused(bench):
+    async def go():
+        b = bench()
+        b.server.allow = lambda ip: False
+        await b.server.start()
+        c = await Client.connect(b.port)
+        assert c.status.startswith("HTTP/1.1 403")
+        assert not any(w == "IF;" for w in b.radio.writes)   # the radio was not even read
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+# On the same link as the card: a home network's global IPv6 prefix
+
+ROUTE = """Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
+wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
+wlan0\t0001A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0
+"""
+IF_INET6 = """2600404020de25001c964392e043ca35 03 40 00 00 wlan0
+fe80000000000000ba27ebfffe123456 03 40 20 80 wlan0
+00000000000000000000000000000001 01 80 10 80 lo
+"""
+
+
+def test_card_networks_from_the_kernels_tables():
+    from link705tci.server import card_networks
+    nets = {str(n) for n in card_networks(ROUTE, IF_INET6)}
+    assert "192.168.1.0/24" in nets
+    assert "2600:4040:20de:2500::/64" in nets
+    assert "0.0.0.0/0" not in nets          # the default route is not a link
+
+
+@pytest.mark.parametrize("ip,ok", [("2600:4040:20de:2500:aaaa::1", True),
+                                   ("2600:4040:20de:2501::1", False),
+                                   ("8.8.8.8", False)])
+def test_an_address_on_the_cards_own_links_is_local(ip, ok):
+    from link705tci.server import card_networks, is_local_address
+    assert is_local_address(ip, card_networks(ROUTE, IF_INET6)) is ok

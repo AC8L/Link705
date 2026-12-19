@@ -1,0 +1,40 @@
+[Unit]
+Description=TCI server: the radio chosen on the Initialize page, for JTDX, WSJT-X Improved, MSHV and other TCI programs
+Wants=network-online.target
+After=network-online.target
+# The TCI server, the qFT8 bridge and the IC-705 emulator never hold the
+# radio together: starting any one of them stops the others.
+Conflicts=qft8-bridge.service link705d.service
+
+[Service]
+User=link705
+# The radio (written by the Initialize page: tci-save) and the server's own
+# settings. The radio's sound device and CAT port belong to the groups audio
+# and dialout, which link705 is in.
+EnvironmentFile=/etc/link705/tci.env
+# The precheck comes first and is the one command here that can stop a
+# start: without a radio chosen, or for a Hamlib radio without rigctld, the
+# server does not run at all.
+ExecStartPre=/usr/local/lib/link705/tci-precheck
+# The radio is returned to receive before every start and after every stop
+# (once the server and rigctld have gone), so that it is never left
+# transmitting when the server dies. Both are needed: when every process of
+# the unit is killed at once (systemctl kill -s KILL), the ExecStopPost
+# command is killed too, and only the ExecStartPre of the automatic restart,
+# two seconds later, reaches the radio. A failure is ignored (cable out,
+# radio off).
+ExecStartPre=-/usr/local/lib/link705/tci-run rx
+# rigctld for a Hamlib radio, then the server; on a stop the server goes
+# first (it unkeys a keyed radio on its way out), then rigctld.
+ExecStart=/usr/local/lib/link705/tci-run
+ExecStopPost=-/usr/local/lib/link705/tci-run rx
+TimeoutStopSec=30
+# The launcher ends with 143, 129 or 130 after TERM, HUP or INT: a clean stop.
+SuccessExitStatus=143 129 130
+# Restart after any exit, clean or not, so every death is followed by the
+# return to receive above. "systemctl stop" and set-mode still stop it.
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

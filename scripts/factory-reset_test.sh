@@ -25,14 +25,16 @@ printf 'link705d stand-in\n' > "$src/bin/link705d"
 printf 'benchprobe stand-in\n' > "$src/bin/benchprobe"
 cp -R "$repo/deploy" "$src/deploy"
 cp -R "$repo/web/link705web" "$src/web/link705web"
+mkdir -p "$src/tci" && cp -R "$repo/tci/link705tci" "$src/tci/link705tci" && rm -rf "$src/tci/link705tci/__pycache__"
 for s in install-card.sh install-qft8.sh bridge-env-update.sh watch-cat.sh; do cp "$repo/scripts/$s" "$src/scripts/$s"; done
 cp "$repo/VERSION" "$src/VERSION"
 
 # Fakes, each noting its name and arguments in $tmp/calls.
 mkdir -p "$tmp/bin" "$tmp/lib"
 fake() { printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n%s\n' "$1" "$tmp" "${2:-exit 0}" > "$tmp/bin/$1"; }
-# systemctl is-active answers from $tmp/active (inactive without it).
-fake systemctl '[ "$1" = is-active ] && { cat '"$tmp"'/active 2>/dev/null || echo inactive; }; exit 0'
+# systemctl is-active answers from $tmp/active (inactive without it); the
+# update's unit from $tmp/update-active (inactive without it).
+fake systemctl '[ "$1" = is-active ] && { case "$2" in link705-update*) cat '"$tmp"'/update-active 2>/dev/null || echo inactive ;; *) cat '"$tmp"'/active 2>/dev/null || echo inactive ;; esac; }; exit 0'
 # flock: descriptor 7 (qFT8's lock) is taken when $tmp/fetch-busy exists, 8
 # (the radio lock) when $tmp/radio-busy does.
 # With $tmp/radio-busy-later, the radio lock is free the first time and taken after.
@@ -164,6 +166,8 @@ image() {
   echo k > "$root/opt/keep/f"; echo k > "$root/opt/qFT8-v3.39-linux-arm64"
   echo k > "$root/var/lib/link705/staging-manual/qFT8-v3.39-linux-arm64.tar.gz"; echo k > "$root/var/lib/link705/keep"
   echo k > "$root/etc/link705/keep.conf"; echo k > "$root/var/lib/alsa/other.state"
+  # The image's own record of the base system (the update compares by it): kept.
+  mkdir -p "$root/usr/local/share/link705"; echo base > "$root/usr/local/share/link705/base-os"
   # Imager's seed files that a reset keeps (the login user and SSH), and
   # cloud-init's own files beside the two that hold the network.
   mkdir -p "$root/boot/firmware" "$root/etc/cloud" "$root/var/lib/cloud/instances/i-0123/sem" "$root/var/lib/cloud/data" \
@@ -212,10 +216,16 @@ dirty() {
   echo f > "$root/var/lib/qft8/.cache/fontconfig/x"; echo h > "$root/var/lib/qft8/.cache/.hidden"
   echo NEWPASS1 > "$root/var/lib/qft8/.qft8-bridge/password"; echo a > "$root/var/lib/qft8/.qft8-bridge/access"
   echo half > "$root/var/lib/link705/staging/qFT8-v3.40-linux-arm64.tar.gz"
+  # An update downloaded and staged, and its marker.
+  mkdir -p "$root/var/lib/link705/staging-update/tree/deploy"
+  echo u > "$root/var/lib/link705/staging-update/link705-update.tar.gz"; echo s > "$root/var/lib/link705/staging-update/SHA256SUMS"
+  echo u > "$root/var/lib/link705/staging-update/tree/deploy/x"
+  printf 'version=1.3\nsha256=ab\nmode=hat\ntag=v1.3\n' > "$root/var/lib/link705/update-pending"
   echo "QFT8_BRIDGE_PASSWORD=my-own-pass-1" > "$root/etc/link705/bridge-password.env"
   echo answered > "$root/etc/link705/radio-check"
   printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/serial/by-id/usb-x\n' >> "$root/etc/link705/qft8-bridge.env"
   echo '{"cat_device": "/dev/serial/by-id/usb-x"}' > "$root/etc/link705/config.json"; chmod 600 "$root/etc/link705/config.json"
+  printf 'TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\n' >> "$root/etc/link705/tci.env"
   echo 'state.Device {}' > "$root/var/lib/alsa/asound.state"
   echo Device > "$root/etc/link705/sound-saved"
   echo client > "$root/etc/link705/wifi-mode"
@@ -239,7 +249,7 @@ dirty() {
   # Half-written settings, left by a power cut in write_atomic or write_secret.
   echo "QFT8_BRIDGE_PASSWORD=my-own-pass-1" > "$root/etc/link705/bridge-password.env.Ab12Cd"
   echo "QFT8_TX_VOLUME=10" > "$root/etc/link705/qft8-bridge.env.Xy34Zz"; echo '{"x": 1}' > "$root/etc/link705/config.json.Qq11Ww"
-  for n in sound-saved wifi-mode tailscale radio-check; do echo "left $n" > "$root/etc/link705/$n.Lf01Ov"; done
+  for n in sound-saved wifi-mode tailscale radio-check tci.env; do echo "left $n" > "$root/etc/link705/$n.Lf01Ov"; done
   # Passwords in the saved networks, and a ~ copy and a leftover of one.
   printf 'psk=correct horse\n' >> "$conns/link705-0123456789ab.nmconnection"
   cp "$conns/link705-0123456789ab.nmconnection" "$conns/link705-0123456789ab.nmconnection~"
@@ -296,8 +306,14 @@ first_boot_files() { grep -v -E '^\./var/lib/cloud/(instances/[^/]+|data)/.* [0-
 reset_run() {
   /bin/rm -rf "$tmp/run" "$tmp/fetch-busy" "$tmp/radio-busy" "$tmp/ro-fails" "$tmp/setmode-fails" "$tmp/setmode-keeps-bridge" \
     "$tmp/boot-opts" "$tmp/boot-rw-fails" "$tmp/rm-fails" "$tmp/radio-busy-later" "$tmp/radio-n" "$tmp/stray" "$tmp/stray-survives-term" "$tmp/stray-survives-kill" \
-    "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
+    "$tmp/update-active" "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; echo active > "$tmp/active"
+}
+# update_run_files: what an update leaves in the run directory (made after reset_run, which empties it).
+update_run_files() {
+  mkdir -p "$tmp/run"
+  for n in update-latest update-notes update.status update.size update-install.err; do echo "left $n" > "$tmp/run/$n"; done
+  : > "$tmp/run/update.lock"
 }
 run() { LINK705_ROOT="$root" LINK705_LIB="$tmp/lib" LINK705_RUN="$tmp/run" bash "$script" "$@" >"$tmp/out" 2>"$tmp/err"; rc=$?; }
 # run_boot: run, with the boot partition's mount point given (the tests' way
@@ -315,9 +331,15 @@ untouched() {
 
 # --- the reset of a used card ---
 
-fresh_card; dirty; reset_run
+fresh_card; dirty; reset_run; update_run_files
 run RESET
 [ "$rc" -eq 0 ] || fail "reset: exit $rc: $(cat "$tmp/err")"
+for n in update-latest update-notes update.status update.size update-install.err; do [ ! -e "$tmp/run/$n" ] || fail "reset: $n is left in the run directory"; done
+[ -e "$tmp/run/update.lock" ] || fail "reset: the update's lock file was removed"
+[ ! -e "$root/var/lib/link705/update-pending" ] || fail "reset: the update marker is left"
+[ -d "$root/var/lib/link705/staging-update" ] && [ -z "$(ls -A "$root/var/lib/link705/staging-update")" ] || fail "reset: staging-update is not an empty directory"
+[ "$(cat "$root/usr/local/share/link705/base-os")" = base ] || fail "reset: base-os was not kept"
+ok "an update's leftovers are gone (its staging emptied but the directory kept, the marker, the run files; the lock file stays) and base-os is kept"
 [ ! -s "$tmp/err" ] || fail "reset: said on stderr: $(cat "$tmp/err")"
 [ "$(tail -n 1 "$tmp/out")" = "factory-reset: done; the card restarts as Link-705" ] || fail "reset: last line: $(tail -n 1 "$tmp/out")"
 grep -q -x 'factory-reset: qFT8 removed' "$tmp/out" || fail "reset: no line for qFT8: $(cat "$tmp/out")"
@@ -334,19 +356,22 @@ missing=$(LC_ALL=C comm -23 "$tmp/fresh-reset" "$tmp/after" | tr '\n' '|')
 ok "a used card after the reset is, file by file (contents, modes, links), the card a fresh install makes on the same system, but for the new machine id and cloud-init's files of the first boot (their directories kept); qFT8's home is the skeleton's files again and /opt/qft8 is gone; the wired netplan file, the keys, and everything beside the places emptied are kept"
 
 links_wiped reset
-for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check; do
+for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env; do
   ls "$root/etc/link705" | grep -q -E "^$(printf '%s' "$n" | sed 's/\./\\./g')\.[A-Za-z0-9]{6}\$" && fail "reset: a leftover of $n is left: $(ls "$root/etc/link705")"
 done
 ok "every file that held a secret (the bridge passwords and their leftover, every file of qFT8's own directory at any depth, the saved networks with their ~ copy and leftover, the netplan files with wifis:, Imager's seed, every file of cloud-init's first boot) was overwritten in place before it was removed: a second name made beforehand holds only zeros"
 
 cmp -s "$root/etc/link705/qft8-bridge.env" "$repo/deploy/qft8-bridge.env.example" || fail "reset: the settings are not the shipped example"
 cmp -s "$root/etc/link705/config.json" "$repo/deploy/config.example.json" || fail "reset: config.json is not the shipped example"
+cmp -s "$root/etc/link705/tci.env" "$repo/deploy/tci.env.example" || fail "reset: the TCI settings are not the shipped example"
+[ "$(mode "$root/etc/link705/tci.env")" = 644 ] || fail "reset: tci.env mode $(mode "$root/etc/link705/tci.env")"
+grep -q -E "^chown root:root $root/etc/link705/tci\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: tci.env was not given to root:root: $(grep '^chown' "$tmp/calls")"
 [ "$(mode "$root/etc/link705/qft8-bridge.env")" = 644 ] && [ "$(mode "$root/etc/link705/config.json")" = 640 ] || fail "reset: settings modes $(mode "$root/etc/link705/qft8-bridge.env") $(mode "$root/etc/link705/config.json")"
 grep -q -E "^chown root:root $root/etc/link705/qft8-bridge\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: the settings were not given to root:root: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:link705 $root/etc/link705/config\.json\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: config.json was not given to root:link705: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:root $root/etc/link705/sound-saved\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: sound-saved was not given to root:root: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:root $root/etc/machine-id\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: the machine id was not given to root:root: $(grep '^chown' "$tmp/calls")"
-[ "$(grep -c '^chown ' "$tmp/calls")" = 4 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
+[ "$(grep -c '^chown ' "$tmp/calls")" = 5 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
 grep -q -x 'ssid=76;105;110;107;45;55;48;53;' "$ap" && grep -q -x 'psk=abcdefgh' "$ap" || fail "reset: the card's own network is not Link-705 with abcdefgh: $(cat "$ap")"
 [ "$(cat "$netplan/$wired")" = "$(cat "$tmp/fresh-root/etc/netplan/$wired")" ] || fail "reset: the wired network changed"
 outside_kept reset
@@ -834,6 +859,15 @@ for what in "set-mode fails:setmode-fails" "the bridge still runs:setmode-keeps-
   untouched "${what%%:*}"
 done
 ok "when the bridge cannot be stopped (set-mode fails, or it still runs): exit 1, nothing removed, no restart"
+
+fresh_card; dirty; reset_run; update_run_files; listing "$root" > "$tmp/before"; listing "$tmp/run" > "$tmp/run-before"; echo active > "$tmp/update-active"
+run RESET
+[ "$rc" -eq 1 ] || fail "update running: exit $rc"
+grep -q 'an update is in progress' "$tmp/err" || fail "update running: not said: $(cat "$tmp/err")"
+grep -q -E '^(set-mode|flock)' "$tmp/calls" && fail "update running: went on: $(calls)"
+untouched "update running"
+listing "$tmp/run" | cmp -s - "$tmp/run-before" || fail "update running: the run directory changed"
+ok "with link705-update.service active: exit 1, 'an update is in progress', before standby, nothing removed"
 
 fresh_card; dirty; reset_run; listing "$root" > "$tmp/before"; : > "$tmp/radio-busy-later"
 run RESET

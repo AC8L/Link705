@@ -1,0 +1,14 @@
+[Unit]
+Description=Link-705: download a Link705 release's update file, check it, install it and restart
+# Started by the Update button on the Update page (update start), or at boot
+# by link705-update-resume.service when an update was cut short; never by
+# itself: it is not enabled. It puts the card in standby, installs the
+# release's software with the file's own install-card.sh, switches the mode
+# of before on again and restarts the card. If anything fails it says so and
+# does not restart. Running it as a unit lets the work outlive the page's
+# request.
+After=link705-net.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/link705/update run

@@ -18,7 +18,10 @@ ok() { echo "ok - $1"; }
 
 root="$tmp/root"; run_dir="$tmp/run"
 latest="$run_dir/update-latest"; notes="$run_dir/update-notes"
-mkdir -p "$tmp/bin" "$root/usr/local/share/link705"
+mkdir -p "$tmp/bin" "$root/usr/local/share/link705" "$root/etc/link705"
+# Updates switched on (the Main page's switch), as every test but the
+# switch's own needs.
+echo on > "$root/etc/link705/updates"
 # curl: the size request (-fsSIL) answers with a content-length; SHA256SUMS
 # and the update file come from $tmp/srv; anything else is the API's answer,
 # $tmp/api.json. It notes what the status said; it fails when $tmp/curl-fails
@@ -177,6 +180,21 @@ on 1.2; check || fail "odd entries: exit $?: $(cat "$tmp/err")"
 [ "$(head -n 1 "$latest")" = 1.2 ] || fail "odd entries: $(cat "$latest")"
 on ""
 ok "entries of the list that are not releases are passed over"
+bf="$root/etc/link705/update-betas"
+echo on > "$bf"
+offered 1.2 "1.3-beta2 v1.3-beta2-build.31" $list
+grep -q -F "releases?per_page=20" "$tmp/calls" || fail "betas on, release card: not the list: $(cat "$tmp/calls")"
+echo off > "$bf"
+offered 1.3-beta1 "1.2 v1.2-build.20" $list
+grep -q -F "releases/latest" "$tmp/calls" || fail "betas off, beta card: not releases/latest: $(cat "$tmp/calls")"
+offered 1.3-beta1 "1.3 v1.3-build.34" v1.3-beta2-build.31:pre v1.3-build.34
+echo bogus > "$bf"
+offered 1.2 "1.2 v1.2-build.20" $list
+offered 1.3-beta1 "1.3-beta2 v1.3-beta2-build.31" $list
+rm -f "$bf"; ln -s /dev/null "$bf"
+offered 1.3-beta1 "1.3-beta2 v1.3-beta2-build.31" $list
+rm -f "$bf"; on ""
+ok "the Betas switch: on, a card on a release follows betas; off, a card on a beta follows releases only (releases/latest); anything else, or a link, is the default by the card's version"
 
 # The functions, without the last line that runs main.
 sed '$d' "$script" > "$tmp/functions.sh"
@@ -272,6 +290,8 @@ case "\$*" in *remount,rw*) echo rw > "$tmp/opts" ;; *remount,ro*) echo ro > "$t
 EOT
 printf '#!/bin/sh\ncat "%s/opts"\n' "$tmp" > "$tmp/bin/findmnt"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sync"
+# chown: noted (the switch file is root's); the tests do not run as root.
+printf '#!/bin/sh\necho "chown $*" >> "%s/calls"\nexit 0\n' "$tmp" > "$tmp/bin/chown"
 # df -Pk: $tmp/free-kb kilobytes free (2000000 without it).
 cat > "$tmp/bin/df" <<EOT
 #!/bin/sh
@@ -366,6 +386,7 @@ card() {
   printf 'raspios=2026-10-06\nkernels=%s %s\n' "$k1" "$k2" > "$share/base-os"
   printf '1.4\nv1.4-build.22\nfile\n' > "$run_dir/update-latest"
   echo enabled > "$tmp/enabled.qft8-bridge"
+  mkdir -p "$root/etc/link705"; echo on > "$root/etc/link705/updates"
   echo ro > "$tmp/opts"
   : > "$tmp/calls"; : > "$tmp/seen"
 }
@@ -753,6 +774,93 @@ closed || fail "TERM in the install: card left open"
 sleep 0.3; pgrep -f "sleep 309" >/dev/null && { pkill -f "sleep 309"; fail "TERM: install-card still alive"; }
 ok "TERM while downloading: staging emptied, card closed, no set-mode; TERM while installing: the marker and the staged file kept for the next start, card closed, no reboot"
 
+# --- the switch ---
+sw="$root/etc/link705/updates"
+rm -f "$sw"; release v1.4-build.22 notes link705-1.4-update.tar.gz SHA256SUMS
+check; rc=$?
+[ $rc -eq 2 ] || fail "check while off: exit $rc"
+grep -q -F "updates are switched off: switch them on on the Main page" "$tmp/err" || fail "check while off: $(cat "$tmp/err")"
+grep -q '^curl' "$tmp/calls" && fail "check while off: looked up: $(calls)"
+card; rm -f "$sw"
+upd start; rc=$?
+[ $rc -eq 2 ] && grep -q -F "updates are switched off" "$tmp/err" || fail "start while off: exit $rc: $(cat "$tmp/err")"
+grep -q '^systemctl start' "$tmp/calls" && fail "start while off: the unit was started"
+card; echo off > "$sw"
+upd start; rc=$?
+[ $rc -eq 2 ] || fail "start with the file saying off: exit $rc"
+card; rm -f "$sw"; ln -s /dev/null "$sw"
+upd start; rc=$?
+[ $rc -eq 2 ] || fail "start with the file a link: exit $rc"
+card; rm -f "$sw"
+upd run; rc=$?
+[ $rc -eq 1 ] || fail "run while off: exit $rc"
+[ "$(cat "$status")" = "failed: updates are switched off; nothing was installed" ] || fail "run while off: status $(cat "$status")"
+grep -q -E '^(curl|set-mode|install-card|power)' "$tmp/calls" && fail "run while off: $(calls)"
+ok "while updates are off (no file, \"off\" or a link): check and start are refused with exit 2, run begins nothing"
+card; rm -f "$tmp/enabled.qft8-bridge"; good_marker; rm -f "$sw"
+upd run; rc=$?
+[ $rc -eq 0 ] || fail "marker while off: exit $rc: $(cat "$status")"
+[ "$(steps)" = "set-mode standby|install-card|set-mode bridge|power reboot|" ] || fail "marker while off: steps $(steps)"
+card; good_marker; rm -f "$sw"
+upd resume; rc=$?
+[ "$(calls)" = "systemctl start --no-block link705-update.service|" ] || fail "resume while off: $(calls)"
+ok "an update cut short is finished whatever the switch says: resume starts it, run installs it"
+card; rm -f "$sw"
+upd on; rc=$?
+[ $rc -eq 0 ] || fail "on: exit $rc: $(cat "$tmp/err")"
+[ "$(cat "$sw")" = on ] || fail "on: file $(cat "$sw")"
+[ "$(stat -c %a "$sw" 2>/dev/null || stat -f %Lp "$sw")" = 644 ] || fail "on: mode"
+grep -q 'remount,rw' "$tmp/calls" || fail "on: the card was not opened: $(calls)"
+grep -q -E '^chown root:root .*updates\.' "$tmp/calls" || fail "on: not given to root: $(calls)"
+closed || fail "on: the card was left open"
+upd on; rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$sw")" = on ] || fail "on twice: exit $rc"
+ok "on: /etc/link705/updates says on (644), written with the card open, which is closed again; twice is fine"
+card
+upd off; rc=$?
+[ $rc -eq 0 ] || fail "off: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$sw" ] || fail "off: the file is left"
+closed || fail "off: the card was left open"
+: > "$tmp/calls"
+upd off; rc=$?
+[ $rc -eq 0 ] || fail "off twice: exit $rc"
+grep -q 'remount' "$tmp/calls" && fail "off when already off: the card was opened: $(calls)"
+ok "off: the file is removed with the card open, then closed; off again changes nothing"
+card; echo active > "$tmp/active.link705-update.service"
+upd off; rc=$?
+[ $rc -eq 2 ] && grep -q -F "an update is in progress" "$tmp/err" || fail "off while the unit runs: exit $rc: $(cat "$tmp/err")"
+[ "$(cat "$sw")" = on ] || fail "off while the unit runs: the file changed"
+card; good_marker
+upd off; rc=$?
+[ $rc -eq 2 ] && [ "$(cat "$sw")" = on ] || fail "off with a marker: exit $rc"
+card; : > "$tmp/update-busy"
+upd off; rc=$?
+[ $rc -eq 2 ] && [ "$(cat "$sw")" = on ] || fail "off with update.lock held: exit $rc"
+grep -q 'remount' "$tmp/calls" && fail "off refused: the card was opened: $(calls)"
+ok "off is refused while an update is in progress (its unit, its marker, update.lock), nothing changed"
+
+# --- the Betas switch ---
+bf="$root/etc/link705/update-betas"
+for w in on off; do
+  card
+  upd "betas-$w"; rc=$?
+  [ $rc -eq 0 ] || fail "betas-$w: exit $rc: $(cat "$tmp/err")"
+  [ "$(cat "$bf")" = "$w" ] || fail "betas-$w: file $(cat "$bf")"
+  [ "$(stat -c %a "$bf" 2>/dev/null || stat -f %Lp "$bf")" = 644 ] || fail "betas-$w: mode"
+  [ -e "$latest" ] && [ ! -s "$latest" ] || fail "betas-$w: the answer looked up is kept: $(cat "$latest")"
+  closed || fail "betas-$w: the card was left open"
+done
+ok "betas-on and betas-off: /etc/link705/update-betas says on or off (644), written with the card open; the answer looked up is emptied"
+card; echo active > "$tmp/active.link705-update.service"
+upd betas-on; rc=$?
+[ $rc -eq 2 ] && grep -q -F "an update is in progress" "$tmp/err" || fail "betas-on while the unit runs: exit $rc"
+[ ! -e "$bf" ] || fail "betas-on while the unit runs: saved"
+[ -s "$latest" ] || fail "betas-on while the unit runs: the answer was emptied"
+card; : > "$tmp/update-busy"
+upd betas-off; rc=$?
+[ $rc -eq 2 ] && [ ! -e "$bf" ] || fail "betas-off with update.lock held: exit $rc"
+ok "the Betas switch is refused while an update is in progress, nothing changed"
+
 # --- resume ---
 card
 upd resume; rc=$?
@@ -776,6 +884,6 @@ done
 ok "the units: link705-update.service runs the update and is not wanted at boot; link705-update-resume.service resumes at boot"
 
 env PATH="$tmp/bin:$PATH" bash "$script" start extra >"$tmp/out" 2>"$tmp/err"; [ $? -eq 2 ] || fail "start extra: not exit 2"
-grep -q -F "usage: update check|start|run|resume" "$tmp/err" || fail "usage: $(cat "$tmp/err")"
-ok "the usage names check, start, run and resume"
+grep -q -F "usage: update check|start|run|resume|on|off|betas-on|betas-off" "$tmp/err" || fail "usage: $(cat "$tmp/err")"
+ok "the usage names check, start, run, resume, on, off, betas-on and betas-off"
 echo "all update tests passed"

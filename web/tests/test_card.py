@@ -264,9 +264,10 @@ def test_tailscale_has_no_removal_and_start_remove_is_refused_before_sudo(lib, t
     assert not seen.exists()
 
 
-def test_the_sudo_rule_names_the_two_update_verbs_and_no_bare_update():
+def test_the_sudo_rule_names_the_six_update_verbs_and_no_bare_update():
     from pathlib import Path
     text = (Path(__file__).resolve().parents[2] / "deploy" / "link705-web.sudoers").read_text()
     rules = [l.strip() for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
     prefix = "link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update"
-    assert [r for r in rules if "/update" in r] == [prefix + " check", prefix + " start"]
+    assert [r for r in rules if "/update" in r] == [
+        prefix + " " + verb for verb in ("check", "start", "on", "off", "betas-on", "betas-off")]

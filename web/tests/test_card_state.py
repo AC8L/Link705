@@ -159,7 +159,7 @@ SHAPE = {
     "qft8": {"installed", "fetch", "fetch_reason", "version", "previous", "tested", "latest",
              "latest_age", "unpacked", "fetch_bytes", "fetch_total", "present"},
     "update": {"version", "latest", "tag", "has_file", "latest_age", "notes", "newer", "installer_card",
-               "fetch", "fetch_reason", "fetch_bytes", "fetch_total", "pending"},
+               "fetch", "fetch_reason", "fetch_bytes", "fetch_total", "pending", "switch", "betas"},
     "network": {"on", "name", "mode", "ap_name", "ap_password", "ap_default_password", "saved", "nearby", "mdns"},
     "ssh": {"offered", "user", "on", "generated"},
     "tailscale": {"switch", "installed", "version", "tested", "latest", "latest_age", "fetch",
@@ -2191,7 +2191,44 @@ def test_update_part_of_a_card_with_nothing_looked_up(card):
     u = card.run()["update"]
     assert u == {"version": "1.3", "latest": "", "tag": "", "has_file": False, "latest_age": None,
                  "notes": "", "newer": False, "installer_card": False, "fetch": "", "fetch_reason": "",
-                 "fetch_bytes": None, "fetch_total": None, "pending": False}
+                 "fetch_bytes": None, "fetch_total": None, "pending": False, "switch": False,
+                 "betas": False}
+
+
+def test_update_switch_is_on_only_with_a_plain_file_saying_on(card):
+    f = card.root / "etc/link705/updates"
+    assert card.run()["update"]["switch"] is False
+    write(f, "on\n")
+    assert card.run()["update"]["switch"] is True
+    for text in ("off\n", "", "On\n", " on\n"):
+        write(f, text)
+        assert card.run()["update"]["switch"] is False, text
+    f.unlink()
+    (card.root / "etc/link705/updates.target").write_text("on\n")
+    f.symlink_to("updates.target")
+    assert card.run()["update"]["switch"] is False
+
+
+@pytest.mark.parametrize("version,word,want", [
+    ("1.3", None, False), ("1.3-beta1", None, True), ("1.3-beta2+abc1234", None, True),
+    ("1.3", "on\n", True), ("1.3-beta1", "off\n", False),
+    ("1.3", "bogus\n", False), ("1.3-beta1", "bogus\n", True), ("1.3-beta1", "", True),
+    ("", None, False), ("1.3-rc1", None, False),
+])
+def test_update_betas_is_the_file_else_on_for_a_card_on_a_beta(card, version, word, want):
+    if version:
+        write(card.root / "usr/local/share/link705/version", version + "\n")
+    if word is not None:
+        write(card.root / "etc/link705/update-betas", word)
+    assert card.run()["update"]["betas"] is want
+
+
+def test_update_betas_reads_no_link(card):
+    write(card.root / "usr/local/share/link705/version", "1.3\n")
+    (card.root / "etc/link705").mkdir(parents=True, exist_ok=True)
+    (card.root / "etc/link705/betas.target").write_text("on\n")
+    (card.root / "etc/link705/update-betas").symlink_to("betas.target")
+    assert card.run()["update"]["betas"] is False
 
 
 @pytest.mark.parametrize("release,cardv,want", [

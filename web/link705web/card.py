@@ -127,6 +127,20 @@ class Card:
         shows it while it runs."""
         return self._run("update", "start")
 
+    def update_switch(self, want: str) -> Result:
+        """The Main page's Updates switch: "on" or "off"; anything else is
+        refused here, before a helper is run."""
+        if want not in ("on", "off"):
+            return Result(False, "", "update: that is not something the pages may ask for")
+        return self._run("update", want)
+
+    def update_betas(self, want: str) -> Result:
+        """The Update tab's Betas switch: "on" or "off"; anything else is
+        refused here, before a helper is run."""
+        if want not in ("on", "off"):
+            return Result(False, "", "update: that is not something the pages may ask for")
+        return self._run("update", "betas-" + want)
+
     def qft8_back(self) -> Result:
         return self._run("qft8-fetch", "back", timeout=self.PASSWORD_TIMEOUT)
 

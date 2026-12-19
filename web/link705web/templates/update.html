@@ -12,6 +12,12 @@
     {% else %}<form method="post" action="/update/check">{{ latest_text }}
       <button class="link">Check again</button></form>{% endif %}
   </div>
+  <div class="kv betas"><span>Betas</span>
+    <span><form method="post" action="/update/betas"><input type="hidden" name="to" value="{{ 'off' if up.betas else 'on' }}">
+      <button class="switch{{ ' on' if up.betas }}{{ ' dis' if busy }}"{{ ' disabled' if busy }}
+        aria-label="{{ 'Switch betas off' if up.betas else 'Switch betas on' }}"></button></form>
+      {{ "Betas are offered as well as releases." if up.betas else "Only releases are offered." }}</span>
+  </div>
 </div>
 {% if up.notes and up.newer and not busy %}<div class="notes">{{ up.notes }}</div>{% endif %}
 

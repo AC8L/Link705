@@ -272,11 +272,12 @@ printf '%s\n' "$rules" | grep -q -x "$ts_prefix" && fail "sudo: a line names the
 for v in reset save lock-ssh ssh-filter filter up restore set-name install remove start-remove update; do
   printf '%s\n' "$rules" | grep -q -E "/tailscale $v( |\$)" && fail "sudo: a line names tailscale $v"
 done
-# The update helper's lines are fixed the same way: check and start, no other.
+# The update helper's lines are fixed the same way: check, start, on, off,
+# betas-on and betas-off, no other.
 up_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update'
 up_rules=$(printf '%s\n' "$rules" | grep -E '/update( |$)')
-up_want=$(for v in check start; do echo "$up_prefix $v"; done)
-[ "$up_rules" = "$up_want" ] || fail "sudo: the update helper's lines are not exactly check and start: $up_rules"
+up_want=$(for v in check start on off betas-on betas-off; do echo "$up_prefix $v"; done)
+[ "$up_rules" = "$up_want" ] || fail "sudo: the update helper's lines are not exactly its six verbs: $up_rules"
 others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|update)( |$)')
 [ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 11 ] || fail "sudo: not eleven other rules: $others"
 printf '%s\n' "$others" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&

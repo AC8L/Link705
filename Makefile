@@ -63,6 +63,7 @@ test-sh:
 	bash scripts/tci-save_test.sh
 	bash scripts/tci-detect_test.sh
 	bash scripts/gps-boot_test.sh
+	bash scripts/hat-boot-unit_test.sh
 	bash scripts/gps-devices_test.sh
 	bash scripts/gps-switch_test.sh
 	bash scripts/gps-run_test.sh

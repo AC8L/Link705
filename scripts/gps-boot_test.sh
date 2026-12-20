@@ -97,6 +97,19 @@ out=$(bash "$script" cmdline "$tmp/cmdline" 2>/dev/null); rc=$?
 [ "$rc" = 2 ] && [ -z "$out" ] || fail "no_cmdline_verb: rc $rc, output '$out'"
 ok "no_cmdline_verb: gps-boot has nothing to say about cmdline.txt"
 
+# keeps_hat_block: the Digirig Zero's block (hat-boot, for a hat whose EEPROM
+# is blank) is not the GPS's: it stays, once, where it is, before the GPS
+# block, and a second run gives the same text (no restart at every update).
+hatmarker='# Digirig Zero without a programmed HAT EEPROM'
+printf 'dtparam=audio=on\n\n[all]\n%s\ndtoverlay=digirig-zero\n' "$hatmarker" > "$tmp/hat"
+bash "$script" config "$tmp/hat" > "$tmp/h1" || fail "keeps_hat_block: refused"
+bash "$script" config "$tmp/h1" > "$tmp/h2" || fail "keeps_hat_block: refused its own output"
+cmp -s "$tmp/h1" "$tmp/h2" || fail "keeps_hat_block: a second run changed the text"
+[ "$(grep -c -x -F "$hatmarker" "$tmp/h1")" = 1 ] && [ "$(grep -c -x 'dtoverlay=digirig-zero' "$tmp/h1")" = 1 ] || fail "keeps_hat_block: the hat's lines not kept once: $(cat "$tmp/h1")"
+[ "$(grep -A1 -x -F "$hatmarker" "$tmp/h1" | tail -n 1)" = dtoverlay=digirig-zero ] || fail "keeps_hat_block: the hat's block split"
+[ "$(grep -n -x -F "$hatmarker" "$tmp/h1" | cut -d: -f1)" -lt "$(grep -n -x -F "$marker" "$tmp/h1" | cut -d: -f1)" ] || fail "keeps_hat_block: the hat's block moved after the GPS block"
+ok "keeps_hat_block: the Digirig Zero's block stays once, in place, before the GPS block"
+
 # refusals print nothing
 out=$(bash "$script" config "$tmp/missing" 2>/dev/null); rc=$?
 [ "$rc" -ne 0 ] && [ -z "$out" ] || fail "missing file: rc $rc"

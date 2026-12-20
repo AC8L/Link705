@@ -23,9 +23,10 @@ install time whether a hat will be fitted, so the rule runs at every boot:
   - otherwise, with the block: it stays while 0x10 on I2C bus 1 is held by a
     driver (the codec's, EBUSY) or shows the ES8388's power-on values; it
     goes otherwise (the hat was taken off);
-  - otherwise, without the block: it is added only when 0x10 on bus 1 shows
-    the ES8388's power-on values in registers 0x00-0x04 and 0x08. The
-    PA1010D GPS also answers at 0x10, and is not taken for the hat;
+  - otherwise, without the block: it is added only when 0x10 on bus 1 answers
+    plain reads as the codec does and shows the ES8388's power-on values in
+    registers 0x00-0x04 and 0x08. The PA1010D GPS also answers at 0x10, and
+    is not taken for the hat;
   - no bus 1 within BUS_WAIT_S: nothing changes.
 
 When config.txt has to change, the boot partition is opened, the file written
@@ -41,8 +42,13 @@ Every outcome is one line on stdout, for the journal. `boot` exits 0 always (a
 boot is never failed by it); `config` prints the file with or without the
 block and changes nothing (exit 1 for a file it cannot read). Exit 2: a wrong
 command line. Standard library only. On the I2C bus it writes nothing but the
-number of a register to read, and that only to a device whose first byte (a
-plain read) is not one a GPS gives: never to a PA1010D.
+number of a register to read, and that only to a device whose plain reads (no
+register chosen, nothing written) look like the codec's: three reads of 32
+bytes, PLAIN_GAP_S apart, each one byte b and then 31 times FF, with the same b
+each time and b not 0A, 0D or FF. The codec gives that: the register its
+pointer was left at, then FF (5C, register 1, on a fresh flash; 80 after this
+probe). A PA1010D never does: it gives 0A padding and NMEA text, and a byte
+before FF can only be the 0A ending a sentence. So it is never written to.
 """
 import errno
 import fcntl
@@ -58,6 +64,8 @@ OVERLAY = "dtoverlay=digirig-zero"
 FINGERPRINT = {0x00: 0x06, 0x01: 0x5C, 0x02: 0xC3, 0x03: 0xFC, 0x04: 0xC0, 0x08: 0x80}
 ADDRESS = 0x10
 I2C_SLAVE = 0x0703
+PLAIN_READS = 3
+PLAIN_GAP_S = 0.3
 
 HAT_PRODUCT = "/proc/device-tree/hat/product"
 CONFIG = "/boot/firmware/config.txt"
@@ -126,8 +134,8 @@ class RealI2C:
     def claim(self, fd, addr):
         fcntl.ioctl(fd, I2C_SLAVE, addr)
 
-    def read_byte(self, fd):
-        return os.read(fd, 1)[0]
+    def read_block(self, fd, n):
+        return os.read(fd, n)
 
     def read_reg(self, fd, reg):
         os.write(fd, bytes([reg]))
@@ -140,9 +148,14 @@ class RealI2C:
 I2C = RealI2C()
 
 
-def gps_byte(b):
-    """A byte a PA1010D may give on a plain read."""
-    return 0x20 <= b <= 0x7E or b in (0x0A, 0x0D, 0xFF)
+def codec_pattern(blocks):
+    """Plain reads as the codec gives them: one byte b, then 31 times FF, the
+    same b in every read, b not 0A, 0D or FF (see the module's text)."""
+    if not blocks or len(blocks[0]) != 32:
+        return False
+    b = blocks[0][0]
+    want = bytes([b]) + b"\xff" * 31
+    return b not in (0x0A, 0x0D, 0xFF) and all(blk == want for blk in blocks)
 
 
 def probe(dev):
@@ -157,16 +170,17 @@ def probe(dev):
             I2C.claim(fd, ADDRESS)
         except OSError as e:
             return "busy" if e.errno == errno.EBUSY else "none"
-        # First a plain read, which writes nothing. A PA1010D gives NMEA text
-        # (printable ASCII, CR, LF), 0x0A padding or 0xFF: a byte like that
-        # may be a GPS, and nothing is written to it. The codec gives the
-        # register its pointer was left at (0x00 at power-on, 0x08 after this
-        # probe): 06 or 80, not a GPS byte.
-        try:
-            first = I2C.read_byte(fd)
-        except (OSError, IndexError):
-            return "none"
-        if gps_byte(first):
+        # First plain reads, which write nothing: only the codec's pattern
+        # lets a register be chosen (a write). A GPS is never written to.
+        blocks = []
+        for i in range(PLAIN_READS):
+            if i:
+                sleep(PLAIN_GAP_S)
+            try:
+                blocks.append(I2C.read_block(fd, 32))
+            except OSError:
+                return "none"
+        if not codec_pattern(blocks):
             return "other"
         for reg, value in FINGERPRINT.items():
             try:
@@ -287,6 +301,12 @@ def boot():
             say("Digirig Zero without an EEPROM: overlay in config.txt, kept")
         elif eeprom:
             say("HAT EEPROM read: the firmware loads its overlay")
+        elif found == "none":
+            say("no Digirig Zero: nothing answers at 0x10 on %s" % I2C_DEV)
+        elif found in ("other", "busy"):
+            say("no Digirig Zero: what answers at 0x10 on %s is not the Digirig Zero's codec "
+                "with its power-on values (a hat that kept its settings needs its power "
+                "unplugged once)" % I2C_DEV)
         return 0
     if guard:
         say("config.txt should %s the Digirig Zero block, but that would be a second restart "

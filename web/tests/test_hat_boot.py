@@ -16,6 +16,15 @@ GPS = ("# link705: GPS (PPS on GPIO 4, I2C bus 3 on GPIO 5/6)\n[all]\n"
        "dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=5,i2c_gpio_scl=6\n")
 # The ES8388's power-on values, as read from a production hat (2026-12-19).
 CODEC = {0x00: 0x06, 0x01: 0x5C, 0x02: 0xC3, 0x03: 0xFC, 0x04: 0xC0, 0x08: 0x80}
+FF31 = b"\xff" * 31
+# A plain 32-byte read, no register chosen. The codec gives the register its
+# pointer was left at, then FF: a fresh flash on the production hat read
+# 5C (register 1) at boot, 2026-12-20.
+def codec_block(b=0x5C):
+    return bytes([b]) + FF31
+# What the PA1010D on bus 3 gave on plain 32-byte reads (2026-12-20, no fix).
+GPS_BLOCKS = [b"\x0a" * 32, b"0.00,060180,,,N*58\r\n$GNVTG,0.00,",
+              b"*1E\r\n$GLGSA,A,1,,,,,,,,,,,,,,,*0", b"2\r\n$GNRMC,001905.096,V,,,,,0.00,"]
 
 
 class FakeI2C:
@@ -25,6 +34,9 @@ class FakeI2C:
         self.kind = kind
         self.closed = 0
         self.writes = 0
+        self.plain = 0
+        # The plain reads, in turn (the last one repeats).
+        self.blocks = [GPS_BLOCKS[1]] if kind == "other" else [codec_block()]
 
     def open(self, dev):
         return 7
@@ -34,11 +46,13 @@ class FakeI2C:
         if self.kind == "busy":
             raise OSError(errno.EBUSY, "Device or resource busy")
 
-    def read_byte(self, fd):
-        # A plain read, no register chosen: a PA1010D gives NMEA ('$').
+    def read_block(self, fd, n):
+        assert n == 32
         if self.kind == "none":
             raise OSError(errno.ENXIO, "No such device or address")
-        return 0x24 if self.kind == "other" else CODEC[0x00]
+        b = self.blocks[min(self.plain, len(self.blocks) - 1)]
+        self.plain += 1
+        return b
 
     def read_reg(self, fd, reg):
         self.writes += 1
@@ -155,25 +169,42 @@ def test_probe(mod, kind):
     assert mod.I2C.closed == 1
 
 
-@pytest.mark.parametrize("first", [0x24, 0x0A, 0x0D, 0xFF, ord("G"), 0x20, 0x7E])
-def test_probe_never_writes_to_a_gps(mod, monkeypatch, first):
-    # The PA1010D is also at 0x10: its bytes (NMEA, 0x0A padding, 0xFF) are
-    # never one the codec could hold, so no register is chosen (no write).
+@pytest.mark.parametrize("blocks", [[b] for b in GPS_BLOCKS] + [
+    GPS_BLOCKS,                                  # a GPS between and in sentences
+    [b"\x0a" + FF31], [b"\x0d" + FF31],          # a sentence's end, then FF
+    [b"\xff" * 32],                              # FF only
+    [codec_block(0x24), codec_block(0x25)],      # not the same byte each time
+    [codec_block(), GPS_BLOCKS[0]],              # codec-like once, then padding
+    [codec_block()[:31]],                        # a short read
+])
+def test_probe_never_writes_to_a_gps(mod, blocks):
+    # The PA1010D is also at 0x10: nothing but [b, FF x 31] three times with
+    # the same b (not 0A, 0D, FF) lets the probe choose a register (a write).
     bus = FakeI2C("codec")
-    monkeypatch.setattr(bus, "read_byte", lambda fd: first)
+    bus.blocks = blocks
     mod.I2C = bus
     assert mod.probe("/dev/i2c-1") == "other"
     assert bus.writes == 0
 
 
-@pytest.mark.parametrize("first", [0x06, 0x80, 0xAA, 0x00])
-def test_probe_codec_wherever_its_pointer_was_left(mod, monkeypatch, first):
-    # A warm restart keeps the codec's register pointer: 0x00 at power-on,
-    # 0x08 after the last probe, 0x34 (AA) after a hand-made read.
+@pytest.mark.parametrize("first", [0x5C, 0x06, 0x80, 0xAA, 0x00, 0x24, 0x7C])
+def test_probe_codec_wherever_its_pointer_was_left(mod, first):
+    # The pointer is wherever it was left: register 1 (5C) on a fresh flash,
+    # 0x08 (80) after the last probe, 0x34 (AA) after a hand-made read. A
+    # printable byte is no reason to stop (1.3.1 stopped at 5C).
     bus = FakeI2C("codec")
-    monkeypatch.setattr(bus, "read_byte", lambda fd: first)
+    bus.blocks = [codec_block(first)]
     mod.I2C = bus
     assert mod.probe("/dev/i2c-1") == "codec"
+    assert bus.plain == 3
+
+
+def test_probe_waits_between_plain_reads(mod, monkeypatch):
+    slept = []
+    monkeypatch.setattr(mod, "sleep", slept.append)
+    mod.I2C = FakeI2C("codec")
+    mod.probe("/dev/i2c-1")
+    assert slept == [mod.PLAIN_GAP_S] * 2 and mod.PLAIN_GAP_S >= 0.2
 
 
 def test_probe_one_register_off_is_other(mod, monkeypatch):
@@ -231,16 +262,27 @@ def test_boot_no_change_writes_nothing(mod):
     assert mod.calls == []
 
 
-def test_boot_no_hat_no_block_nothing(mod):
+def test_boot_no_hat_no_block_nothing(mod, capsys):
     setup(mod, STOCK, "none")
     mod.main(["boot"])
     assert Path(mod.CONFIG).read_text() == STOCK and mod.calls == []
+    assert "nothing answers at 0x10" in capsys.readouterr().out
 
 
-def test_boot_gps_at_0x10_is_not_the_hat(mod):
+def test_boot_gps_at_0x10_is_not_the_hat(mod, capsys):
     setup(mod, STOCK, "other")
     mod.main(["boot"])
     assert Path(mod.CONFIG).read_text() == STOCK and mod.calls == []
+    assert "not the Digirig Zero's codec" in capsys.readouterr().out
+
+
+def test_boot_fresh_flash_on_the_production_hat(mod):
+    # 2026-12-20: 1.3.1 flashed fresh; the codec read 5C first; no block.
+    setup(mod, STOCK, "codec")
+    mod.I2C.blocks = [codec_block(0x5C)]
+    mod.main(["boot"])
+    assert mod.has_block(Path(mod.CONFIG).read_text())
+    assert reboots(mod)
 
 
 def test_boot_hat_taken_off_removes_block(mod):

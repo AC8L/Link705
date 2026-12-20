@@ -483,14 +483,16 @@ production hat is found:
 
 | Version on the card | A hat with a blank EEPROM |
 |---|---|
-| 1.3.1 or later | Found by itself, with one extra restart the first time. |
-| 1.3 | Not found. Switch Updates on at the bottom of the Main page (a freshly flashed card has them off) and update from the Update tab; the card then finds the hat. |
-| 1.2 | Not found, and no Update tab: flash 1.3.1 or later. |
-| 1.1 or earlier | Not found; no driver for the hat. Flash 1.3.1 or later. |
+| 1.3.2 or later | Found by itself, with one extra restart the first time. |
+| 1.3 or 1.3.1 | Not found (1.3.1 misses it on most cards). Switch Updates on at the bottom of the Main page (a freshly flashed card has them off) and update from the Update tab; the card then finds the hat. |
+| 1.2 | Not found, and no Update tab: flash 1.3.2 or later. |
+| 1.1 or earlier | Not found; no driver for the hat. Flash 1.3.2 or later. |
 
 The line lives in `config.txt` on the SD card: flashing the card again, with
-any image, removes it, and a 1.3.1 or later image puts it back at its first
-boot.
+any image, removes it, and a 1.3.2 or later image puts it back at its first
+boot. The card recognises the hat by its settings as they are at power-on: if
+you flash the SD card again while the hat stays powered, unplug the power
+once so the hat is found.
 
 - **Sound page:** the hat is one box, *Digirig Zero (hat)*, with a row for
   Radio A and one for Radio B: the transmit level (the codec's Output 1) and
@@ -769,9 +771,10 @@ not been tried.
 
 ## Status
 
-**1.3.1.** A [Digirig Zero](#digirig-zero-hat) whose EEPROM is blank, as
-production hats come, is found at boot: the card restarts once the first
-time. A card on 1.3 updates to it from its Update tab.
+**1.3.2.** Fixes 1.3.1's check for a [Digirig Zero](#digirig-zero-hat)
+whose EEPROM is blank, as production hats come: 1.3.1 missed the hat on a
+freshly flashed card. Now it is found at boot, and the card restarts once
+the first time. A card on 1.3 or 1.3.1 updates to it from its Update tab.
 
 **1.3.** Adds the [TCI Server](#tci-server), with
 its TCI tab and automatic detection of the radio,

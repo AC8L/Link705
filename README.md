@@ -469,9 +469,28 @@ Thank you, Denis!
 
 ### On the card
 
-Fit the hat with the card switched off. A hat with a programmed EEPROM
-(every hat from Digirig so far) is found at boot; there is nothing to switch
-on.
+Fit the hat with the card switched off. The card finds it at boot; there is
+nothing to switch on. A hat with a programmed EEPROM names its overlay, and
+the firmware loads it. Production hats come with the EEPROM blank: the first
+time the card starts with such a hat, it puts Digirig's own
+`dtoverlay=digirig-zero` line into `config.txt` (as Digirig's installer
+does) and **restarts once by itself**, which takes about a minute more; after
+that it starts as usual. Take the hat off and the card takes the line out
+again, with one more restart. It never restarts twice in a row for the hat.
+
+The EEPROM stays blank, so it is the card's version that decides whether a
+production hat is found:
+
+| Version on the card | A hat with a blank EEPROM |
+|---|---|
+| 1.3.1 or later | Found by itself, with one extra restart the first time. |
+| 1.3 | Not found. Switch Updates on at the bottom of the Main page (a freshly flashed card has them off) and update from the Update tab; the card then finds the hat. |
+| 1.2 | Not found, and no Update tab: flash 1.3.1 or later. |
+| 1.1 or earlier | Not found; no driver for the hat. Flash 1.3.1 or later. |
+
+The line lives in `config.txt` on the SD card: flashing the card again, with
+any image, removes it, and a 1.3.1 or later image puts it back at its first
+boot.
 
 - **Sound page:** the hat is one box, *Digirig Zero (hat)*, with a row for
   Radio A and one for Radio B: the transmit level (the codec's Output 1) and
@@ -665,7 +684,9 @@ header](docs/screenshots/digirig-zero/hat-gps-wiring.jpg).
 - **3.3 V only, never 5 V** (pins 2 and 4). The board pulls SDA and SCL up
   to its supply.
 - Not pins 3 and 5 (I2C bus 1): on the hat that bus holds the sound chip at
-  0x10, the GPS's own address. Bus 3 is the card's GPS bus.
+  0x10, the GPS's own address. Bus 3 is the card's GPS bus. (A hat with a
+  blank EEPROM swapped for a GPS on bus 1 would keep the hat's driver
+  loaded on it.)
 
 PPS and I2C need boot settings that are in [docs/pi-setup.md](docs/pi-setup.md);
 the installer sets them. A card updated to this version uses
@@ -747,6 +768,10 @@ very welcome. Other 64-bit Raspberry Pi boards will probably work but have
 not been tried.
 
 ## Status
+
+**1.3.1.** A [Digirig Zero](#digirig-zero-hat) whose EEPROM is blank, as
+production hats come, is found at boot: the card restarts once the first
+time. A card on 1.3 updates to it from its Update tab.
 
 **1.3.** Adds the [TCI Server](#tci-server), with
 its TCI tab and automatic detection of the radio,

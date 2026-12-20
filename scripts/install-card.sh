@@ -90,9 +90,11 @@ AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 # The card's update (link705-update) is installed but not enabled: the Update
 # page starts it. Its resume (link705-update-resume) is enabled: at boot it
 # finishes an update that was cut short, and does nothing otherwise.
-UNITS="qft8-bridge link705d link705-tci link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-gpsd link705-gps-i2c@ link705-gps-hotplug@"
+# link705-hat-boot is enabled: at boot it finds a Digirig Zero hat whose
+# EEPROM is blank and puts Digirig's overlay line in config.txt (hat-boot).
+UNITS="qft8-bridge link705d link705-tci link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot link705-gpsd link705-gps-i2c@ link705-gps-hotplug@"
 OLD_UNITS="link705-tailscale-remove"
-ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults link705-update-resume"
+ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults link705-update-resume link705-hat-boot"
 
 # The packages the system part makes sure of.
 # dnsmasq-base hands out addresses on the card's own network, avahi-daemon

@@ -1,0 +1,21 @@
+[Unit]
+Description=Link-705: find a Digirig Zero hat whose EEPROM is blank
+# Production Digirig Zero hats come with their HAT EEPROM blank, so the
+# firmware never loads the hat's overlay by itself. At every boot hat-boot
+# does what Digirig's installer does: with no HAT EEPROM and the hat's codec
+# at 0x10 on I2C bus 1, Digirig's dtoverlay=digirig-zero block goes into
+# config.txt and the card restarts once; the block goes again when the
+# EEPROM is read or the hat is gone (deploy/helpers/hat-boot.py).
+# After the boot partition and i2c-dev (/dev/i2c-1); before everything that
+# uses the hat or would be cut short by the restart.
+After=local-fs.target systemd-modules-load.service
+Before=qft8-bridge.service link705d.service link705-tci.service link705-sound-defaults.service link705-update-resume.service link705-firstboot.service link705-web.service
+
+[Service]
+Type=oneshot
+# The - and the time limit: a failure or a hang never fails a boot.
+ExecStart=-/usr/local/lib/link705/hat-boot boot
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -154,7 +154,7 @@ done || exit 1
   want "opt/link705/web/link705web/${d#./}" 755
 done || exit 1
 for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults \
-  link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume; do
+  link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot; do
   want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
 done
 # Tailscale is not removed from the pages: its removal unit is not installed.
@@ -868,6 +868,7 @@ for u in link705-web link705-net link705-mdns-name; do
 done
 grep -q -E '^systemctl enable( .*)? link705-qft8-(fetch|remove)' "$tmp/calls" && fail "system: the qFT8 download or removal is enabled: $(calls)"
 grep -q -x 'systemctl enable link705-update-resume.service' "$tmp/calls" || fail "system: the update's resume at boot is not enabled: $(calls)"
+grep -q -x 'systemctl enable link705-hat-boot.service' "$tmp/calls" || fail "system: the Digirig Zero's boot step is not enabled: $(calls)"
 grep -q -E '^systemctl enable( .*)? link705-update\.service' "$tmp/calls" && fail "system: the update itself is enabled: $(calls)"
 grep -q -x 'systemctl disable link705-qft8-fetch.service' "$tmp/calls" || fail "system: the qFT8 download an earlier install enabled is not disabled: $(calls)"
 grep -q -E '^systemctl start( .*)? link705-qft8-fetch|qft8-fetch (run|start)' "$tmp/calls" && fail "system: a download was started: $(calls)"
@@ -1120,6 +1121,7 @@ grep -q '^under-clean' "$tmp/calls" && fail "--no-live: under-clean was called: 
 grep -q '^udevadm' "$tmp/calls" && fail "--no-live: udevadm was called: $(calls)"
 grep -q -E '^systemctl (start|restart|try-restart|reload)' "$tmp/calls" && fail "--no-live: a unit was started: $(calls)"
 grep -q -x 'systemctl enable link705-sound-defaults.service' "$tmp/calls" || fail "--no-live: link705-sound-defaults not enabled: $(calls)"
+grep -q -x 'systemctl enable link705-hat-boot.service' "$tmp/calls" || fail "--no-live: link705-hat-boot not enabled: $(calls)"
 [ -f "$sys/etc/udev/rules.d/90-link705-sound-defaults.rules" ] && [ -f "$sys/etc/link705/sound-saved" ] || fail "--no-live: the rule or sound-saved not installed"
 [ "$(cat "$tmp/opts")" = ro,noatime ] || fail "--no-live: the card was left writable"
 ok "--no-live makes none of the live part's calls: the udev rule and the sound defaults' unit are installed and enabled, udev is not told, and nothing is started"

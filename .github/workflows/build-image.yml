@@ -1,8 +1,19 @@
 # Builds the Link705 SD card image.
 #
 #   pull request to main   tests, then the image, attached to the run (7 days)
-#   push to main (merge)   the same, then a GitHub release with the image
+#   push to main (merge)   with a new VERSION: the same, then a GitHub release
+#                          with the image
 #   run by hand            tests and the image, with a Wi-Fi country of choice
+#
+# What builds nothing (the first job, "What changed", decides; the jobs after
+# it are then skipped, which a required check counts as passed):
+#   a pull request that is documentation only (README.md, LICENSE, docs/,
+#     3DPrints/: scripts/docs-only.sh has the list): no tests, no image. The
+#     tests here do not read those files and no card gets them;
+#   a push to main that leaves VERSION as it was: no tests, no image, no
+#     release. A card is offered only a newer version, so there is nothing
+#     to release; the pull request's run already tested the merged result.
+# When the job cannot tell, everything runs.
 #
 # Where the jobs run: in AC8L/Link705 on all of the above. In a private
 # repository (a fork or a working tree kept apart) on pull requests and runs by
@@ -45,9 +56,56 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: What changed
+    if: github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name != 'push')
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # All of the history: a push is compared with the commit main was at.
+          fetch-depth: 0
+      - name: Anything to build?
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # build=false in two cases only, and only when git could tell:
+          #   a pull request whose every changed file is documentation
+          #     (scripts/docs-only.sh). It is checked out as its merge with
+          #     main, so its first parent is main;
+          #   a push to main that leaves VERSION as main had it before.
+          # A run by hand always builds.
+          build=true
+          why="the tests run and the image is built."
+          case "$EVENT" in
+            pull_request)
+              if files=$(git -c core.quotePath=true diff --name-only --no-renames 'HEAD^1' HEAD); then
+                echo "Changed files:"; printf '%s\n' "$files"
+                if printf '%s\n' "$files" | bash scripts/docs-only.sh; then
+                  build=false
+                  why="documentation only: no tests and no image."
+                fi
+              fi ;;
+            push)
+              if git diff --quiet "$BEFORE" HEAD -- VERSION; then
+                build=false
+                why="VERSION is as it was: nothing to release, so no tests, no image and no release."
+              fi ;;
+          esac
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "build=$build, $why"
+          echo "What changed: $why" >> "$GITHUB_STEP_SUMMARY"
+
   test:
     name: Tests
-    if: github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name != 'push')
+    needs: changes
+    # Runs unless "What changed" said there is nothing to build: also when
+    # that job failed, so that a failure there never passes a change untested.
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' && (github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name != 'push')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +125,7 @@ jobs:
   image:
     name: Build image
     needs: test
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
@@ -149,7 +208,7 @@ jobs:
   release:
     name: Release
     needs: image
-    if: github.repository == 'AC8L/Link705' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.image.result == 'success' && github.repository == 'AC8L/Link705' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

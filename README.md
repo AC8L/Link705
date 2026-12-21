@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A pocket-sized network appliance that puts your HF radio on Wi-Fi,<br>
-  so you can operate FT8 from an iPhone or iPad with qFT8, anywhere.</b>
+  so you can operate your ham radio from an iPhone or iPad with qFT8 and TCI clients, from anywhere.</b>
 </p>
 
 <p align="center">
@@ -14,6 +14,12 @@
   <a href="https://github.com/AC8L/Link705/releases"><img src="https://img.shields.io/github/v/release/AC8L/Link705?include_prereleases&label=image" alt="Latest image"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Raspberry%20Pi-Zero%202%20W-c51a4a?logo=raspberrypi&logoColor=white" alt="Raspberry Pi Zero 2 W">
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/enclosure/tx500mp-with-enclosure.jpg"><img src="docs/screenshots/enclosure/tx500mp-with-enclosure.jpg" width="170" alt="A Lab599 TX-500MP standing upright on 7.074 MHz, with Link705 in its black 3D-printed enclosure fixed to the radio's right side, the dome over the GPS antenna facing out. The photo's background and the enclosure's cables are cut away"></a><a href="docs/screenshots/enclosure/tx500mp-with-enclosure-side.jpg"><img src="docs/screenshots/enclosure/tx500mp-with-enclosure-side.jpg" width="554" alt="The same TX-500MP lying on its side, its three cables plugged in, with the Link705 enclosure on top of it, the dome over the GPS antenna pointing up. The photo's background is cut away"></a>
+  <br>
+  <sub>Link705 on a Lab599 TX-500MP: a Raspberry Pi Zero 2 W, a Digirig Zero hat and a GPS in a <a href="#3d-printed-enclosure">3D-printed enclosure</a></sub>
 </p>
 
 ---
@@ -25,30 +31,43 @@
     <th>Sound</th>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page: the bridge switched on, Tailscale switched on with the bridge listening on Tailscale only, the address (covered), password and bridge name to enter in qFT8, and the reboot, shut down and factory reset buttons"></a></td>
+    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page of a card on 1.3.2: the qFT8 Bridge switched on, the TCI Server and Tailscale switched off, GPS and the Time server switched on and waiting for a fix, Updates switched off; below them the address (covered), password and bridge name to enter in qFT8, the fields for a password and a bridge name of your own, and the reboot, shut down and factory reset buttons"></a></td>
     <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="190" alt="The Wi-Fi page of a card that is a Wi-Fi Client: the switch between Access Point and Wi-Fi Client, the networks found nearby with the fields for a network's name and password, and the saved networks"></a></td>
-    <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page with a USB radio (a QMX, whose controls are switches) and the Digirig Zero hat: what its levels mean, Radio A at Digirig's 28 % and 0 %, Radio B at the TX-500MP's 75 % and 13 %, and qFT8's own transmit level"></a></td>
+    <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page of a card with the Digirig Zero hat: what the levels mean, the hat's box with Radio A and Radio B each at the TX-500MP's 75 % to the radio and 13 % from it, and qFT8's own transmit level"></a></td>
   </tr>
   <tr>
-    <th>Tailscale</th>
+    <th>GPS</th>
     <th>qFT8</th>
     <th>SSH</th>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/Tailscale.png"><img src="docs/screenshots/Tailscale.png" width="190" alt="The Tailscale page: the installed, the latest and the tested version of Tailscale, and the card's state in its Tailscale network: connected, its name and address (covered), key expiry off, the bridge listening on Tailscale only, the pages answering through Tailscale only"></a></td>
-    <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, and the Remove button"></a></td>
-    <td align="center"><a href="docs/screenshots/SSH.png"><img src="docs/screenshots/SSH.png" width="190" alt="The SSH page of a card that has joined Tailscale: SSH answers only at the card's Tailscale address (covered) and only while Tailscale is connected; SSH is on for the login pi, with the button Switch SSH off"></a></td>
+    <td align="center"><a href="docs/screenshots/GPS.png"><img src="docs/screenshots/GPS.png" width="190" alt="The GPS page: what the card uses (no fix yet), the time (waiting for GPS time), the source found (a PA1010D on I2C, GPIO 5 and 6), and the choice of a GPS port for a GPS the card cannot recognise"></a></td>
+    <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, the version the card was tested with, and the Remove button"></a></td>
+    <td align="center"><a href="docs/screenshots/SSH.png"><img src="docs/screenshots/SSH.png" width="190" alt="The SSH page: SSH is on for the login pi, with the button Switch SSH off"></a></td>
+  </tr>
+  <tr>
+    <th>Tailscale</th>
+    <th></th>
+    <th></th>
+  </tr>
+  <tr valign="top">
+    <td align="center"><a href="docs/screenshots/Tailscale.png"><img src="docs/screenshots/Tailscale.png" width="190" alt="The Tailscale page of a card on 1.1: the installed, the latest and the tested version of Tailscale, and the card's state in its Tailscale network: connected, its name and address (covered), key expiry off, the bridge listening on Tailscale only, the pages answering through Tailscale only"></a></td>
+    <td></td>
+    <td></td>
   </tr>
 </table>
 
 | Page | What it does |
 |---|---|
-| **Main** | The bridge's switch and status, the **Tailscale** switch, the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager, and it signs the card out of Tailscale and removes Tailscale. Every file it removes that held a secret is overwritten first, and it asks the SD card to drop its unused space; whether old data can then still be read is up to the SD card, so flash the card again before giving it to someone else (the page says so when the card could not ask). |
+| **Main** | Switch the **qFT8 Bridge** on and off and see its state. Switch on the **TCI Server** instead: only one of the two holds the radio, so switching one on switches the other off, and both off is standby. The switches for **Tailscale**, **GPS**, the **Time server** and **Updates**. Below them: the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager, and it signs the card out of Tailscale and removes Tailscale. Every file it removes that held a secret is overwritten first, and it asks the SD card to drop its unused space; whether old data can then still be read is up to the SD card, so flash the card again before giving it to someone else (the page says so when the card could not ask). |
 | **Wi-Fi** | Switch the card between Access Point (its own network) and Wi-Fi Client (a network nearby); rename the card's own network or change its password; join and forget saved networks. |
 | **Sound** | Transmit and receive levels of every USB sound device and of the Digirig Zero hat, with defaults for a device you have not saved, kept across reboots. |
 | **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
 | **Tailscale** | Shown only while the Tailscale switch on the Main page is on. Install or update Tailscale, with a progress bar; join your Tailscale network once, with a sign-in link; see the card's state, its name and the address to type into qFT8. |
 | **SSH** | The **SSH login** of a card flashed from the image (SSH is off until you generate a password there). Shown on a card flashed from the image, and on any card that has joined Tailscale, where it says that SSH answers only at the card's Tailscale address. |
+| **GPS** | Shown only while the GPS switch on the Main page is on. What the card uses, the time, every GPS source with its state, and the choice of a GPS port for a GPS the card cannot recognise. See [GPS and the time server](#gps-and-the-time-server). |
+| **TCI** | Shown while the TCI Server is on or has failed. The radios found, and the choice between Automatic and a single radio. See [TCI Server](#tci-server). |
+| **Update** | Shown only while the Updates switch on the Main page is on. The card's version, the latest release, and the button that updates the card. See [Updating a card](#updating-a-card). |
 | **Digirig Zero hat** | Not a page of its own: fit the [hat](#digirig-zero-hat) and the card finds it at boot. The Sound page shows it as one box with the transmit and receive levels of Radio A and Radio B, with defaults for the TX-500MP, and the bridge offers its serial ports to qFT8: `/dev/ttySC0` for Radio A, `/dev/ttySC1` for Radio B. |
 
 Every page answers at `http://10.42.0.1` on the card's own network. On
@@ -462,7 +481,7 @@ Thank you, Denis!
     <td align="center" width="50%"><a href="docs/screenshots/digirig-zero/hat-stack.jpg"><img src="docs/screenshots/digirig-zero/hat-stack.jpg" width="400" alt="The hat on a Raspberry Pi Zero 2 W, which sits on a UPS module with its battery"></a><br><sub>On a Raspberry Pi Zero 2 W, above a UPS module</sub></td>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/digirig-zero/hat-with-tx500mp.jpg"><img src="docs/screenshots/digirig-zero/hat-with-tx500mp.jpg" width="300" alt="A Lab599 TX-500MP on 7.074 MHz in DIG mode, with the Pi, the hat and the UPS module in front of it, its cables plugged into the hat"></a><br><sub>With the Lab599 TX-500MP on 7.074 MHz</sub></td>
+    <td align="center"><a href="docs/screenshots/enclosure/hat-soldered-to-pi.jpg"><img src="docs/screenshots/enclosure/hat-soldered-to-pi.jpg" width="400" alt="A Digirig Zero soldered to the header pins of a Raspberry Pi Zero 2 W, seen from the header's side, with brass standoffs between the two boards and on top of the hat"></a><br><sub>Soldered to a Raspberry Pi Zero 2 W, for the <a href="#3d-printed-enclosure">enclosure</a></sub></td>
     <td align="center"><a href="docs/screenshots/digirig-zero/hat-at-work.jpg"><img src="docs/screenshots/digirig-zero/hat-at-work.jpg" width="400" alt="The hat with a radio's two cables plugged in and its green LED lit"></a><br><sub>Plugged in and running</sub></td>
   </tr>
 </table>
@@ -674,7 +693,14 @@ choose it as a radio's port anywhere.
 
 One way: the Adafruit Mini GPS PA1010D on I2C bus 3, through a 4-wire STEMMA
 QT cable. Picture to solder by: [the PA1010D's STEMMA QT cable on the hat's
-header](docs/screenshots/digirig-zero/hat-gps-wiring.jpg).
+header](docs/screenshots/digirig-zero/hat-gps-wiring.jpg). Where the board
+then goes is in [3D-printed enclosure](#3d-printed-enclosure).
+
+<p align="center">
+  <a href="docs/screenshots/enclosure/gps-cable-soldered.jpg"><img src="docs/screenshots/enclosure/gps-cable-soldered.jpg" width="440" alt="A Digirig Zero hat seen from above with the four wires of a STEMMA QT cable soldered to its header: red to pin 17, black to pin 30, blue to pin 29 and yellow to pin 31. The cable's white plug lies free below the hat"></a>
+  <br>
+  <sub>The four wires on the hat's header: red to pin 17, black to pin 30, blue to pin 29, yellow to pin 31</sub>
+</p>
 
 - Plug one end of the cable (Adafruit 5384, STEMMA QT / Qwiic) into either
   of the board's two STEMMA QT sockets. Cut the other end and solder its
@@ -752,6 +778,33 @@ on, qFT8 may still list a GPS port. Opening it fails, because gpsd holds it.
 A factory reset turns GPS and the time server off and removes their
 settings.
 
+## 3D-printed enclosure
+
+A case to print for a card with the [Digirig Zero hat](#digirig-zero-hat)
+soldered to the Pi and an Adafruit Mini GPS PA1010D
+[wired to it](#wiring-a-pa1010d): about 71 × 37.5 × 35 mm closed, small
+enough to fix to the side of the radio with hook-and-loop tape. The two
+files to print, their openings and how to put it together are in
+[`3DPrints/`](3DPrints).
+
+<table>
+  <tr valign="top">
+    <td align="center" width="50%"><a href="3DPrints/link705-enclosure-with-gps.png"><img src="3DPrints/link705-enclosure-with-gps.png" width="400" alt="A drawing of the two printed parts: the shell, with a round dome on its top, four screw holes in its corners, four round holes and one slot in its long side, and two openings in its end; and below it the cap, a flat plate with a rim, two crossed ribs and four screw holes"></a><br><sub>The two parts: the shell with its dome, and the cap</sub></td>
+    <td align="center" width="50%"><a href="docs/screenshots/enclosure/gps-on-hat-top.jpg"><img src="docs/screenshots/enclosure/gps-on-hat-top.jpg" width="400" alt="The GPS board lying on top of the hat, antenna up, held down with Kapton tape, the cable plugged into one of its two sockets; four brass standoffs stand at the corners"></a><br><sub>What goes inside: the GPS board on the hat, antenna up</sub></td>
+  </tr>
+  <tr valign="top">
+    <td align="center" colspan="2"><a href="docs/screenshots/enclosure/gps-on-hat-front.jpg"><img src="docs/screenshots/enclosure/gps-on-hat-front.jpg" width="520" alt="The stack from the jack side: the Pi with its mini HDMI and two micro USB sockets below, the hat with its four jacks above it, the taped GPS board on top with the cable plugged in, and a standoff at each end"></a><br><sub>The stack from the jack side: the Pi, the hat, and the GPS board on top</sub></td>
+  </tr>
+</table>
+
+- **The shell** (`link705-enclosure-gps-top.stl`) has a dome over the GPS
+  antenna and leaves open the hat's four jacks, its 13.8 V power socket, the
+  Pi's USB port and the SD card. It covers the Pi's HDMI socket and the Pi's
+  own power socket: the card is powered through the hat.
+- **The cap** (`link705-enclosure-cap.stl`) closes it under the Pi.
+- The GPS board lies on top of the hat, over its DIP switches, with Kapton
+  tape over its back: set the switches first.
+
 ## Tested with
 
 - Raspberry Pi Zero 2 W, Raspberry Pi OS Lite (64-bit, Debian 13 "trixie")
@@ -764,8 +817,8 @@ settings.
 - The Digirig Zero hat (prototype Rev 0.1) with the TX-500MP on Radio B and
   qFT8 3.47 as the bridge (version 1.2, 2026-12-15)
 
-Other radios that qFT8 supports over USB should work the same way, since the
-card passes them through untouched. Reports of what works with your radio are
+Other radios that qFT8 supports over USB or a regular Digirig should work
+the same way, since the card passes them through untouched. Reports of what works with your radio are
 very welcome. Other 64-bit Raspberry Pi boards will probably work but have
 not been tried.
 
@@ -797,12 +850,16 @@ Pi (tested only in an arm64 container). Reports are welcome.
 
 ## How the image is built
 
-Every merge to `main` builds the image on GitHub Actions and publishes it as
-a [release](https://github.com/AC8L/Link705/releases): the image, the update
+Every merge to `main` that brings a new version builds the image on GitHub
+Actions and publishes it as a [release](https://github.com/AC8L/Link705/releases): the image, the update
 file that cards on 1.3 or later install from their Update tab, and
 `SHA256SUMS`. Every pull request builds it too
 and attaches it to the run. The workflow uses the same
 [`image/build-image.sh`](image/build-image.sh) as way C.
+
+A change that is documentation only (`README.md`, `LICENSE`, `docs/`,
+`3DPrints/`) builds nothing, and a merge that leaves `VERSION` as it was
+makes no release: no card would get anything new.
 
 For development: `make test` runs the shell, web and Go tests, `make build`
 cross-compiles the Go programs, and `make card-install PI=<user>@<host>`
@@ -822,11 +879,13 @@ installs the working tree on a card over SSH. See
 | `image/` | The image builder (`docker-build.sh`, `build-image.sh`), the pinned stock image, and the card's first-boot step |
 | `cmd/`, `internal/` | Go programs: `link705d` (IC-705 emulator, in progress), `benchprobe` (bench tool), `capdump` (Icom LAN capture decoder) |
 | `docs/` | Setting up and using the card, and development notes |
+| `3DPrints/` | The [3D-printed enclosure](#3d-printed-enclosure): two STL files and how to put it together |
 
 ## Contributing
 
 Issues and pull requests are welcome. `main` is protected: every change
-reaches it through a pull request, and its image build must pass. Day-to-day
+reaches it through a pull request, and its image build must pass (a change
+to the documentation alone builds none). Day-to-day
 development happens on the `dev-AC8L` branch, which is synced from the
 maintainer's working tree. Accepted contributions are carried over there,
 so that the next sync keeps them.

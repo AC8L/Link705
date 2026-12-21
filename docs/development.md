@@ -149,16 +149,34 @@ The image workflow (`.github/workflows/build-image.yml`) also runs in a private 
 4. Flash the `.img.xz` with Raspberry Pi Imager (Choose OS, Use custom) and try the card.
 5. When it is as wanted, merge, then sync to the public repository (`make sync-public`). In `AC8L/Link705` a pull request to `main` builds an image and its merge makes the release; that image carries no label.
 
+A pull request that changes only documentation builds no test image, in a private repository as in the public one: see "What builds nothing, and what is not released" below.
+
 `image/build-image.sh --build-label LABEL` is the option behind this: 1 to 16 of `A-Z a-z 0-9 . _ -`. A release build does not use it.
 
 ## Releases and the Update tab: house rules
 
 From 1.3 every card in the field updates itself from `AC8L/Link705`'s release page (design: `docs/2026-12-18-card-update-design.md`, in the maintainer's working tree). Every change to `main` there has to keep that working. These are the rules, for every pull request:
 
-1. **The update file is made for you.** Every merge to public `main` runs `.github/workflows/build-image.yml`, which builds the image, the update file `link705-<VERSION>-update.tar.gz` (`scripts/make-update-file.sh` over `scripts/stage-card.sh`'s tree) and `SHA256SUMS`, and publishes all three as the release `v<VERSION>-build.<n>`. A pull request adds nothing for this, and must not remove, rename or move any of it.
-2. **Bump `VERSION` in every pull request to public `main`.** A card is offered only a version newer than its own, so a release with the same `VERSION` reaches no card. The form is `N[.N[.N[.N]]]`, optionally `-beta<k>` (k 1 to 99, lower case): `1.3-beta3`, `1.3`, `1.3.1`. `make test` checks it. Order: `1.3-beta2 < 1.3-beta3 < 1.3 < 1.3.1`. A version with `beta` becomes a pre-release, which GitHub never makes "Latest".
+1. **The update file is made for you.** Every merge to public `main` that brings a new `VERSION` runs `.github/workflows/build-image.yml`, which builds the image, the update file `link705-<VERSION>-update.tar.gz` (`scripts/make-update-file.sh` over `scripts/stage-card.sh`'s tree) and `SHA256SUMS`, and publishes all three as the release `v<VERSION>-build.<n>`. A pull request adds nothing for this, and must not remove, rename or move any of it.
+2. **Bump `VERSION` in every pull request to public `main` that changes what a card gets.** A card is offered only a version newer than its own, and a merge that leaves `VERSION` as it was makes no release (below): without the bump the change reaches no card and no image. A pull request that is documentation only, or that changes nothing a card gets, does not bump it. The form is `N[.N[.N[.N]]]`, optionally `-beta<k>` (k 1 to 99, lower case): `1.3-beta3`, `1.3`, `1.3.1`. `make test` checks it. Order: `1.3-beta2 < 1.3-beta3 < 1.3 < 1.3.1`. A version with `beta` becomes a pre-release, which GitHub never makes "Latest".
 3. **The old card installs the new file.** The `update.sh` already on a card downloads the new release and runs the new file's own `scripts/install-card.sh`. So what the cards in the field expect stays fixed: the tag form, the file's name, its line in `SHA256SUMS`, the tar layout (contents at the top level, `scripts/install-card.sh` in it), and `MANIFEST`'s `version`, `commit`, `raspios` and `kernels`. A change to any of them needs a version that understands both, released first.
 4. **`install-card.sh` is the update.** It runs over a working card and must keep everything the owner set: Wi-Fi, qFT8 and its password, Tailscale, `/etc/link705`, the mode. Anything a feature puts on the card must be installed by it, not only by `image/build-image.sh`, or a card that updates never gets it.
 5. **A new stored setting needs a default for a card that updates** (it has no file yet: decide what that means, as the Updates switch reads "off"), **a factory reset step** (factory reset equals a fresh flash), **and a sudo rule** if the pages change it.
 6. **A new Raspberry Pi OS needs a fresh flash.** When the image's base OS changes, `MANIFEST` says so and the cards refuse the update with "this release needs a fresh flash". Say so in the release.
 7. **Before a public merge:** `make test` green, then, where the change touches the card, install it on a bench card (`make card-install`, or `make update-file` and the Update tab) over the previous version and check it comes up with its settings kept.
+
+### What builds nothing, and what is not released
+
+Two cases, decided by the workflow's first job, "What changed". Its "Tests" and "Build image" checks then show as skipped, which the branch protection counts as passed, so the pull request can be merged.
+
+**A pull request that is documentation only** runs no tests and builds no image, in the public repository and in a private one. Documentation is what the workflow's tests do not read and no card gets:
+
+- `README.md` and `LICENSE` at the top of the repository (and `CLAUDE.md`, where a working tree has one)
+- everything under `docs/` (the guides and the pictures)
+- everything under `3DPrints/` (the enclosure)
+
+`scripts/docs-only.sh` holds the list and `scripts/docs-only_test.sh` tests it. One other file in the pull request, and everything runs as usual. A file that a card gets or the workflow's tests read must never be added to the list: a `README.md` further down (`deploy/` goes on the card whole) is not on it.
+
+**A merge to `main` that leaves `VERSION` as it was** runs no tests, builds no image and makes no release. A card is offered only a version newer than its own, so there is nothing to release, and the pull request's run has already tested the merged result. So one version is one release: the latest release stays the one the cards update to. This covers documentation, and also a change that no card gets (the workflow, a test, a tool for the maintainer): its pull request is tested and builds a test image, its merge publishes nothing.
+
+When the job cannot tell (git cannot compare, the job fails), everything runs. `scripts/build-workflow_test.sh` runs the deciding step in a made-up repository.

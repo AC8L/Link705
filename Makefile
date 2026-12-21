@@ -91,6 +91,7 @@ test-sh:
 	bash scripts/mdns-name_test.sh
 	bash scripts/build-image_test.sh
 	bash scripts/build-workflow_test.sh
+	bash scripts/docs-only_test.sh
 	bash scripts/image-metadata_test.sh
 
 # The shell tests on Linux, in a Debian container, where flock is real (this

@@ -301,7 +301,7 @@ NetworkManager cannot write on the read-only card, not even while the card is wr
 
 ## GPS and the time server on the card
 
-The installer (`scripts/install-card.sh`) sets the card up for GPS ([design](2026-12-18-gps-design.md)); a card needs a reboot after it for the boot settings below.
+The installer (`scripts/install-card.sh`) sets the card up for GPS (the design is `docs/2026-12-18-gps-design.md`, in the maintainer's working tree); a card needs a reboot after it for the boot settings below.
 
 - **Packages:** `gpsd`, `chrony` and `pps-tools`. Debian's own gpsd units (`gpsd.service`, `gpsd.socket`, `gpsdctl@.service`) are masked and its `60-gpsd.rules` is overridden, so that gpsd never gets a port the card does not recognise; the card's `link705-gpsd.service` runs it.
 - **Boot settings** in `/boot/firmware/config.txt`, in a block the installer keeps by itself (`gps-boot config`): `dtoverlay=pps-gpio,gpiopin=4,pull=down` (pulled down, so an unwired GPIO 4 gives no pulses), `dtparam=i2c_arm=on` and `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=5,i2c_gpio_scl=6`.

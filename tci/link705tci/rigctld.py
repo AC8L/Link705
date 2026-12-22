@@ -51,6 +51,10 @@ restart it), and when the server stops, on SIGTERM or SIGINT (then it exits
 0). When the rigctld it started ends by itself, it stops and exits 1. The driver blocks, so its calls run in a thread, one at a time, under a
 lock, as in the TCI server. Clients are let in by the TCI server's rule:
 loopback, link-local, private, Tailscale and the card's own networks.
+
+Every frequency a client sets is logged with the client's address, and a
+second later the radio is asked where it is, unless it is keyed then: a line
+says so, a warning when it is not where it was set.
 """
 import asyncio
 import logging
@@ -75,6 +79,7 @@ log = logging.getLogger("link705-rigctld")
 
 _MAX_LINE = 1024
 _BACKEND_SECONDS = 8              # how long Hamlib's rigctld may take to answer its port
+READ_BACK_SECONDS = 1.0           # after a frequency set; Hamlib repeats its own number for the first 0.5 s
 _MAX_HZ = 99_999_999_999          # what FA takes: 11 digits
 
 SHORT = {"f": "get_freq", "F": "set_freq", "m": "get_mode", "M": "set_mode",
@@ -173,6 +178,7 @@ class RigServer:
         self.allow = lambda ip: is_local_address(ip, read_card_networks())
         self._cat_lock = threading.Lock()
         self._limit_task = None
+        self._read_back_task = None
         self._clients = set()
         self._failing = False
         self._srv = None
@@ -195,6 +201,9 @@ class RigServer:
         tasks = list(self._clients)
         for t in tasks:
             t.cancel()
+        if self._read_back_task is not None:
+            self._read_back_task.cancel()
+            tasks.append(self._read_back_task)
         await asyncio.gather(*tasks, return_exceptions=True)
         if self.keyed:
             await self.unkey("the server stops")
@@ -279,7 +288,31 @@ class RigServer:
             raise Failed(-1) from None
         if not math.isfinite(hz) or not 0 < round(hz) <= _MAX_HZ:
             raise Failed(-1)
-        await self.radio(self.cat.set_frequency, int(round(hz)))
+        hz = int(round(hz))
+        if self._read_back_task is not None:
+            self._read_back_task.cancel()
+        try:
+            await self.radio(self.cat.set_frequency, hz)
+        except CatError as e:
+            log.warning("%s: frequency %d Hz not set: %s", peer, hz, e)
+            raise
+        log.info("%s: frequency %d Hz set", peer, hz)
+        self._read_back_task = asyncio.ensure_future(self._read_back(hz))
+
+    async def _read_back(self, hz):
+        """Logs where the radio is, a moment after it was set to hz."""
+        await asyncio.sleep(READ_BACK_SECONDS)
+        try:
+            st = await self.radio(lambda: None if self.keyed else self.cat.status())
+        except CatError as e:
+            log.warning("%d Hz was set, and the radio does not say where it is: %s", hz, e)
+            return
+        if st is None:
+            return
+        if st.freq == hz:
+            log.info("the radio is on %d Hz", hz)
+        else:
+            log.warning("the radio is on %d Hz, not on the %d Hz set", st.freq, hz)
 
     async def _get_mode(self, args, client, peer):
         return [("Mode", "PKTUSB"), ("Passband", 3000)]

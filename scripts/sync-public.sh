@@ -31,7 +31,7 @@
 set -euo pipefail
 
 # The public part. Directories are copied whole, less PRIVATE.
-PUBLIC="README.md LICENSE .gitignore .github install.sh Makefile VERSION go.mod go.sum cmd internal deploy web tci scripts image docs/pi-setup.md docs/development.md docs/screenshots 3DPrints"
+PUBLIC="README.md LICENSE .gitignore .github install.sh Makefile VERSION go.mod go.sum cmd internal deploy web tci scripts image third_party docs/pi-setup.md docs/development.md docs/screenshots 3DPrints"
 # Within PUBLIC, what stays private: bench debugging aids (one names the
 # bench radio's USB serial number) and Mac-only capture helpers.
 PRIVATE="scripts/capture-iphone.sh scripts/capture-mac.sh scripts/debug-watch.sh scripts/usb-cat-watch.sh"

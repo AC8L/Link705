@@ -2,9 +2,9 @@
 Description=TCI server: the radio found when TCI is switched on, for JTDX, WSJT-X Improved, MSHV and other TCI programs
 Wants=network-online.target
 After=network-online.target
-# The TCI server, the qFT8 bridge and the IC-705 emulator never hold the
-# radio together: starting any one of them stops the others.
-Conflicts=qft8-bridge.service link705d.service
+# The TCI server, Varanny, the qFT8 bridge and the IC-705 emulator never hold
+# the radio together: starting any one of them stops the others.
+Conflicts=qft8-bridge.service link705d.service link705-varanny.service
 
 [Service]
 User=link705

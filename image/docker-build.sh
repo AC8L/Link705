@@ -2,7 +2,8 @@
 # image/docker-build.sh [build-image.sh options]
 #
 # Builds the Link705 SD card image with nothing but Docker: the Go programs
-# are compiled and image/build-image.sh is run inside a privileged container.
+# are compiled and image/build-image.sh is run inside a privileged container;
+# XARA is built first by scripts/build-xara.sh in its own arm64 container.
 # From a fresh clone:
 #
 #   git clone https://github.com/AC8L/Link705.git && cd Link705 && ./image/docker-build.sh
@@ -33,19 +34,31 @@ go_version=$(sed -n 's/^go \([0-9]*\.[0-9]*\).*/\1/p' "$src/go.mod")
 [ -n "$go_version" ] || die "cannot read the Go version from go.mod"
 mkdir -p "$src/dist" "$src/.image-work"
 
+# XARA is built in its own arm64 Debian container (through the qemu above on
+# x86-64), so it is an arm64 program on every host; the build container below
+# only copies it in.
+bash "$src/scripts/build-xara.sh" "$src/.image-work/programs"
+
 docker run --rm --privileged \
   -v "$src":/src:ro -v "$src/dist":/out -v "$src/.image-work":/work \
   -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
   "golang:$go_version-trixie" bash -c '
     set -euo pipefail
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends parted xz-utils e2fsprogs fdisk util-linux curl ca-certificates >/dev/null
+    apt-get install -y -qq --no-install-recommends parted xz-utils e2fsprogs fdisk util-linux curl ca-certificates \
+      unzip >/dev/null
     mkdir /build
     tar -C /src --exclude=./.image-work --exclude=./dist --exclude=./downloads --exclude=./.venv --exclude=./bin -cf - . | tar -C /build -xf -
     git config --global --add safe.directory /build
     cd /build
     echo "== building the Go programs for linux/arm64"
     CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux-arm64/ ./cmd/...
+    echo "== taking XARA from the host build, fetching Varanny"
+    [ -f /work/programs/xara ] || { echo "docker-build: /work/programs/xara is missing" >&2; exit 1; }
+    [ "$(od -An -tx1 -j18 -N2 /work/programs/xara | tr -d " \n")" = b700 ] \
+      || { echo "docker-build: /work/programs/xara is not an aarch64 program" >&2; exit 1; }
+    install -m 0755 /work/programs/xara bin/linux-arm64/xara
+    bash scripts/fetch-varanny.sh bin/linux-arm64
     rc=0
     bash image/build-image.sh --out /out --work /work "$@" || rc=$?
     rm -f /work/*.img

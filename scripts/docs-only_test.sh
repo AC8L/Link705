@@ -21,7 +21,7 @@ for p in VERSION Makefile install.sh go.mod .gitignore \
          web/link705web/app.py web/link705web/static/logo.svg tci/link705tci/server.py \
          cmd/x/main.go internal/x/x.go image/build-image.sh \
          deploy/digirig-zero/README.md deploy/link705-web.service bench/report.md \
-         DigirigZeroDrivers/x docs 3DPrints readme.md README.md.sh docs.md \
+         third_party/xara/README.md DigirigZeroDrivers/x docs 3DPrints readme.md README.md.sh docs.md \
          "docs/../scripts/x.sh" '"docs/\303\244.md"'; do
   docs "$p" && fail "$p counts as documentation"
   docs README.md "$p" docs/pi-setup.md && fail "$p among documentation counts as documentation"

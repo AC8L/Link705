@@ -180,6 +180,23 @@ b=$(grep -n -x 'systemctl start link705-tci' "$tmp/calls" | cut -d: -f1)
 [ -e "$root/run/link705-tci/serving" ] && fail "running: the old run's serving file was left for the pages"
 ok "TCI running: stopped (its stop returns the radio it served to receive), its serving record cleared, started with the new radio, once the card is read-only again"
 
+reset link705-varanny
+mkdir -p "$root/run/link705-varanny"; printf 'CAT_DRIVER=hamlib\nCAT_DEVICE=/dev/old\n' > "$root/run/link705-varanny/serving"
+run "$pin" || fail "varanny running: exit $?: $(cat "$tmp/err")"
+w=$(grep -n 'remount,ro' "$tmp/calls" | cut -d: -f1)
+s=$(grep -n -x 'systemctl stop link705-varanny' "$tmp/calls" | cut -d: -f1)
+b=$(grep -n -x 'systemctl start link705-varanny' "$tmp/calls" | cut -d: -f1)
+[ -n "$s" ] && [ -n "$b" ] || fail "varanny running: not stopped and started: $(calls)"
+[ "$s" -gt "$w" ] && [ "$b" -gt "$s" ] || fail "varanny running: order (card closed, stop, start): $(calls)"
+[ -e "$root/run/link705-varanny/serving" ] && fail "varanny running: the old run's serving file was left for the pages"
+grep -q -E 'systemctl (start|stop|restart) link705-tci' "$tmp/calls" && fail "varanny running: the TCI server was touched: $(calls)"
+reset
+run "$pin" || fail "varanny stopped: exit $?"
+grep -q -E 'systemctl (start|stop|restart) link705-varanny' "$tmp/calls" && fail "varanny stopped: touched: $(calls)"
+reset link705-varanny; : > "$tmp/radio-busy"
+run "$pin"; grep -q -E 'systemctl (start|stop|restart) link705-varanny' "$tmp/calls" && fail "varanny, radio busy: touched: $(calls)"
+ok "Varanny running: stopped, its serving record cleared, started with the new radio, once the card is read-only again; the TCI server left alone; a stopped Varanny not started"
+
 reset
 rm "$etc/tci.env"
 run "$pin" || fail "no file: exit $?: $(cat "$tmp/err")"

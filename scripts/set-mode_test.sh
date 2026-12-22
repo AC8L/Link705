@@ -31,35 +31,36 @@ printf '#!/bin/sh\necho "bridge-radio $* $QFT8_RX_COMMAND" >> "%s/calls"\n' "$tm
 printf '#!/bin/sh\necho "tci-precheck" >> "%s/calls"\nif [ -e "%s/tci-precheck-fails" ]; then echo "tci-precheck: no radio chosen for TCI" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tci-precheck"
 # tci-detect logs with the two held variables; exit code from $tmp/detect-rc (default 0).
 printf '#!/bin/sh\necho "tci-detect radio=$LINK705_RADIO_HELD card=$LINK705_CARD_HELD" >> "%s/calls"\nexit $(cat "%s/detect-rc" 2>/dev/null || echo 0)\n' "$tmp" "$tmp" > "$tmp/lib/tci-detect"
-chmod 0755 "$tmp/bin/"* "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio" "$tmp/lib/tci-precheck" "$tmp/lib/tci-detect"
+printf '#!/bin/sh\necho "varanny-precheck" >> "%s/calls"\nif [ -e "%s/varanny-precheck-fails" ]; then echo "varanny-precheck: Varanny is not installed" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/varanny-precheck"
+chmod 0755 "$tmp/bin/"* "$tmp/lib/varanny-precheck" "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio" "$tmp/lib/tci-precheck" "$tmp/lib/tci-detect"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$tmp/root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
-reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/tci-precheck-fails" "$tmp/detect-rc" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
+reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/tci-precheck-fails" "$tmp/varanny-precheck-fails" "$tmp/detect-rc" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
 calls() { tr '\n' '|' < "$tmp/calls"; }
 run() { bash "$repo/deploy/helpers/$1.sh" "${@:2}" >"$tmp/out" 2>"$tmp/err"; }
 
 reset
 run set-mode bridge || fail "bridge: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|bridge-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now link705d|systemctl disable --now link705-tci|systemctl enable qft8-bridge|flock 9|sync |mount -o remount,ro /|systemctl reset-failed qft8-bridge|systemctl restart qft8-bridge|'
+want='flock -n 8|bridge-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-tci|systemctl enable qft8-bridge|flock 9|sync |mount -o remount,ro /|systemctl reset-failed qft8-bridge|systemctl restart qft8-bridge|'
 [ "$(calls)" = "$want" ] || fail "bridge: calls were: $(calls)"
-ok "bridge: radio lock, precheck, card open only for link705d and TCI off and the bridge enabled, then closed, then the bridge started"
+ok "bridge: radio lock, precheck, card open only for link705d, Varanny and TCI off and the bridge enabled, then closed, then the bridge started"
 
 reset
 run set-mode emulator || fail "emulator: exit $?"
-want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705-tci|systemctl enable link705d|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705d|systemctl start link705d|'
+want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705-varanny|systemctl disable --now link705-tci|systemctl enable link705d|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705d|systemctl start link705d|'
 [ "$(calls)" = "$want" ] || fail "emulator: calls were: $(calls)"
-ok "emulator: card open only for the bridge and TCI off and link705d enabled, then closed, then link705d started"
+ok "emulator: card open only for the bridge, Varanny and TCI off and link705d enabled, then closed, then link705d started"
 
 reset
 run set-mode standby || fail "standby: exit $?"
-want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-tci|flock 9|sync |mount -o remount,ro /|'
+want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-tci|flock 9|sync |mount -o remount,ro /|'
 [ "$(calls)" = "$want" ] || fail "standby: calls were: $(calls)"
-ok "standby: all three off with the card open, then closed"
+ok "standby: all four off with the card open, then closed"
 
 reset
 run set-mode tci || fail "tci: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|tci-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl stop link705-tci|tci-detect radio=1 card=1|systemctl enable link705-tci|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
+want='flock -n 8|tci-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl stop link705-tci|tci-detect radio=1 card=1|systemctl enable link705-tci|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
 [ "$(calls)" = "$want" ] || fail "tci: calls were: $(calls)"
-ok "tci: radio lock, its precheck, card open only for the bridge and link705d off, detection with both locks held, TCI enabled, then closed, then TCI started"
+ok "tci: radio lock, its precheck, card open only for the bridge, link705d and Varanny off, detection with both locks held, TCI enabled, then closed, then TCI started"
 
 # A running TCI server is stopped before detection (it holds the ports).
 reset
@@ -89,13 +90,51 @@ grep -q 'no radio chosen for TCI' "$tmp/err" || fail "tci precheck message not o
 grep -q -E '^(systemctl|mount)' "$tmp/calls" && fail "tci precheck refusal changed things: $(calls)"
 ok "tci precheck refuses: exit 1, message on stderr, nothing changed"
 
+reset
+run set-mode varanny || fail "varanny: exit $?: $(cat "$tmp/err")"
+want='flock -n 8|varanny-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-tci|systemctl stop link705-varanny|tci-detect radio=1 card=1|systemctl enable link705-varanny|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-varanny|systemctl restart link705-varanny|'
+[ "$(calls)" = "$want" ] || fail "varanny: calls were: $(calls)"
+ok "varanny: radio lock, its precheck, card open only for the other three off, Varanny stopped, detection with both locks held, Varanny enabled, then closed, then Varanny started"
+
+# Detection exit 3 (no radio found) goes on; any other failure stops the change.
+reset; echo 3 > "$tmp/detect-rc"
+run set-mode varanny || fail "varanny, detect exit 3: exit $?: $(cat "$tmp/err")"
+grep -q -x 'systemctl enable link705-varanny' "$tmp/calls" || fail "varanny, detect exit 3: not enabled: $(calls)"
+grep -q -x 'systemctl restart link705-varanny' "$tmp/calls" || fail "varanny, detect exit 3: not started: $(calls)"
+reset; echo 1 > "$tmp/detect-rc"
+run set-mode varanny; rc=$?
+[ "$rc" -eq 1 ] || fail "varanny, detect exit 1: exit $rc"
+grep -q 'enable link705-varanny' "$tmp/calls" && fail "varanny, detect exit 1: enabled: $(calls)"
+grep -q 'restart link705-varanny' "$tmp/calls" && fail "varanny, detect exit 1: started: $(calls)"
+[ "$(cat "$tmp/opts")" = ro ] || fail "varanny, detect exit 1: card left writable"
+ok "varanny: detection exit 3 (no radio) still enables and starts Varanny; exit 1 fails the change without enabling"
+
+reset; : > "$tmp/varanny-precheck-fails"
+run set-mode varanny; rc=$?
+[ "$rc" -eq 1 ] || fail "varanny precheck refusal: exit $rc"
+grep -q 'Varanny is not installed' "$tmp/err" || fail "varanny precheck message not on stderr: $(cat "$tmp/err")"
+grep -q 'nothing was changed' "$tmp/err" || fail "varanny precheck: no 'nothing was changed': $(cat "$tmp/err")"
+grep -q -E '^(systemctl|mount)' "$tmp/calls" && fail "varanny precheck refusal changed things: $(calls)"
+ok "varanny precheck refuses: exit 1, message and 'nothing was changed' on stderr, no systemctl"
+
+for m in bridge emulator tci standby; do
+  reset
+  run set-mode "$m" || fail "$m turns Varanny off: exit $?"
+  grep -q -x 'systemctl disable --now link705-varanny' "$tmp/calls" || fail "$m does not disable Varanny: $(calls)"
+done
+reset
+run set-mode bridge
+grep -q -E '^(varanny-precheck|tci-detect)' "$tmp/calls" && fail "bridge ran a Varanny check: $(calls)"
+grep -q 'link705-varanny' "$tmp/err" && fail "a Varanny message in bridge"
+ok "bridge, emulator, tci and standby each also disable --now link705-varanny"
+
 # With the settings naming an RX command: in emulator and standby, the radio
 # is returned to receive once the stops have returned (the bridge unit's own
 # after-stop step is the first; this one finds the port free): in emulator
 # right after the bridge's stop, in standby right after the second stop, the
 # emulator's. Not in bridge.
 mkdir -p "$tmp/root/etc/link705"
-for m in emulator standby tci; do
+for m in emulator standby tci varanny; do
   reset
   printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/x\nQFT8_CAT_BAUD=38400\nQFT8_RX_COMMAND=RX;\n' > "$tmp/root/etc/link705/qft8-bridge.env"
   run set-mode "$m" || fail "RX after the stop, $m: exit $?: $(cat "$tmp/err")"
@@ -103,6 +142,7 @@ for m in emulator standby tci; do
   # wanted mode is enabled.
   last='systemctl disable --now link705-tci'
   [ "$m" = tci ] && last='systemctl stop link705-tci'
+  [ "$m" = varanny ] && last='systemctl stop link705-varanny'
   stop=$(grep -n -x "$last" "$tmp/calls" | cut -d: -f1)
   rx=$(grep -n -x 'bridge-radio rx RX;' "$tmp/calls" | cut -d: -f1)
   [ -n "$stop" ] && [ -n "$rx" ] || fail "RX after the stop, $m: calls were: $(calls)"
@@ -113,20 +153,20 @@ reset
 printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/x\nQFT8_CAT_BAUD=38400\nQFT8_RX_COMMAND=RX;\n' > "$tmp/root/etc/link705/qft8-bridge.env"
 run set-mode bridge || fail "RX, bridge: exit $?: $(cat "$tmp/err")"
 grep -q '^bridge-radio' "$tmp/calls" && fail "RX, bridge: the radio was sent RX: $(calls)"
-for m in emulator standby tci; do
+for m in emulator standby tci varanny; do
   reset
   printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/x\nQFT8_CAT_BAUD=38400\nQFT8_RX_COMMAND=\n' > "$tmp/root/etc/link705/qft8-bridge.env"
   run set-mode "$m" || fail "no RX command, $m: exit $?"
   grep -q '^bridge-radio' "$tmp/calls" && fail "no RX command, $m: something was sent: $(calls)"
 done
 rm -f "$tmp/root/etc/link705/qft8-bridge.env"
-ok "emulator, standby and tci return the radio to receive right after the last stop; bridge does not; with no RX command nothing is sent"
+ok "emulator, standby, tci and varanny return the radio to receive right after the last stop; bridge does not; with no RX command nothing is sent"
 
-for m in bridge emulator tci; do
+for m in bridge emulator tci varanny; do
   reset; : > "$tmp/rf-fails"
   run set-mode "$m" || fail "reset-failed fails, $m: exit $?: $(cat "$tmp/err")"
   grep -q 'not loaded' "$tmp/err" && fail "reset-failed fails, $m: its message was shown: $(cat "$tmp/err")"
-  grep -q -x -E 'systemctl (restart qft8-bridge|start link705d|restart link705-tci)' "$tmp/calls" || fail "reset-failed fails, $m: not started: $(calls)"
+  grep -q -x -E 'systemctl (restart qft8-bridge|start link705d|restart link705-tci|restart link705-varanny)' "$tmp/calls" || fail "reset-failed fails, $m: not started: $(calls)"
   [ "$(cat "$tmp/opts")" = ro ] || fail "reset-failed fails, $m: card left writable"
 done
 ok "reset-failed that fails (a unit systemd has not loaded, as in standby) is ignored: bridge and emulator still start"
@@ -158,7 +198,10 @@ for args in "bogus" "" "bridge emulator"; do
   [ -s "$tmp/err" ] || fail "args '$args': no message"
   [ ! -s "$tmp/calls" ] || fail "args '$args': calls: $(calls)"
 done
-ok "bad word, no word, two words: exit 2, no calls"
+reset
+bash "$repo/deploy/helpers/set-mode.sh" bogus >/dev/null 2>"$tmp/err"; grep -q 'unknown mode: bogus.*varanny' "$tmp/err" || fail "unknown-mode message does not name varanny: $(cat "$tmp/err")"
+bash "$repo/deploy/helpers/set-mode.sh" >/dev/null 2>"$tmp/err"; grep -q 'usage: set-mode .*varanny' "$tmp/err" || fail "usage does not name varanny: $(cat "$tmp/err")"
+ok "bad word, no word, two words: exit 2, no calls; the messages name varanny"
 
 reset
 run power reboot || fail "power reboot: exit $?"
@@ -178,12 +221,12 @@ for a in reboot poweroff; do
 done
 ok "power: when systemd-run fails, systemctl reboot or poweroff at once"
 
-for m in bridge emulator standby tci; do
+for m in bridge emulator standby tci varanny; do
   reset; : > "$tmp/radio-busy"
   run set-mode "$m"; rc=$?
   [ "$rc" -eq 1 ] || fail "busy, $m: exit $rc"
   grep -q 'set-mode: another action is in progress; try again in a moment' "$tmp/err" || fail "busy, $m: message: $(cat "$tmp/err")"
-  grep -q -E '^(systemctl|mount|findmnt|bridge-precheck|tci-precheck)' "$tmp/calls" && fail "busy, $m: did something: $(calls)"
+  grep -q -E '^(systemctl|mount|findmnt|bridge-precheck|tci-precheck|varanny-precheck)' "$tmp/calls" && fail "busy, $m: did something: $(calls)"
 done
 ok "radio busy: exit 1, 'another action is in progress', nothing checked, stopped or opened"
 

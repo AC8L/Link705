@@ -1,0 +1,52 @@
+[Unit]
+Description=Varanny: starts the XARA modem for RadioMail and other Winlink programs, for the radio found when Varanny is switched on
+Wants=network-online.target
+After=network-online.target
+# Varanny, the TCI server, the qFT8 bridge and the IC-705 emulator never hold
+# the radio together: starting any one of them stops the others.
+Conflicts=qft8-bridge.service link705d.service link705-tci.service
+
+[Service]
+User=link705
+# /run/link705-varanny: where varanny-run records the radio it serves and
+# writes Varanny's settings (varanny.json, modem.ini), or why it waits.
+RuntimeDirectory=link705-varanny
+# Kept over a restart: after "systemctl kill -s KILL" only the ExecStartPre rx
+# of the automatic restart reaches the radio, and it must find the serving
+# file of the radio that was served. An explicit stop still removes it.
+RuntimeDirectoryPreserve=restart
+# The radio (found when Varanny is switched on: tci-detect, shared with TCI)
+# and Varanny's own settings. The radio's sound device and CAT port belong to
+# the groups audio and dialout, which link705 is in.
+EnvironmentFile=/etc/link705/tci.env
+EnvironmentFile=/etc/link705/varanny.env
+# The precheck comes first and is the one command here that can stop a
+# start: without Varanny, XARA or the rig control installed, or with a
+# setting out of range, nothing runs at all.
+ExecStartPre=/usr/local/lib/link705/varanny-precheck
+# The radio is returned to receive before every start and after every stop
+# (once Varanny, the modem and the rig control have gone), so that it is
+# never left transmitting when they die. Both are needed: when every process
+# of the unit is killed at once (systemctl kill -s KILL), the ExecStopPost
+# command is killed too, and only the ExecStartPre of the automatic restart,
+# two seconds later, reaches the radio. A failure is ignored (cable out,
+# radio off).
+ExecStartPre=-/usr/local/lib/link705/varanny-run rx
+# Varanny, once there is a callsign and a radio; it starts the rig control
+# and the modem when a client asks. Varanny runs in a process group of its
+# own, and every stop of it (this unit's, or the radio unplugged) ends the
+# whole group, since Varanny 0.3.5 does not stop the modem and the rig
+# control itself. The modem sends T 0 to the rig control when XARA ends, and
+# the rig control returns the radio to receive when it ends.
+ExecStart=/usr/local/lib/link705/varanny-run
+ExecStopPost=-/usr/local/lib/link705/varanny-run rx
+TimeoutStopSec=30
+# The launcher ends with 143, 129 or 130 after TERM, HUP or INT: a clean stop.
+SuccessExitStatus=143 129 130
+# Restart after any exit, clean or not, so every death is followed by the
+# return to receive above. "systemctl stop" and set-mode still stop it.
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

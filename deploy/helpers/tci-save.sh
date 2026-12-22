@@ -10,7 +10,8 @@
 # are written; every other line of the file is kept (the server's own
 # settings, the comments). Then gpsd is restarted if it runs (so that it lets
 # go of the port), and, when the TCI server is running, it is stopped and
-# started with the new radio.
+# started with the new radio; so is Varanny (link705-varanny), which serves
+# the same radio.
 # Exit 0 done, 1 failed, 2 refused input (nothing opened or written).
 # LINK705_ROOT, LINK705_LIB, LINK705_RADIOS, TCI_PYDIR and TCI_PYTHON are for
 # tests.
@@ -24,6 +25,7 @@ pydir=${TCI_PYDIR:-/usr/local/lib/link705/tci}
 envfile="$LINK705_ROOT/etc/link705/tci.env"
 found_file="$LINK705_ROOT/var/lib/link705/tci-found.json"
 serving="$LINK705_ROOT/run/link705-tci/serving"
+varanny_serving="$LINK705_ROOT/run/link705-varanny/serving"
 
 refuse() { echo "tci-save: $1" >&2; exit 2; }
 [ $# -eq 1 ] || refuse "usage: tci-save auto|<profile>@<port>"
@@ -83,6 +85,8 @@ new_env=${new_env%x}
 
 running=no
 ! mode_running link705-tci || running=yes
+varanny_running=no
+! mode_running link705-varanny || varanny_running=yes
 
 rc=0
 trap 'card_close' EXIT
@@ -104,6 +108,14 @@ if [ "$rc" -eq 0 ] && [ "$running" = yes ]; then
     systemctl start link705-tci || { echo "tci-save: the TCI server could not be started" >&2; rc=1; }
   else
     echo "tci-save: the TCI server could not be stopped" >&2; rc=1
+  fi
+fi
+if [ "$rc" -eq 0 ] && [ "$varanny_running" = yes ]; then
+  if systemctl stop link705-varanny; then
+    rm -f "$varanny_serving"
+    systemctl start link705-varanny || { echo "tci-save: Varanny could not be started" >&2; rc=1; }
+  else
+    echo "tci-save: Varanny could not be stopped" >&2; rc=1
   fi
 fi
 exit "$rc"

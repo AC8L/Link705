@@ -10,10 +10,10 @@ ok() { echo "ok - $1"; }
 has() { grep -qxF -- "$2" "$1" || fail "$(basename "$1") is missing the line: $2"; }
 LIB=/usr/local/lib/link705
 
-has "$unit" "Conflicts=qft8-bridge.service link705d.service"
-has "$deploy/qft8-bridge.service" "Conflicts=link705d.service link705-tci.service"
-has "$deploy/link705d.service" "Conflicts=link705-tci.service"
-ok "TCI, the bridge and the emulator each stop the others when started"
+has "$unit" "Conflicts=qft8-bridge.service link705d.service link705-varanny.service"
+has "$deploy/qft8-bridge.service" "Conflicts=link705d.service link705-tci.service link705-varanny.service"
+has "$deploy/link705d.service" "Conflicts=link705-tci.service link705-varanny.service"
+ok "TCI, the bridge and the emulator each stop the others, Varanny too, when started"
 
 has "$unit" "User=link705"
 has "$unit" "RuntimeDirectory=link705-tci"

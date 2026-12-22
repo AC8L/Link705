@@ -2,8 +2,9 @@
 # Tests for make-update-file.sh: the tar holds the staged tree at its top level
 # (no leading directory), with the MANIFEST; the MANIFEST has exactly the keys
 # version, commit, raspios, kernels, in that order; the file's path is printed;
-# a base-os file without both lines, a missing stage or a bad name is refused
-# (exit 2, nothing written). Only what both GNU tar and BSD tar give is tested.
+# a base-os file without both lines, a missing stage, a stage without
+# Varanny's programs (bin/xara, bin/varanny) or a bad name is refused (exit 2,
+# nothing written). Only what both GNU tar and BSD tar give is tested.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/.."
@@ -15,7 +16,7 @@ ok() { echo "ok - $1"; }
 [ -f "$script" ] || fail "scripts/make-update-file.sh is missing"
 
 mkdir -p "$tmp/bin"
-for p in link705d benchprobe; do printf '#!/bin/sh\n' > "$tmp/bin/$p"; done
+for p in link705d benchprobe xara varanny; do printf '#!/bin/sh\n' > "$tmp/bin/$p"; done
 bash "$repo/scripts/stage-card.sh" "$repo" "$tmp/stage" "$tmp/bin" 1.3.0+abc1234 || fail "setup: staging failed"
 chmod 755 "$tmp/stage/scripts/install-card.sh" "$tmp/stage/bin/link705d"; chmod 600 "$tmp/stage/VERSION"
 printf '%s\n' raspios=2025-12-04 'kernels=6.12.47+rpt-rpi-2712 6.12.47+rpt-rpi-v8' > "$tmp/base-os"
@@ -96,6 +97,20 @@ for args in "--commit xyz" "--name a/b" "--name ''" "--stage $tmp/nonexistent"; 
   rc=$?
   [ "$rc" -eq 2 ] || fail "$args: exit $rc, not 2"
 done
+# A release carries Varanny's programs: a stage without either one (as
+# install.sh stages) is refused before MANIFEST or the file is written,
+# naming the file.
+for prog in xara varanny; do
+  rm -rf "$tmp/out2" "$tmp/stage2"; cp -a "$tmp/stage" "$tmp/stage2"; rm -f "$tmp/stage2/MANIFEST" "$tmp/stage2/bin/$prog"
+  bash "$script" --stage "$tmp/stage2" --base-os "$tmp/base-os" --commit 0123456789ab --out "$tmp/out2" --name link705-1.3.0 >"$tmp/stdout" 2>"$tmp/err"
+  rc=$?
+  [ "$rc" -eq 2 ] || fail "no bin/$prog: exit $rc, not 2"
+  grep -q "bin/$prog" "$tmp/err" || fail "no bin/$prog: the file is not named: $(cat "$tmp/err")"
+  [ ! -e "$tmp/out2" ] || fail "no bin/$prog: something was written to OUT"
+  [ ! -e "$tmp/stage2/MANIFEST" ] || fail "no bin/$prog: MANIFEST was written"
+done
+ok "a stage without bin/xara or bin/varanny exits 2, naming the file, and writes nothing"
+
 bash "$script" --stage "$tmp/stage" >"$tmp/stdout" 2>"$tmp/err"; [ $? -eq 2 ] || fail "missing options: not exit 2"
 grep -q '^usage:' "$tmp/err" || fail "no usage on stderr"
 ok "a bad commit or name, a missing stage or a missing option exits 2"

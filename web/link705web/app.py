@@ -25,10 +25,10 @@ from urllib.parse import urlsplit
 
 from flask import Flask, Response, abort, g, redirect, render_template, request
 
-from .card import TIMED_OUT, Card, CardError
+from .card import TIMED_OUT, Card, CardError, Refused
 from .grid import maidenhead
 
-MODES = ("bridge", "emulator", "tci", "standby")
+MODES = ("bridge", "emulator", "tci", "varanny", "standby")
 FETCH_BUSY = ("downloading", "checking", "installing", "removing")
 
 STILL_WORKING = "The card is still working on it. Look again in a minute."
@@ -39,6 +39,14 @@ NOT_INSTALLED = "qFT8 is not installed."
 RESET_HINT = "Type RESET, in capital letters, to confirm."
 TCI_PORT = 40001
 TCI_OFF = "TCI is off: switch it on on the Main page."
+VARANNY_OFF = "Varanny is off: switch it on on the Main page."
+VARANNY_MISSING = "Varanny is not on this card: update the card"
+NOT_A_CALL = "That is not a callsign."
+# A callsign as varanny-save takes it (and card-state reports it): 3 to 7
+# letters and digits with at least one of each, an optional -1 to -15, never
+# N0CALL. The page checks the trimmed field in capitals; the helper is handed
+# it as typed and stores it in capitals.
+CALL_RE = re.compile(r"(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{3,7}(?:-(?:[1-9]|1[0-5]))?")
 TCI_PLACES = {"usb": "USB", "radio A": "Digirig Zero · Radio A", "radio B": "Digirig Zero · Radio B"}
 # How a port was decided, in the found list. "answered" and "no answer" are
 # the detection's own words, and a line's detail (what it answered) follows.
@@ -152,7 +160,7 @@ now = time.monotonic
 # by the browser (a GET), and where a used /shown/ address leads.
 FORM_PAGES = (("/wifi/", "/wifi"), ("/sound/", "/sound"),
               ("/qft8/", "/qft8"), ("/update/switch", "/"), ("/update/", "/update"),
-              ("/initialize/", "/initialize"), ("/tci/", "/tci"),
+              ("/initialize/", "/initialize"), ("/tci/", "/tci"), ("/varanny/", "/varanny"),
               ("/tailscale/switch", "/"), ("/tailscale/", "/tailscale"),
               ("/gps/switch", "/"), ("/timeserver/switch", "/"), ("/gps/", "/gps"),
               ("/bridge-name", "/"), ("/ssh", "/ssh"))
@@ -213,15 +221,17 @@ def shown_modes(state, with_emulator):
     modes = state.get("modes", {})
     bridge = modes.get("bridge", "inactive") if state.get("qft8", {}).get("installed") else "inactive"
     emulator = modes.get("emulator", "inactive") if with_emulator else "inactive"
-    return {"bridge": bridge, "emulator": emulator, "tci": modes.get("tci", "inactive")}
+    return {"bridge": bridge, "emulator": emulator, "tci": modes.get("tci", "inactive"),
+            "varanny": modes.get("varanny", "inactive")}
 
 
 def running_line(state, with_emulator):
     """The state part of the line under the title: the bridge's, or the
-    emulator's or TCI's when it is the one running (or failed while the
-    bridge is off)."""
+    emulator's, TCI's or Varanny's when it is the one running (or failed
+    while the bridge is off)."""
     shown = shown_modes(state, with_emulator)
-    named = (("Bridge", shown["bridge"]), ("Emulator", shown["emulator"]), ("TCI", shown["tci"]))
+    named = (("Bridge", shown["bridge"]), ("Emulator", shown["emulator"]), ("TCI", shown["tci"]),
+             ("Varanny", shown["varanny"]))
     for word in ("active", "failed"):
         for who, w in named:
             if w == word:
@@ -640,20 +650,32 @@ def bridge_block(state):
     return None
 
 
+def card_host(state):
+    """The card's address where programs connect to it, as the TCI and
+    Varanny tabs give it: its mDNS name, else the first name it answers to."""
+    return state.get("network", {}).get("mdns") or next(iter(state.get("hosts") or []), "")
+
+
 def tci_part(state):
-    """The TCI server as the pages show it: the radio it serves (its profile
-    or None, and whether one is served), where it is and how it was found,
-    where TCI programs connect, the found list, the radios the owner may pin
-    and the pin."""
-    tci = state.get("tci") or {}
+    """The TCI server as the pages show it: radio_part of its radio, and
+    where TCI programs connect."""
+    host = card_host(state)
+    return dict(radio_part(state, state.get("tci") or {}),
+                address="%s:%d" % (host, TCI_PORT) if host else "")
+
+
+def radio_part(state, tci):
+    """A radio record of card-state (the tci part, or the varanny part's
+    radio) as the pages show it: the radio served (its profile or None, and
+    whether one is served), where it is and how it was found, the found list,
+    the radios the owner may pin and the pin."""
+    tci = tci if isinstance(tci, dict) else {}
     models = {m.get("id"): m for m in state.get("models", [])}
 
     def name(profile):
         return (models.get(profile) or {}).get("name") or profile
 
     model = models.get(tci.get("model"))
-    net = state.get("network", {})
-    host = net.get("mdns") or next(iter(state.get("hosts") or []), "")
     place = TCI_PLACES.get(tci.get("place"), tci.get("place") or "USB")
     how = tci.get("how", "")
     found = []
@@ -693,7 +715,6 @@ def tci_part(state):
             "cat_device": tci.get("cat_device", ""),
             "name": name(tci.get("model", "")), "place": place,
             "how": TCI_HOWS.get(how, how),
-            "address": "%s:%d" % (host, TCI_PORT) if host else "",
             "found": found, "notes": list(tci.get("notes") or []), "found_at": time.strftime("%H:%M", time.localtime(at)) if at else "",
             "options": options, "pin": pin if pin in [o["value"] for o in options] else "auto",
             "values": values}
@@ -706,6 +727,74 @@ def place_short(place):
 def tci_shown(state):
     """The TCI tab (and its forms) exist while TCI is on or has failed."""
     return state.get("modes", {}).get("tci") in ("active", "failed")
+
+
+def varanny_shown(state):
+    """The Varanny tab (and its forms) exist while Varanny is on or has failed."""
+    return state.get("modes", {}).get("varanny") in ("active", "failed")
+
+
+def varanny_part(state):
+    """Varanny as the pages show it: radio_part of the radio it serves, the
+    callsign, the modem's name, where RadioMail connects, whether it is on
+    this card, and what it waits for: "callsign", "radio" or "" (running).
+    varanny-run's own word comes first (with only the callsign missing, the
+    radio found is already named); without one, a missing callsign, then a
+    missing radio. serving: whether a radio is named as served."""
+    v = state.get("varanny") or {}
+    radio = radio_part(state, v.get("radio"))
+    call = v.get("call") or ""
+    waiting = v.get("waiting") if v.get("waiting") in ("callsign", "radio") else ""
+    if not waiting:
+        waiting = "callsign" if not call else "" if radio["chosen"] else "radio"
+    host = card_host(state)
+
+    def port(key, default):
+        n = v.get(key)
+        return n if isinstance(n, int) and not isinstance(n, bool) else default
+
+    vara_port = port("vara_port", 8300)
+    return dict(radio, call=call, modem=v.get("modem") or "", host=host,
+                installed=v.get("installed") is True, waiting=waiting,
+                serving=radio["chosen"] and waiting != "radio",
+                port=port("port", 8273), vara_port=vara_port, data_port=vara_port + 1,
+                rig_port=port("rig_port", 4532), ui_port=port("ui_port", 8085))
+
+
+def varanny_row(state):
+    """The Main page's Varanny line: {"state": on, off or failed, "line": the
+    words up to the first " · ", "more": the words after it, "tab": whether
+    "Varanny tab" follows as a link}."""
+    word = state.get("modes", {}).get("varanny", "inactive")
+    v = varanny_part(state)
+    if word == "failed":
+        return {"state": "failed", "line": "Varanny has failed", "more": "", "tab": False}
+    if not v["installed"]:
+        return {"state": "off", "line": VARANNY_MISSING, "more": "", "tab": False}
+    if word != "active":
+        return {"state": "off", "line": "Varanny is Off",
+                "more": "switch it on to use the radio from RadioMail", "tab": False}
+    if v["waiting"] == "callsign":
+        return {"state": "on", "line": "Varanny is On", "more": "enter your callsign on the", "tab": True}
+    if v["waiting"] == "radio":
+        return {"state": "on", "line": "Varanny is On", "more": "no radio found · see the", "tab": True}
+    return {"state": "on", "line": "Varanny is On",
+            "more": "%s · %s · in RadioMail choose the modem %s" % (v["name"], v["place"], v["modem"]),
+            "tab": False}
+
+
+def call_typed(value):
+    """The callsign field, trimmed, when it is a callsign or empty (which
+    clears it); else None. Checked in capitals, ASCII only."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value:
+        return ""
+    upper = value.upper()
+    if value.isascii() and CALL_RE.fullmatch(upper) and upper.split("-")[0] != "N0CALL":
+        return value
+    return None
 
 
 def qft8_tab_shown(state):
@@ -1026,7 +1115,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     @app.context_processor
     def pages_know_the_emulator():
         # emulator_ready: the Initialize tab is shown only with the emulator.
-        # tci_tab: the TCI tab, while TCI is on or has failed. qft8_tab: the
+        # tci_tab: the TCI tab, while TCI is on or has failed; varanny_tab:
+        # the Varanny tab, the same for Varanny. qft8_tab: the
         # qFT8 tab, only while it is needed (qft8_tab_shown).
         # tailscale_on: the Tailscale tab is shown only while its switch is on.
         # ssh_tab: the SSH tab, only where the SSH page is (ssh_page_offered).
@@ -1034,6 +1124,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         return {"emulator_ready": emulator_ready, "version": read_card_version(version_file), "callsign": CALLSIGN,
                 "copyright_year": COPYRIGHT_YEAR,
                 "tci_tab": bool(state) and tci_shown(state),
+                "varanny_tab": bool(state) and varanny_shown(state),
                 "qft8_tab": bool(state) and qft8_tab_shown(state),
                 "tailscale_on": bool(state) and tailscale_part(state)["switch"] is True,
                 "gps_on": bool(state) and gps_part(state)["switch"],
@@ -1147,7 +1238,8 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         if password:
             g.direct = True
         modes = g.state.get("modes", {})
-        if fresh or "failed" in (modes.get("bridge"), modes.get("emulator"), modes.get("tci")):
+        if fresh or "failed" in (modes.get("bridge"), modes.get("emulator"), modes.get("tci"),
+                                 modes.get("varanny")):
             try:
                 g.state = card.state(clear_failed=True)
             except CardError:
@@ -1166,6 +1258,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             radio=state["radio"], model=model, port=port,
             bridge_block=bridge_block(state), emulator_ready=emulator_ready,
             tci=tci_part(state), tci_shown=tci_shown(state),
+            varanny_row=varanny_row(state), varanny_installed=varanny_part(state)["installed"],
             address=address_line(state), wifi_line=wifi_line(state),
             ts_way=bool(tailscale_way(ts) or tailscale_address(ts["bridge_bind"])),
             ts_named=bool(tailscale_way(ts)) and bool(ts["dns_name"]),
@@ -1195,7 +1288,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def mode():
         want = request.form.get("mode", "")
         if want not in MODES:
-            return refused("Unknown mode. Choose bridge, emulator, tci or standby.")
+            return refused("Unknown mode. Choose bridge, emulator, tci, varanny or standby.")
         if want == "bridge" and fetch_busy(g.state):
             return refused(busy_refusal(g.state))
         if want == "bridge" and g.state["modes"].get("bridge") != "active":
@@ -1204,10 +1297,29 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
                 return refused(NO_QFT8)
         if want == "emulator" and not emulator_ready:
             return refused(NOT_BUILT)
+        if want == "varanny" and g.state["modes"].get("varanny") != "active" \
+                and not varanny_part(g.state)["installed"]:
+            return refused(VARANNY_MISSING + ".")
         result = card.set_mode(want)
         if not result.ok:
             return main_page(notice_for(result), fresh=True)
         notice = None
+        if want == "varanny":
+            # Switching on found the radio itself: say which, or what Varanny
+            # still waits for.
+            try:
+                g.state = card.state()
+            except CardError:
+                pass
+            else:
+                if g.state["modes"].get("varanny") == "active":
+                    v = varanny_part(g.state)
+                    notice = ({"kind": "wait", "text": "Varanny is On. Enter your callsign on the Varanny tab."}
+                              if v["waiting"] == "callsign" else
+                              {"kind": "wait", "text": "Varanny is On. No radio found: see the Varanny tab."}
+                              if v["waiting"] == "radio" else
+                              {"kind": "ok", "text": "Varanny is On. %s · %s. In RadioMail choose the modem %s."
+                               % (v["name"], v["place"], v["modem"])})
         if want == "tci":
             # Switching on found the radio itself: say which, or that none was found.
             try:
@@ -2099,6 +2211,52 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
         if t["chosen"]:
             return tci_page({"kind": "ok", "text": "Found %s · %s." % (t["name"], t["place"])})
         return tci_page({"kind": "wait", "text": "No radio found."})
+
+    # The Varanny tab: what Varanny serves, where RadioMail connects, the
+    # callsign, the found list (read only) and Detect again. Only while
+    # Varanny is on or failed. The radio is TCI's: it is pinned on the TCI tab.
+
+    def varanny_page(notice=None, status=200, typed=None):
+        """typed: what was typed into the callsign field, drawn in it again."""
+        state = g.state
+        if not varanny_shown(state):
+            return message("Varanny", VARANNY_OFF, 200, tabs=True)
+        v = varanny_part(state)
+        return render_template("varanny.html", tab="varanny", head=head_of(state), notice=notice,
+                               v=v, call=v["call"] if typed is None else typed), status
+
+    @app.get("/varanny")
+    def varanny_get():
+        return varanny_page()
+
+    @app.post("/varanny/call")
+    def varanny_call():
+        if not varanny_shown(g.state):
+            return varanny_page()
+        typed = request.form.get("call")
+        call = call_typed(typed)
+        if call is None:
+            return varanny_page({"kind": "error", "text": NOT_A_CALL}, 400, typed=typed or "")
+        result = card.varanny_save_call(call)
+        fresh_state()
+        if isinstance(result, Refused):
+            return varanny_page(notice_for(result), 400, typed=typed)
+        if not result.ok:
+            return varanny_page(notice_for(result), typed=typed)
+        return varanny_page({"kind": "ok", "text": "Saved."})
+
+    @app.post("/varanny/detect")
+    def varanny_detect():
+        if not varanny_shown(g.state):
+            return varanny_page()
+        result = card.tci_detect()
+        fresh_state()
+        if not result.ok:
+            return varanny_page(notice_for(result))
+        v = varanny_part(g.state)
+        if v["serving"]:
+            return varanny_page({"kind": "ok", "text": "Found %s · %s." % (v["name"], v["place"])})
+        return varanny_page({"kind": "wait", "text": "No radio found."})
 
     # The Initialize page: the emulator's radio, hidden with the emulator,
     # which talks to one radio and needs it chosen. The bridge needs no radio

@@ -74,6 +74,19 @@
   </td>
   {{ switch("tci", modes.tci, false) }}
 </tr>
+{# Varanny: the modem for RadioMail. It holds the radio as the bridge and TCI
+   do (set-mode switches the others off). Its line says what RadioMail needs:
+   the modem's name, or what Varanny waits for. Greyed on a card without it. #}
+<tr class="mode" id="varanny">
+  {{ status(shown.varanny) }}
+  <td>
+    <div class="name">Varanny</div>
+    <div class="state {{ varanny_row.state }}">{{ varanny_row.line }}{% if varanny_row.more %}<span class="more"> · {{ varanny_row.more }}{% if varanny_row.tab %} <a href="/varanny">Varanny tab</a>{% endif %}</span>{% endif %}</div>
+    <div class="hint">for RadioMail and other Winlink programs</div>
+    {% if modes.varanny == "failed" %}<div class="reason">{{ modes.varanny_error or "failed" }}</div>{% endif %}
+  </td>
+  {{ switch("varanny", modes.varanny, not varanny_installed) }}
+</tr>
 {# The emulator is hidden until it is built. #}
 {% if emulator_ready %}
 <tr class="mode" id="emulator">
@@ -154,7 +167,7 @@
 {% if emulator_ready %}
 <p class="note">Only one holds the radio: switching one on switches the others off. All off = standby. The choice is kept across reboots.</p>
 {% else %}
-<p class="note">Only one holds the radio: switching the bridge or TCI on switches the other off. Both off = standby. The choice is kept across reboots.</p>
+<p class="note">Only one holds the radio: switching the bridge, TCI or Varanny on switches the others off. All off = standby. The choice is kept across reboots.</p>
 {% endif %}
 
 <div class="box">

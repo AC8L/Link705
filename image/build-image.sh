@@ -114,13 +114,16 @@ if [ -n "$build_label" ]; then
     refuse "the card's version $card_version would not be shown by the pages (1 to 24 of A-Z a-z 0-9 . _ + -): use a shorter label"
 fi
 
+# The programs make build puts in bin/linux-arm64, Varanny's xara and varanny
+# among them, looked for before anything else is: a release without them
+# would give the cards that update from it no Varanny.
+for f in VERSION bin/linux-arm64/link705d bin/linux-arm64/benchprobe bin/linux-arm64/xara bin/linux-arm64/varanny scripts/install-card.sh; do
+  [ -f "$src/$f" ] || die "$src/$f is missing (run make build first)"
+done
 [ "$(uname -s)" = Linux ] || die "runs on Linux only"
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo $0)"
 for t in curl sha256sum xz losetup partx parted e2fsck resize2fs mount umount chroot findmnt truncate; do
   command -v "$t" >/dev/null || die "$t is missing"
-done
-for f in VERSION bin/linux-arm64/link705d bin/linux-arm64/benchprobe scripts/install-card.sh; do
-  [ -f "$src/$f" ] || die "$src/$f is missing (run make build first)"
 done
 commit=$(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 

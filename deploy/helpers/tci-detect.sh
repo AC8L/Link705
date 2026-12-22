@@ -12,7 +12,9 @@
 # record of the radio being served (/run/link705-tci/serving).
 # With no radio the radio keys are written empty.
 # With --again the TCI server is stopped first, and started again afterwards
-# (after reset-failed) when it is enabled.
+# (after reset-failed) when it is enabled; Varanny (link705-varanny), which
+# also holds the radio's ports, likewise: stopped when it runs, and started
+# again (after reset-failed) when it is enabled, also when it had failed.
 #
 # Exit 0 a radio picked, 3 no radio (the settings are written all the same),
 # 1 failed (also: the bridge or link705d runs), 2 bad usage.
@@ -48,8 +50,8 @@ radio_lock; case $? in
   *) echo "tci-detect: cannot use the lock in $LINK705_RUN" >&2; exit 1 ;;
 esac
 
-# The bridge and the emulator hold the radio's port; the TCI server is not
-# among them (it is stopped here with --again).
+# The bridge and the emulator hold the radio's port; the TCI server and
+# Varanny are not among them (they are stopped here with --again).
 for u in qft8-bridge link705d; do
   if mode_running "$u"; then echo "tci-detect: $u is running and holds the radio; nothing was changed" >&2; exit 1; fi
 done
@@ -69,9 +71,10 @@ gps_tab=${gps_tab##*/}
 
 tmpf=""
 # On every way out: the temporary file goes, the card is closed, and a unit
-# that --again stopped is started again (when enabled), after reset-failed. On
+# that --again stopped (the TCI server, Varanny) is started again (when enabled), after reset-failed. On
 # a failure tci.env is as it was, so it serves the old radio.
 stopped=no
+varanny_stopped=no
 cleanup() {
   local rc=$?
   [ -z "$tmpf" ] || rm -f "$tmpf"
@@ -79,6 +82,10 @@ cleanup() {
   if [ "$stopped" = yes ] && systemctl is-enabled link705-tci >/dev/null 2>&1; then
     systemctl reset-failed link705-tci
     systemctl start link705-tci || { echo "tci-detect: the TCI server could not be started" >&2; rc=1; }
+  fi
+  if [ "$varanny_stopped" = yes ] && systemctl is-enabled link705-varanny >/dev/null 2>&1; then
+    systemctl reset-failed link705-varanny
+    systemctl start link705-varanny || { echo "tci-detect: Varanny could not be started" >&2; rc=1; }
   fi
   exit "$rc"
 }
@@ -92,6 +99,14 @@ mkdir -p "$LINK705_RUN" && tmpf=$(mktemp "$LINK705_RUN/tci-found.XXXXXX") \
 if [ "$again" = yes ]; then
   stopped=yes
   systemctl stop link705-tci || { echo "tci-detect: the TCI server could not be stopped" >&2; exit 1; }
+  if mode_running link705-varanny; then
+    varanny_stopped=yes
+    systemctl stop link705-varanny || { echo "tci-detect: Varanny could not be stopped" >&2; exit 1; }
+  elif systemctl is-enabled link705-varanny >/dev/null 2>&1; then
+    # Enabled but not running (it had failed): started again afterwards, as
+    # the TCI server is.
+    varanny_stopped=yes
+  fi
 fi
 
 # python3 -I ignores PYTHONPATH, so the server's directory goes in by hand.

@@ -7,4 +7,6 @@ TCI_DRIVER=hamlib
 HAMLIB_MODEL=2057
 HAMLIB_DIGU=PKTLSB
 HAMLIB_DIGL=none
+XARA_DRIVE_DB=4
+XARA_DRIVE_MAX_DB=12
 NOTE_1=For the TCI Server: the QMX+ (or QMX) on a USB port of the card. Its digital mode is what Hamlib calls PKTLSB; TCI's digu is sent as that.

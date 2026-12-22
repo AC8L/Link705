@@ -48,12 +48,19 @@ def default_state():
             {"path": CAT, "label": "CP2102N USB to UART Bridge …709d3b5f", "present": True},
             {"path": GPS, "label": "CP2102N USB to UART Bridge …d2bb464d", "present": True},
         ],
-        "modes": {"bridge": "inactive", "emulator": "inactive", "tci": "inactive",
-                  "bridge_error": "", "emulator_error": "", "tci_error": ""},
+        "modes": {"bridge": "inactive", "emulator": "inactive", "tci": "inactive", "varanny": "inactive",
+                  "bridge_error": "", "emulator_error": "", "tci_error": "", "varanny_error": ""},
         # No radio chosen for the TCI server yet: card-state's empty form.
         "tci": {"model": "", "cat_device": "", "cat_baud": None, "chosen": False, "pin": "",
                 "how": "", "channel": "", "place": "usb", "found": [], "found_at": None,
                 "notes": []},
+        # Varanny installed, no callsign saved, off: card-state's form on a
+        # card updated to 1.4 (its radio part is the tci part's empty form).
+        "varanny": {"call": "", "modem": "TX-500MP HF", "port": 8273, "vara_port": 8300,
+                    "rig_port": 4532, "ui_port": 8085, "installed": True, "waiting": "",
+                    "radio": {"model": "", "cat_device": "", "cat_baud": None, "chosen": False,
+                              "pin": "", "how": "", "channel": "", "place": "usb", "found": [],
+                              "found_at": None, "notes": []}},
         "bridge": {"name": "TX-500MP", "name_own": "link705", "name_set": True,
                    "has_password": True, "tx_volume": 70},
         "qft8": {"installed": True, "fetch": "done", "fetch_reason": "", "version": "3.39",
@@ -180,6 +187,9 @@ class FakeCard:
 
     def tci_detect(self):
         return self._call("tci_detect")
+
+    def varanny_save_call(self, call):
+        return self._call("varanny_save_call", call)
 
     def find_ports(self):
         return self._call("find_ports")

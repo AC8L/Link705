@@ -150,12 +150,14 @@ def card(tmp_path):
 
 
 TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network",
-       "default_login", "default_login_user", "ssh", "tailscale", "tci", "gps", "timeserver", "update"}
+       "default_login", "default_login_user", "ssh", "tailscale", "tci", "varanny", "gps", "timeserver", "update"}
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
-    "modes": {"bridge", "emulator", "tci", "bridge_error", "emulator_error", "tci_error"},
+    "modes": {"bridge", "emulator", "tci", "varanny", "bridge_error", "emulator_error", "tci_error",
+              "varanny_error"},
     "tci": {"model", "cat_device", "cat_baud", "chosen", "pin", "how", "channel", "place",
             "found", "found_at", "notes"},
+    "varanny": {"call", "modem", "port", "vara_port", "rig_port", "ui_port", "installed", "waiting", "radio"},
     "bridge": {"name", "name_own", "name_set", "has_password", "tx_volume"},
     "qft8": {"installed", "fetch", "fetch_reason", "version", "previous", "tested", "latest",
              "latest_age", "unpacked", "fetch_bytes", "fetch_total", "present"},
@@ -999,6 +1001,104 @@ def test_tci_found_garbage_is_empty(card):
         write(card.root / "var/lib/link705/tci-found.json", text)
         t = card.run()["tci"]
         assert t["found"] == [] and t["found_at"] is None and t["notes"] == []
+
+
+def test_varanny_mode_and_its_error(card):
+    for word, want in (("active", "active"), ("inactive", "inactive"), ("failed", "failed")):
+        card.state("active.link705-varanny", word + "\n")
+        card.state("journal", "varanny-run: no radio\n")
+        m = card.run()["modes"]
+        assert m["varanny"] == want and m["tci"] == "inactive"
+        assert m["varanny_error"] == ("varanny-run: no radio" if want == "failed" else "")
+    assert "journalctl -u link705-varanny -n 5 -o cat --no-pager" in card.calls()
+    card.run("--clear-failed")
+    assert "systemctl reset-failed link705-varanny" in card.calls()
+
+
+VARANNY_EMPTY = {"call": "", "modem": "link705 HF", "port": 8273, "vara_port": 8300, "rig_port": 4532, "ui_port": 8085,
+                 "installed": False, "waiting": "", "radio": TCI_EMPTY}
+
+
+def varanny_env(card, text):
+    write(card.root / "etc/link705/varanny.env", text)
+
+
+def test_varanny_part_of_a_card_with_no_file(card):
+    assert card.run()["varanny"] == VARANNY_EMPTY
+
+
+def test_varanny_part_with_a_call_and_a_radio_in_serving(card):
+    varanny_env(card, "# comment\nVARANNY_CALL=AC8L-7\nVARANNY_PORT=9001\nVARA_PORT=9002\n"
+                      "VARANNY_RIG_PORT=9003\nXARA_UI_PORT=9004\nOTHER=1\n")
+    write(card.root / "etc/link705/tci.env", "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/x\n")
+    write(card.root / "run/link705-varanny/serving",
+          "TCI_RADIO=tx500mp\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/ttySC0\nCAT_BAUD=9600\n"
+          "TCI_AUDIO_CHANNEL=left\nTCI_PIN=p\nTCI_FOUND_HOW=named\n")
+    write(card.root / "var/lib/link705/tci-found.json", json.dumps({"at": 5, "found": [], "notes": ["n"]}))
+    v = card.run()["varanny"]
+    assert v["call"] == "AC8L-7" and (v["port"], v["vara_port"], v["rig_port"], v["ui_port"]) == (9001, 9002, 9003, 9004)
+    assert v["radio"] == dict(TCI_EMPTY, model="tx500mp", cat_device="/dev/ttySC0", cat_baud=9600,
+                              chosen=True, pin="p", how="named", channel="left", place="radio A",
+                              found_at=5, notes=["n"])
+    # Varanny's own serving file wins; TCI's is not looked at.
+    write(card.root / "run/link705-tci/serving", "TCI_RADIO=evil\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/e\n")
+    assert card.run()["varanny"]["radio"]["model"] == "tx500mp"
+    assert card.run()["tci"]["model"] == "evil"
+
+
+def test_varanny_radio_falls_back_to_tci_env_without_a_serving_file(card):
+    write(card.root / "etc/link705/tci.env", "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/x\n")
+    r = card.run()["varanny"]["radio"]
+    assert r["model"] == "qmx" and r["chosen"] is True
+
+
+def test_varanny_waiting_is_passed_on_only_when_it_is_a_known_word(card):
+    for text, want in (("callsign\n", "callsign"), ("radio", "radio"), ("Radio\n", ""),
+                       ("callsign radio\n", ""), ("other\n", ""), ("", "")):
+        write(card.root / "run/link705-varanny/waiting", text)
+        assert card.run()["varanny"]["waiting"] == want, text
+
+
+def test_varanny_ports_that_are_not_numbers_are_the_defaults(card):
+    for bad in ("", "abc", "-5", "80x", "0", "65536", "1 2", "\u0663"):
+        varanny_env(card, "VARANNY_PORT=%s\nVARA_PORT=%s\nVARANNY_RIG_PORT=%s\nXARA_UI_PORT=%s\n" % (bad, bad, bad, bad))
+        v = card.run()["varanny"]
+        assert (v["port"], v["vara_port"], v["rig_port"], v["ui_port"]) == (8273, 8300, 4532, 8085), bad
+
+
+def test_a_call_that_is_not_a_callsign_is_reported_empty(card):
+    for call, want in (("AC8L", "AC8L"), ("W1AW", "W1AW"), ("AC8L-15", "AC8L-15"), ("AC8L-1", "AC8L-1"),
+                       ("ac8l", ""), (" AC8L-7 ", "AC8L-7"), ("AC8L;reboot", ""), ('A"C8L', ""),
+                       ("AC8L-0", ""), ("AC8L-16", ""), ("ABCDEFGH1", ""), ("ABCD", ""), ("1234", ""),
+                       ("AB", ""), ("N0CALL", ""), ("N0CALL-3", ""), ("", "")):
+        varanny_env(card, "VARANNY_CALL=%s\n" % call)
+        assert card.run()["varanny"]["call"] == want, call
+
+
+def test_varanny_modem_name(card):
+    assert card.run()["varanny"]["modem"] == "link705 HF"
+    for name, want in (("shack", "shack HF"), ("A-1", "A-1 HF"), ("", "link705 HF"),
+                       ("my card", "link705 HF"), ("a" * 33, "link705 HF"), ("a" * 32, "a" * 32 + " HF"),
+                       ("x;y", "link705 HF"), ("caf\u00e9", "link705 HF")):
+        write(card.root / "etc/link705/qft8-bridge.env", "QFT8_BRIDGE_NAME=ignored\nQFT8_BRIDGE_NAME=%s\n" % name)
+        assert card.run()["varanny"]["modem"] == want, name
+
+
+def test_varanny_installed_needs_both_programs_executable(card):
+    bin_ = card.root / "usr/local/bin"
+    write(bin_ / "varanny", "x")
+    write(bin_ / "xara", "x")
+    assert card.run()["varanny"]["installed"] is False
+    (bin_ / "varanny").chmod(0o755)
+    assert card.run()["varanny"]["installed"] is False
+    (bin_ / "xara").chmod(0o755)
+    assert card.run()["varanny"]["installed"] is True
+
+
+def test_varanny_unreadable_settings_give_the_defaults(card):
+    (card.root / "etc/link705").mkdir(parents=True, exist_ok=True)
+    (card.root / "etc/link705/varanny.env").mkdir()
+    assert card.run()["varanny"] == VARANNY_EMPTY
 
 
 def test_models_carry_usb_name_and_hat(card):

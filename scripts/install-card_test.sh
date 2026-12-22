@@ -27,6 +27,8 @@ src="$tmp/src"
 mkdir -p "$src/bin" "$src/scripts" "$src/web"
 printf 'link705d stand-in\n' > "$src/bin/link705d"
 printf 'benchprobe stand-in\n' > "$src/bin/benchprobe"
+printf 'xara stand-in\n' > "$src/bin/xara"
+printf 'varanny stand-in\n' > "$src/bin/varanny"
 cp -R "$repo/deploy" "$src/deploy"
 cp -R "$repo/web/link705web" "$src/web/link705web"
 mkdir -p "$src/tci" && cp -R "$repo/tci/link705tci" "$src/tci/link705tci" && rm -rf "$src/tci/link705tci/__pycache__"
@@ -106,6 +108,9 @@ want() {
 }
 want usr/local/bin/link705d 755 "$src/bin/link705d"
 want usr/local/bin/benchprobe 755 "$src/bin/benchprobe"
+# Varanny and XARA, the programs of the Varanny mode.
+want usr/local/bin/xara 755 "$src/bin/xara"
+want usr/local/bin/varanny 755 "$src/bin/varanny"
 for f in "$repo"/deploy/helpers/*; do
   b=$(basename "$f")
   case "$b" in
@@ -137,6 +142,16 @@ want "$share/tailscale.version" 644 "$repo/deploy/tailscale.version"
 want "$lib/tailscale" 755 "$repo/deploy/helpers/tailscale.sh"
 want "$lib/tailscale-bind" 755 "$repo/deploy/helpers/tailscale-bind.sh"
 want "$lib/tailscale-watch" 755 "$repo/deploy/helpers/tailscale-watch.sh"
+# Varanny's example and ALSA file, the factory copy of its settings, and the
+# licences; the five helpers are in the loop above (without .sh).
+want "$share/varanny.env.example" 644 "$repo/deploy/varanny.env.example"
+want "$share/varanny-asound.conf" 644 "$repo/deploy/varanny-asound.conf"
+want "$share/licenses/xara-LICENSE" 644 "$repo/deploy/licenses/xara-LICENSE"
+want "$share/licenses/varanny-LICENSE" 644 "$repo/deploy/licenses/varanny-LICENSE"
+want "$share/licenses/THIRD-PARTY-LICENSES.txt" 644 "$repo/deploy/licenses/THIRD-PARTY-LICENSES.txt"
+for n in varanny-run varanny-modem varanny-cat varanny-precheck varanny-save; do want "$lib/$n" 755 "$repo/deploy/helpers/$n.sh"; done
+want "$lib/tci/link705tci/rigctld.py" 644 "$repo/tci/link705tci/rigctld.py"
+want etc/link705/varanny.env 644 "$repo/deploy/varanny.env.example"
 want "$share/readonly-extras.conf" 644 "$repo/deploy/readonly-extras.conf"
 want "$share/readonly-units.conf" 644 "$repo/deploy/readonly-units.conf"
 # The factory copies of the two settings files, for the factory reset.
@@ -153,7 +168,7 @@ done || exit 1
 (cd "$repo/web/link705web" && find . -type d ! -name __pycache__ ! -name .pytest_cache) | while IFS= read -r d; do
   want "opt/link705/web/link705web/${d#./}" 755
 done || exit 1
-for u in qft8-bridge link705d link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults \
+for u in qft8-bridge link705d link705-tci link705-varanny link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults \
   link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot; do
   want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
 done
@@ -284,11 +299,11 @@ up_rules=$(printf '%s\n' "$rules" | grep -E '/update( |$)')
 up_want=$(for v in check start on off betas-on betas-off; do echo "$up_prefix $v"; done)
 [ "$up_rules" = "$up_want" ] || fail "sudo: the update helper's lines are not exactly its six verbs: $up_rules"
 others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|gps|update)( |$)' | grep -v -x -F "$detect_rule")
-[ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 11 ] || fail "sudo: not eleven other rules: $others"
+[ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 12 ] || fail "sudo: not twelve other rules: $others"
 printf '%s\n' "$others" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
   fail "sudo: a line of another form: $(printf '%s\n' "$others" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
 names=$(printf '%s\n' "$others" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
-[ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login tci-save wifi " ] || fail "sudo: helpers named: $names"
+[ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login tci-save varanny-save wifi " ] || fail "sudo: helpers named: $names"
 for n in $names tailscale tci-detect update; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
 # The real visudo, if the machine has one (the fake is first on PATH).
 real_visudo=$(PATH=${PATH#"$tmp/bin:"} command -v visudo 2>/dev/null || true)
@@ -298,7 +313,7 @@ if [ -n "$real_visudo" ]; then
 else
   echo "skip - visudo is not on this machine: the sudoers file was not checked with it"
 fi
-ok "the sudo rule: eleven lines of the one form, tci-detect with exactly --again, the update helper with its six verbs, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+ok "the sudo rule: twelve lines of the one form, tci-detect with exactly --again, the update helper with its six verbs, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
 
 # --- GPS: the sudo lines (Task 6) ---
 gps_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps'
@@ -694,6 +709,74 @@ recipe_ci=$(awk '$1 == "card-install:" { on = 1; next } on && /^\t/ { print; nex
 case "$recipe_ci" in *'scripts/stage-card.sh'*) ;; *) fail "card-install does not stage (VERSION included) with stage-card.sh";; esac
 ok "a missing VERSION stops the installer before anything is installed; card-install stages it with stage-card.sh"
 
+# --- Varanny: its two programs come together or not at all; the settings are made once and kept ---
+# One of the two without the other is refused, naming the missing one.
+for prog in xara varanny; do
+  mv "$src/bin/$prog" "$tmp/$prog.away"
+  rootv="$tmp/rootv-$prog"; fresh "$rootv"
+  install "$rootv"
+  mv "$tmp/$prog.away" "$src/bin/$prog"
+  [ "$rc" -eq 1 ] || fail "only one of the two, no bin/$prog: exit $rc, not 1"
+  grep -q "bin/$prog" "$tmp/err" || fail "no bin/$prog: the file is not named: $(cat "$tmp/err")"
+  [ -n "$(ls -A "$rootv/usr" 2>/dev/null)" ] && fail "no bin/$prog: files were installed all the same: $(ls -R "$rootv/usr")"
+done
+ok "a stage with only one of bin/xara and bin/varanny is refused (exit 1), naming the missing one, before anything is written"
+
+# A stage made the way install.sh makes it: the Go programs only, staged by
+# stage-card.sh, no xara and no varanny. Everything else installs, one line
+# says so, and the programs already on the card are left as they are.
+mkdir -p "$tmp/gobin"
+for p in link705d benchprobe capdump; do printf '%s stand-in\n' "$p" > "$tmp/gobin/$p"; done
+bash "$repo/scripts/stage-card.sh" "$repo" "$tmp/stage-go" "$tmp/gobin" >/dev/null || fail "setup: stage-card.sh failed"
+[ ! -e "$tmp/stage-go/bin/xara" ] && [ ! -e "$tmp/stage-go/bin/varanny" ] || fail "setup: the install.sh stage has xara or varanny"
+rootn="$tmp/rootn"; fresh "$rootn"
+mkdir -p "$rootn/usr/local/bin"
+printf 'xara of an earlier install\n' > "$rootn/usr/local/bin/xara"; chmod 755 "$rootn/usr/local/bin/xara"
+bash "$tmp/stage-go/scripts/install-card.sh" --files-only --root "$rootn" >"$tmp/out" 2>"$tmp/err"; rc=$?
+[ "$rc" -eq 0 ] || fail "install.sh stage: exit $rc: $(cat "$tmp/err")"
+[ "$(grep -c "Varanny's programs" "$tmp/out" "$tmp/err" | awk -F: '{ n += $2 } END { print n }')" -eq 1 ] ||
+  fail "install.sh stage: not said in one line: $(cat "$tmp/out" "$tmp/err")"
+grep -q "Varanny's programs (varanny and xara) are not in this install: Varanny stays off on a card that does not have them already" "$tmp/out" ||
+  fail "install.sh stage: the line: $(grep "Varanny" "$tmp/out")"
+[ "$(cat "$rootn/usr/local/bin/xara")" = 'xara of an earlier install' ] || fail "install.sh stage: the xara on the card was changed"
+[ ! -e "$rootn/usr/local/bin/varanny" ] || fail "install.sh stage: a varanny was made"
+for f in usr/local/bin/link705d "$lib/varanny-run" "$lib/varanny-precheck" etc/systemd/system/link705-varanny.service etc/link705/varanny.env \
+  "$share/varanny.env.example" "$share/varanny-asound.conf" "$share/licenses/xara-LICENSE" "$share/licenses/varanny-LICENSE" "$share/version"; do
+  [ -e "$rootn/$f" ] || fail "install.sh stage: $f is missing"
+done
+ok "a stage made as install.sh makes it (no xara, no varanny) installs the rest, says so in one line, and leaves the xara on the card as it was"
+rootb="$tmp/rootb"; fresh "$rootb"; install "$rootb"
+[ "$rc" -eq 0 ] || fail "both programs: exit $rc"
+grep -q "Varanny's programs" "$tmp/out" && fail "both programs: the line was said: $(cat "$tmp/out")"
+ok "with both programs in the stage nothing is said about them"
+
+# A card that updates from 1.3.2 has no varanny.env: it is made from the
+# example, the other settings and the enabled mode are kept.
+rootu="$tmp/rootu"; fresh "$rootu"
+install "$rootu"; [ "$rc" -eq 0 ] || fail "varanny update: first run: $rc: $(cat "$tmp/err")"
+rm -f "$rootu/etc/link705/varanny.env" "$rootu/usr/local/bin/xara" "$rootu/usr/local/bin/varanny" "$rootu/etc/systemd/system/link705-varanny.service"
+rm -rf "$rootu/$share/licenses" "$rootu/$share/varanny-asound.conf"
+mkdir -p "$rootu/etc/systemd/system/multi-user.target.wants"
+ln -s /etc/systemd/system/link705-tci.service "$rootu/etc/systemd/system/multi-user.target.wants/link705-tci.service"
+printf 'TCI_RADIO=qmx\n' >> "$rootu/etc/link705/tci.env"
+install "$rootu"; [ "$rc" -eq 0 ] || fail "varanny update: exit $rc: $(cat "$tmp/err")"
+cmp -s "$rootu/etc/link705/varanny.env" "$repo/deploy/varanny.env.example" || fail "varanny update: varanny.env is not the example"
+[ "$(mode "$rootu/etc/link705/varanny.env")" = 644 ] || fail "varanny update: varanny.env mode"
+grep -q 'made .*varanny.env from the example' "$tmp/out" || fail "varanny update: not said: $(cat "$tmp/out")"
+[ -L "$rootu/etc/systemd/system/multi-user.target.wants/link705-tci.service" ] || fail "varanny update: the mode link was lost"
+grep -q '^TCI_RADIO=qmx$' "$rootu/etc/link705/tci.env" || fail "varanny update: tci.env was changed"
+for f in usr/local/bin/xara usr/local/bin/varanny etc/systemd/system/link705-varanny.service "$share/licenses/xara-LICENSE" "$share/varanny-asound.conf"; do
+  [ -e "$rootu/$f" ] || fail "varanny update: $f is missing"
+done
+[ ! -e "$rootu/etc/systemd/system/multi-user.target.wants/link705-varanny.service" ] || fail "varanny update: the unit is enabled"
+printf 'VARANNY_CALL=AC8L\n' >> "$rootu/etc/link705/varanny.env"
+before=$(cat "$rootu/etc/link705/varanny.env")
+install "$rootu"; [ "$rc" -eq 0 ] || fail "varanny kept: exit $rc"
+[ "$(cat "$rootu/etc/link705/varanny.env")" = "$before" ] || fail "varanny kept: an edited varanny.env was changed"
+grep -q 'kept .*varanny.env' "$tmp/out" || fail "varanny kept: not said: $(cat "$tmp/out")"
+[ ! -e "$rootu/etc/link705/xara" ] || fail "varanny: the installer made /etc/link705/xara"
+ok "a card with every 1.3.2 file and no varanny.env gets it from the example, keeps its mode link and tci.env; an edited varanny.env is kept; the unit is installed and not enabled; /etc/link705/xara is never made"
+
 # --- provision-pi.sh is retired ---
 [ -e "$repo/scripts/provision-pi.sh" ] && fail "scripts/provision-pi.sh still exists"
 grep -q provision "$repo/Makefile" && fail "the Makefile still mentions provision: $(grep -n provision "$repo/Makefile")"
@@ -804,7 +887,7 @@ grep -q -x 'under-clean  card=rw,noatime' "$tmp/calls" || fail "full run: under-
 ok "the first boot's files under the in-memory mounts are cleaned once per run (under-clean), in the files part, with the card open"
 
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl restart link705-mdns-name.service|"
+want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl try-restart link705-varanny|systemctl restart link705-mdns-name.service|"
 [ "$live" = "$want_live" ] || fail "live part: calls were $live"
 grep -q -x "no sound card is named in $sys/etc/link705/qft8-bridge.env: sound levels left as they are" "$tmp/out" ||
   fail "live part, no sound card named: the skip is not said plainly: $(cat "$tmp/out")"
@@ -835,7 +918,7 @@ fresh_sys; mkdir -p "$sys/etc/link705"; filled_settings "$sys/etc/link705/qft8-b
 full
 [ "$rc" -eq 0 ] || fail "filled settings: exit $rc: $(cat "$tmp/err")"
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl restart link705-mdns-name.service|" ] ||
+[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl try-restart link705-varanny|systemctl restart link705-mdns-name.service|" ] ||
   fail "filled settings: live calls were $live"
 ok "the live part on a card whose settings name the sound card: the transmit and receive levels set then stored, between nmcli reload and the pages' restart"
 

@@ -9,7 +9,7 @@ Description=Link-705: find a Digirig Zero hat whose EEPROM is blank
 # After the boot partition and i2c-dev (/dev/i2c-1); before everything that
 # uses the hat or would be cut short by the restart.
 After=local-fs.target systemd-modules-load.service
-Before=qft8-bridge.service link705d.service link705-tci.service link705-sound-defaults.service link705-update-resume.service link705-firstboot.service link705-web.service
+Before=qft8-bridge.service link705d.service link705-tci.service link705-varanny.service link705-sound-defaults.service link705-update-resume.service link705-firstboot.service link705-web.service
 
 [Service]
 Type=oneshot

@@ -41,8 +41,11 @@
 #   4. settings: bridge-password.env (set aside, overwritten), radio-check and the
 #      half-written <file>.XXXXXX leftovers (overwritten) of
 #      qft8-bridge.env, config.json, bridge-password.env, sound-saved,
-#      wifi-mode, tailscale and radio-check removed; the found radios
-#      (/var/lib/link705/tci-found.json) removed; the
+#      wifi-mode, tailscale, radio-check, tci.env and varanny.env removed; the
+#      found radios (/var/lib/link705/tci-found.json) removed; Varanny's
+#      settings (/etc/link705/varanny.env) replaced by the factory copy (the
+#      callsign goes) and the owner's /etc/link705/xara removed with every
+#      file in it; the
 #      bridge's settings and config.json replaced by the factory copies in
 #      /usr/local/share/link705, with the owner and mode the installer gives
 #      them (a missing factory copy leaves that file as it is); and an
@@ -244,6 +247,10 @@ if mode_running qft8-bridge; then
 fi
 if mode_running link705-tci; then
   echo "factory-reset: the TCI server is still running; nothing was removed" >&2
+  exit 1
+fi
+if mode_running link705-varanny; then
+  echo "factory-reset: Varanny is still running; nothing was removed" >&2
   exit 1
 fi
 radio_lock; case $? in
@@ -549,7 +556,7 @@ remove_file "$etc/radio-check" || r=1
 # (Every file of these names is removed or replaced here or later, so an
 # overwritten leftover that is another name of the file itself does no harm.)
 if ! linked_dir "$etc"; then
-  for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env; do
+  for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env; do
     for f in "$etc/$n".??????; do
       [ -e "$f" ] || [ -L "$f" ] || continue
       remove_file "$f" wipe || r=1
@@ -563,6 +570,24 @@ factory tci.env.example "$etc/tci.env" 644 root:root || r=1
 # The radios tci-detect found are the card's own state; a fresh install has
 # none. (The serving file is in /run, which is memory.)
 remove_file "$LINK705_ROOT/var/lib/link705/tci-found.json" || r=1
+# Varanny's settings: the callsign saved on the Varanny tab goes. The owner's
+# own /etc/link705/xara (VARA tables for XARA) is removed with everything in
+# it, as a fresh flash has none. (/run/link705-varanny is memory.)
+factory varanny.env.example "$etc/varanny.env" 644 root:root || r=1
+xd="$etc/xara"
+if [ -L "$xd" ]; then
+  echo "factory-reset: $xd is a symbolic link; it was not followed and was left as it is" >&2
+  r=1
+elif linked_dir "$etc"; then
+  r=1
+elif [ -e "$xd" ]; then
+  if [ -d "$xd" ]; then
+    n_walked=0
+    walk_clean "$xd" "XARA's directory" "a file in XARA's directory" || r=1
+    rm -rf -- "${xd:?}"
+  fi
+  if [ -e "$xd" ] || [ -L "$xd" ]; then echo "factory-reset: could not remove $xd" >&2; r=1; fi
+fi
 # An update's leftovers (never an update in progress: refused above), and
 # its switch: off, as on a fresh card.
 remove_file "$etc/updates" || r=1

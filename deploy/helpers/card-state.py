@@ -168,7 +168,8 @@ def unit_state(unit):
 
 def modes(clear_failed):
     out = {}
-    for key, unit in (("bridge", "qft8-bridge"), ("emulator", "link705d"), ("tci", "link705-tci")):
+    for key, unit in (("bridge", "qft8-bridge"), ("emulator", "link705d"), ("tci", "link705-tci"),
+                      ("varanny", "link705-varanny")):
         state, systemd_failed = unit_state(unit)
         error = ""
         if state == "failed":
@@ -178,8 +179,8 @@ def modes(clear_failed):
                 run("systemctl", "reset-failed", unit)
         out[key] = state
         out[key + "_error"] = error
-    return {k: out[k] for k in ("bridge", "emulator", "tci", "bridge_error", "emulator_error",
-                                "tci_error")}
+    return {k: out[k] for k in ("bridge", "emulator", "tci", "varanny", "bridge_error",
+                                "emulator_error", "tci_error", "varanny_error")}
 
 
 def card_state():
@@ -344,6 +345,10 @@ TCI_EMPTY = {"model": "", "cat_device": "", "cat_baud": None, "chosen": False, "
              "how": "", "channel": "", "place": "usb", "found": [], "found_at": None, "notes": []}
 
 
+VARANNY_EMPTY = {"call": "", "modem": "link705 HF", "port": 8273, "vara_port": 8300,
+                 "rig_port": 4532, "ui_port": 8085, "installed": False, "waiting": "", "radio": TCI_EMPTY}
+
+
 def env_values(path, text=None):
     """KEY: value of a settings file, or of text already read."""
     values = {}
@@ -385,11 +390,17 @@ def tci_settings():
     (the Initialize page writes it). Its profile, port, baud, sound channel,
     PIN and how it was found, whether one is chosen (the server does not start
     without), and what tci-detect found."""
+    return served_radio("/run/link705-tci/serving")
+
+
+def served_radio(serving):
+    """The radio part of the report, from a serving file (tci-run's or
+    varanny-run's, the same keys) when it exists, else /etc/link705/tci.env."""
     # /run/link705-tci belongs to the user the server runs as: its file is
     # read with read_small (no link followed, nothing waited for, bounded). A
     # serving file that exists but cannot be read so, or names no radio (TCI is
     # waiting for one), means no radio: only a missing file falls back to tci.env.
-    serving_path = under_root("/run/link705-tci/serving")
+    serving_path = under_root(serving)
     if os.path.lexists(serving_path):
         values = env_values("", read_small(serving_path, 4096) or "")
     else:
@@ -402,6 +413,45 @@ def tci_settings():
             "channel": values.get("TCI_AUDIO_CHANNEL", ""),
             "place": {"/dev/ttySC0": "radio A", "/dev/ttySC1": "radio B"}.get(device, "usb"),
             **tci_found()}
+
+
+# A call sign: 3 to 7 letters and digits with at least one of each, an
+# optional -1 to -15, and never N0CALL (what varanny-save accepts).
+CALL_RE = re.compile(r"(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{3,7}(?:-(?:[1-9]|1[0-5]))?")
+# The card name in the modem's name: 1 to 32 letters, digits or -.
+MODEM_CARD_NAME_RE = re.compile(r"[A-Za-z0-9-]{1,32}")
+VARANNY_PORTS = (("port", "VARANNY_PORT", 8273), ("vara_port", "VARA_PORT", 8300),
+                 ("rig_port", "VARANNY_RIG_PORT", 4532), ("ui_port", "XARA_UI_PORT", 8085))
+
+
+def port_number(word, default):
+    n = plain_int(word.strip())
+    return n if n is not None and 1 <= n <= 65535 else default
+
+
+def varanny():
+    """call: VARANNY_CALL of /etc/link705/varanny.env when it is a call sign,
+    else "". modem: the name RadioMail finds, "<card name> HF" (the bridge's
+    name in effect; link705 when that is not 1 to 32 of A-Za-z0-9-). port,
+    vara_port, rig_port, ui_port (XARA's web page): the settings' ports, the defaults when one is not a
+    number. installed: varanny and xara are both executable. waiting: callsign
+    or radio while varanny-run waits for it, else "". radio: the radio
+    Varanny serves, as the tci part gives it (from its own serving file)."""
+    values = env_values("/etc/link705/varanny.env")
+    call = values.get("VARANNY_CALL", "").strip()
+    name = bridge_name_set() or own_bridge_name()
+    if not MODEM_CARD_NAME_RE.fullmatch(name):
+        name = "link705"
+    waiting = (read_small(under_root("/run/link705-varanny/waiting"), 64) or "").strip()
+    return {"call": call if CALL_RE.fullmatch(call) and call.split("-")[0] != "N0CALL" else "",
+            "modem": name + " HF",
+            **{key: port_number(values.get(setting, ""), default)
+               for key, setting, default in VARANNY_PORTS},
+            "installed": all(os.access(under_root("/usr/local/bin/" + n), os.X_OK)
+                             and os.path.isfile(under_root("/usr/local/bin/" + n))
+                             for n in ("varanny", "xara")),
+            "waiting": waiting if waiting in ("callsign", "radio") else "",
+            "radio": served_radio("/run/link705-varanny/serving")}
 
 
 def radio(config, models):
@@ -1556,8 +1606,10 @@ def main():
         "models": models,
         "ports": safely(ports, [], config, tci),
         "modes": safely(modes, {"bridge": "inactive", "emulator": "inactive", "tci": "inactive",
-                                "bridge_error": "", "emulator_error": "", "tci_error": ""}, clear),
+                                "varanny": "inactive", "bridge_error": "", "emulator_error": "",
+                                "tci_error": "", "varanny_error": ""}, clear),
         "tci": tci,
+        "varanny": safely(varanny, dict(VARANNY_EMPTY)),
         "bridge": safely(bridge, {"name": own, "name_own": own, "name_set": False,
                                   "has_password": False, "tx_volume": None}),
         "qft8": safely(qft8, {"installed": False, "fetch": "", "fetch_reason": "", "version": "",

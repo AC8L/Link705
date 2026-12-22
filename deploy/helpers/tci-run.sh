@@ -40,8 +40,12 @@
 # the programs and the server's directory, TCI_RIG_TRIES the 50 tries of 0.2 s
 # for rigctld's port, TCI_ENV_FILE the settings (/etc/link705/tci.env),
 # TCI_RADIOS the profiles (/usr/local/share/link705/radios), TCI_SERVING the
-# served-radio file (tests).
+# served-radio file, LINK705_LIB (/usr/local/lib/link705) where tci-lib.sh is
+# (tests). The detector's call, the record of no radio, the reading of
+# KEY=VALUE lines and the nap are tci-lib.sh's, shared with varanny-run.
 set -u
+lib=${LINK705_LIB:-/usr/local/lib/link705}
+. "$lib/tci-lib.sh" || { echo "tci-run: cannot read $lib/tci-lib.sh" >&2; exit 1; }
 rigctld=${TCI_RIGCTLD:-/usr/bin/rigctld}
 rigctl=${TCI_RIGCTL:-/usr/bin/rigctl}
 benchprobe=${TCI_BENCHPROBE:-/usr/local/bin/benchprobe}
@@ -65,23 +69,11 @@ load_radio() {
 }
 load_radio
 
-# export_lines: export the KEY=VALUE lines on stdin (KEY: A-Z, 0-9, _). Never
-# run as shell code.
-export_lines() {
-  local l k
-  while IFS= read -r l || [ -n "$l" ]; do
-    k=${l%%=*}
-    case "$l" in *=*) ;; *) continue ;; esac
-    case "$k" in ""|[!A-Z]*|*[!A-Z0-9_]*) continue ;; esac
-    export "$k=${l#*=}"
-  done
-}
-
 rx() {
   local try=1 out r busy
   # A serving file that names no radio (written while waiting for one) means
   # nothing was served: the environment's radio is not used in its place.
-  if [ -r "$serving" ]; then unset CAT_DRIVER; export_lines < "$serving"; load_radio; fi
+  if [ -r "$serving" ]; then unset CAT_DRIVER; tci_export_lines < "$serving"; load_radio; fi
   while :; do
     case "$driver" in
       lab599) out=$("$benchprobe" cat -port "$port" -baud "$baud" -cmd "RX;" 2>&1); r=$? ;;
@@ -116,36 +108,14 @@ on_signal() {
   stopping=$1
   [ -z "$srv" ] || kill -TERM "$srv" 2>/dev/null
 }
-# nap: sleep wait_s seconds, ended at once by a signal (its trap runs when
-# the wait is broken).
-nap() {
-  sleep "$wait_s" & nap_pid=$!
-  wait "$nap_pid" 2>/dev/null
-  kill "$nap_pid" 2>/dev/null
-}
 trap 'on_signal 143' TERM
 trap 'on_signal 130' INT
 trap 'on_signal 129' HUP
 
-# keep: the radio to serve (detector exit 0, lines in $kept), none (3), or a
-# failure (1). The detector is the program that opens nothing here; python3 -I
-# ignores PYTHONPATH, so its directory goes in by hand.
-kept=""
-keep() {
-  kept=$("$python" -I -c 'import sys
-sys.path.insert(0, sys.argv.pop(1))
-from link705tci.detect import main
-sys.exit(main(sys.argv[1:]))' "$pydir" keep --saved "$envfile" --radios "$radios"; echo "rc=$?")
-  local rc=${kept##*rc=}
-  kept=${kept%rc=*}
-  # No "rc=" line: the detector was killed with this script (a stop).
-  case "$rc" in ""|*[!0-9]*) return 1 ;; esac
-  return "$rc"
-}
-
 # write_serving TEXT: the record of what is served, written whole (a failure
 # starts nothing). While no radio is served it names none, with the keys empty
-# (the pin kept): the pages then say no radio, and rx returns nothing.
+# (the pin kept, tci_no_radio_record): the pages then say no radio, and rx
+# returns nothing.
 write_serving() {
   if mkdir -p "$(dirname "$serving")" 2>/dev/null && printf '%s' "$1" > "$serving.tmp" 2>/dev/null \
      && mv -f "$serving.tmp" "$serving" 2>/dev/null; then return 0; fi
@@ -159,7 +129,9 @@ while :; do
   announced=no
   while :; do
     [ -z "$stopping" ] || exit "$stopping"
-    keep; krc=$?
+    # The radio to serve (exit 0, lines in $tci_kept), none (3), or a failure
+    # (1, also when the detector was killed with this script: a stop).
+    tci_keep "$python" "$pydir" "$envfile" "$radios"; krc=$?
     # A stop kills the detector with everything else: that is a stop, not a failure.
     [ -z "$stopping" ] || exit "$stopping"
     case "$krc" in
@@ -171,16 +143,16 @@ while :; do
     # then the pages read tci.env (just written by detection) or the radio of
     # the run before.
     if [ "$announced" = no ]; then
-      write_serving "$(printf 'TCI_RADIO=\nCAT_DRIVER=\nCAT_DEVICE=\nCAT_BAUD=\nHAMLIB_MODEL=\nHAMLIB_DIGU=\nHAMLIB_DIGL=\nTCI_AUDIO_DEVICE=\nTCI_AUDIO_CHANNEL=\nTCI_DEVICE_NAME=\nTCI_PIN=%s\nTCI_FOUND_HOW=\n' "${TCI_PIN:-}")"$'\n' || exit 1
+      write_serving "$(tci_no_radio_record "${TCI_PIN:-}")"$'\n' || exit 1
       echo "tci-run: no radio: waiting for one" >&2; announced=yes
     fi
-    nap
+    tci_nap "$wait_s"
   done
   [ -z "$stopping" ] || exit "$stopping"
   # The radio served must be on record (ExecStopPost rx reads it): without it,
   # nothing starts and systemd tries again.
-  write_serving "$kept" || exit 1
-  export_lines <<<"$kept"
+  write_serving "$tci_kept" || exit 1
+  tci_export_lines <<<"$tci_kept"
   load_radio
 
   # answers: rigctld's port takes a connection.

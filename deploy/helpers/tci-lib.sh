@@ -1,5 +1,8 @@
 # tci-lib.sh: what tci-detect and tci-save share, sourced after card-lib.sh;
-# installed as /usr/local/lib/link705/tci-lib.sh. Not a program.
+# installed as /usr/local/lib/link705/tci-lib.sh. Not a program. Sourcing it
+# only defines functions. tci-run and varanny-run (run by their units as the
+# user link705, no card opened) source it too, for the last four functions,
+# which need nothing of card-lib.sh.
 
 # tci_env_merge <envfile> KEY=VALUE...: print <envfile> with each KEY set to
 # its VALUE. A key already there is changed in place (the last one counts, a
@@ -39,4 +42,50 @@ tci_write() {
   fi
   card_close || { echo "tci: the card could not be made read-only again" >&2; r=1; }
   return "$r"
+}
+
+# tci_export_lines: export the KEY=VALUE lines on stdin (KEY: A-Z, 0-9, _).
+# Never run as shell code.
+tci_export_lines() {
+  local l k
+  while IFS= read -r l || [ -n "$l" ]; do
+    k=${l%%=*}
+    case "$l" in *=*) ;; *) continue ;; esac
+    case "$k" in ""|[!A-Z]*|*[!A-Z0-9_]*) continue ;; esac
+    export "$k=${l#*=}"
+  done
+}
+
+# tci_keep <python> <pydir> <envfile> <radios>: the radio to serve, found
+# without opening any port by link705tci.detect keep (the saved radio when its
+# port is there; under Automatic or a pin, a radio known by its USB name).
+# Returns the detector's exit: 0 with its KEY=VALUE lines in tci_kept, 3 for
+# no radio; 1 when it failed or was killed (no exit of its own: a stop of the
+# caller). python3 -I ignores PYTHONPATH, so <pydir> goes in by hand.
+tci_keep() {
+  local rc
+  tci_kept=$("$1" -I -c 'import sys
+sys.path.insert(0, sys.argv.pop(1))
+from link705tci.detect import main
+sys.exit(main(sys.argv[1:]))' "$2" keep --saved "$3" --radios "$4"; echo "rc=$?")
+  rc=${tci_kept##*rc=}
+  tci_kept=${tci_kept%rc=*}
+  case "$rc" in ""|*[!0-9]*) return 1 ;; esac
+  return "$rc"
+}
+
+# tci_no_radio_record <pin>: prints the serving file's record of no radio
+# served: every radio key empty, TCI_PIN the pin. The pages
+# (card-state.py) and tci-run rx read it as nothing served.
+tci_no_radio_record() {
+  printf 'TCI_RADIO=\nCAT_DRIVER=\nCAT_DEVICE=\nCAT_BAUD=\nHAMLIB_MODEL=\nHAMLIB_DIGU=\nHAMLIB_DIGL=\nTCI_AUDIO_DEVICE=\nTCI_AUDIO_CHANNEL=\nTCI_DEVICE_NAME=\nTCI_PIN=%s\nTCI_FOUND_HOW=\n' "$1"
+}
+
+# tci_nap <seconds>: sleep, ended at once by a signal (the caller's trap runs
+# when the wait is broken).
+tci_nap() {
+  local p
+  sleep "$1" & p=$!
+  wait "$p" 2>/dev/null
+  kill "$p" 2>/dev/null
 }

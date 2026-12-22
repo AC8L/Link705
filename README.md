@@ -948,6 +948,10 @@ not been tried.
 
 ## Status
 
+**1.4-beta2.** While Varanny is in use, the card's log says which frequency
+RadioMail set and where the radio then was. The qFT8 version the card was
+tested with is 3.50.
+
 **1.4-beta1.** Adds [Varanny](#winlink-with-radiomail-varanny-and-xara): a switch on
 the Main page that makes the card a Winlink modem for RadioMail, with XARA as
 the modem. With a TX-500MP and RadioMail 2 on an iPhone it sent an email through

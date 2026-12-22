@@ -494,7 +494,7 @@ from [Digirig](https://digirig.net) with a sound card and two serial ports
 for two radios (Radio A and Radio B). It is not on sale yet. Link705's
 support for it was built and tested on an early prototype (Rev 0.1),
 **generously donated by Denis, K0TX, of [Digirig](https://digirig.net)**.
-Thank you, Denis!
+Thank you, Denis! It was also tested with an early release Digirig Zero, v0.2.
 
 <table>
   <tr valign="top">
@@ -939,6 +939,7 @@ files to print, their openings and how to put it together are in
   through Tailscale 1.106.5 (version 1.1, 2026-12-13)
 - The Digirig Zero hat (prototype Rev 0.1) with the TX-500MP on Radio B and
   qFT8 3.47 as the bridge (version 1.2, 2026-12-15)
+- An early release Digirig Zero hat, v0.2, with qFT8 3.50
 
 Other radios that qFT8 supports over USB or a regular Digirig should work
 the same way, since the card passes them through untouched. Reports of what works with your radio are

@@ -27,7 +27,7 @@ CARD_INSTALL_DIR = /var/tmp/link705-install
 CARD_RUN = r=/usr/local/lib/link705/card-run; [ -x $$r ] || r=;
 
 .PHONY: test test-sh test-web test-tci test-linux build card-install deploy logs probe bridge-fetch bridge-install \
-	use-bridge use-link705d use-tci tci-logs bridge-logs bridge-password bridge-cat image update-file sync-public
+	use-bridge use-link705d use-tci use-varanny tci-logs varanny-logs bridge-logs bridge-password bridge-cat image update-file sync-public
 
 test: test-sh test-web test-tci
 	go test ./...
@@ -45,6 +45,9 @@ test-tci:
 test-sh:
 	bash scripts/stage-card_test.sh
 	bash scripts/make-update-file_test.sh
+	bash scripts/build-xara_test.sh
+	bash scripts/fetch-varanny_test.sh
+	bash scripts/sync-public_test.sh
 	bash scripts/install-qft8_test.sh
 	bash scripts/qft8-bridge-run_test.sh
 	bash scripts/hat-lib_test.sh
@@ -62,6 +65,10 @@ test-sh:
 	bash scripts/tci-unit_test.sh
 	bash scripts/tci-save_test.sh
 	bash scripts/tci-detect_test.sh
+	bash scripts/varanny-save_test.sh
+	bash scripts/varanny-run_test.sh
+	bash scripts/varanny-launch_test.sh
+	bash scripts/varanny-unit_test.sh
 	bash scripts/gps-boot_test.sh
 	bash scripts/hat-boot-unit_test.sh
 	bash scripts/gps-devices_test.sh
@@ -104,6 +111,8 @@ test-linux:
 
 build:
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux-arm64/ ./cmd/...
+	bash scripts/build-xara.sh
+	bash scripts/fetch-varanny.sh
 
 # Installs everything on the card, or brings it up to date: the programs, the
 # helpers, the web pages, the units, the settings files if missing, and the
@@ -165,6 +174,13 @@ use-tci:
 
 tci-logs:
 	ssh $(PI) journalctl -u link705-tci -f -n 50
+
+# Varanny, with the radio found as for TCI.
+use-varanny:
+	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode varanny
+
+varanny-logs:
+	ssh $(PI) journalctl -u link705-varanny -f -n 50
 
 bridge-logs:
 	ssh $(PI) journalctl -u qft8-bridge -f -n 50

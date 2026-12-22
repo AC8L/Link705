@@ -2,8 +2,8 @@
 Description=link705d Icom IC-705 network emulator for a Lab599 TX-500MP
 Wants=network-online.target
 After=network-online.target
-# Never beside the TCI server (the qFT8 bridge names this unit itself).
-Conflicts=link705-tci.service
+# Never beside the TCI server or Varanny (the qFT8 bridge names this unit itself).
+Conflicts=link705-tci.service link705-varanny.service
 
 [Service]
 User=link705

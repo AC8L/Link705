@@ -7,12 +7,17 @@
 # (image/link705-firstboot.sh), run against a made-up card: its record of the
 # sudo rules the image ships.
 #
+# The programs make build leaves in bin/linux-arm64 (Varanny's xara and
+# varanny among them) are looked for before the build starts: one missing is
+# exit 1, naming the file.
+#
 # The build itself must never start, on any system or as any user (the Linux
 # container run of the tests is root). So the script is run from a copy, in a
-# scratch tree with its own VERSION, in which a line "exit 77" is put right
-# before the script's first check of the system (the Linux and root checks).
-# Every case ends at that line or earlier: exit 2 is a refusal, 77 is "past
-# the argument checks". The test fails if the line cannot be put in.
+# scratch tree with its own VERSION and stand-ins for the programs, in which a
+# line "exit 77" is put right before the script's first check of the system
+# (the Linux and root checks). Every case ends at that line or earlier: exit 2
+# is a refusal, 1 a missing file, 77 is "past the argument checks". The test
+# fails if the line cannot be put in.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 real="$here/../image/build-image.sh"
@@ -20,8 +25,10 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
 
-mkdir -p "$tmp/tree/image"
+mkdir -p "$tmp/tree/image" "$tmp/tree/bin/linux-arm64" "$tmp/tree/scripts"
 cp "$here/../image/base-image.conf" "$tmp/tree/image/"
+for p in link705d benchprobe xara varanny; do printf '#!/bin/sh\n' > "$tmp/tree/bin/linux-arm64/$p"; done
+printf '#!/bin/sh\n' > "$tmp/tree/scripts/install-card.sh"
 script="$tmp/tree/image/build-image.sh"
 marker='[ "$(uname -s)" = Linux ] ||'
 [ "$(grep -c -F -e "$marker" "$real")" -eq 1 ] || fail "the script's first system check is not found once; the stop line cannot be put in"
@@ -67,6 +74,18 @@ run; rc=$?
 VER=1.0/beta run; rc=$?
 [ "$rc" -eq 77 ] || fail "no label, odd VERSION: exit $rc, not 77 (without a label nothing changes)"
 ok "without --build-label nothing changes"
+
+# A release carries Varanny's programs: without either, the build stops
+# before it starts, naming the file.
+for prog in xara varanny; do
+  mv "$tmp/tree/bin/linux-arm64/$prog" "$tmp/$prog.away"
+  run; rc=$?
+  mv "$tmp/$prog.away" "$tmp/tree/bin/linux-arm64/$prog"
+  [ "$rc" -eq 1 ] || fail "no bin/linux-arm64/$prog: exit $rc, not 1"
+  grep -q "bin/linux-arm64/$prog is missing" "$tmp/err" || fail "no bin/linux-arm64/$prog: the file is not named: $(cat "$tmp/err")"
+done
+run; [ $? -eq 77 ] || fail "with both programs back: not past the checks: $(cat "$tmp/err")"
+ok "bin/linux-arm64/xara or bin/linux-arm64/varanny missing: exit 1, naming the file, before any check of the system"
 
 grep -q -e '--build-label' "$real" || fail "the script does not mention --build-label"
 sed -n '1,/^set -euo/p' "$real" | grep -q -e '--build-label' || fail "the header comment does not describe --build-label"

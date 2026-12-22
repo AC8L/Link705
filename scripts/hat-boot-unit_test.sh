@@ -25,7 +25,7 @@ for u in local-fs.target systemd-modules-load.service; do
   grep -qx "$u" <<< "$after" || fail "the unit is not ordered after $u"
 done
 before=$(sed -n 's/^Before=//p' "$unit" | tr ' ' '\n')
-for u in qft8-bridge.service link705d.service link705-tci.service link705-sound-defaults.service \
+for u in qft8-bridge.service link705d.service link705-tci.service link705-varanny.service link705-sound-defaults.service \
   link705-update-resume.service link705-firstboot.service link705-web.service; do
   grep -qx "$u" <<< "$before" || fail "the unit is not ordered before $u"
 done

@@ -208,6 +208,40 @@ run --again; rc=$?
 grep -q 'systemctl start link705-tci' "$tmp/calls" || fail "again, no radio: the unit was not started (it waits for a radio): $(calls)"
 ok "--again with no radio: exit 3, the unit still started (it waits for a radio)"
 
+# Varanny holds the same ports: with --again it is stopped before the detector
+# and, when enabled, started after reset-failed and the card closing; the TCI
+# server (not enabled) is not started.
+reset link705-varanny; touch "$tmp/enabled.link705-varanny"
+run --again || fail "varanny again: exit $?: $(cat "$tmp/err")"
+s=$(line 'systemctl stop link705-varanny'); p=$(line 'python'); rf=$(line 'systemctl reset-failed link705-varanny'); st=$(line 'systemctl start link705-varanny')
+[ -n "$s" ] && [ -n "$p" ] && [ -n "$rf" ] && [ -n "$st" ] || fail "varanny again: missing calls: $(calls)"
+[ "$s" -lt "$p" ] && [ "$p" -lt "$rf" ] && [ "$rf" -lt "$st" ] || fail "varanny again: order: $(calls)"
+ro=$(line 'remount,ro'); [ "$st" -gt "$ro" ] || fail "varanny again: started before the card was closed: $(calls)"
+grep -q 'systemctl start link705-tci' "$tmp/calls" && fail "varanny again: the TCI server was started: $(calls)"
+reset
+run --again || fail "varanny off, again: exit $?"
+grep -q -E 'systemctl (start|stop|restart|reset-failed) link705-varanny' "$tmp/calls" && fail "varanny off, again: the unit was touched: $(calls)"
+reset link705-varanny
+run --again || fail "varanny not enabled, again: exit $?"
+grep -q 'systemctl stop link705-varanny' "$tmp/calls" || fail "varanny not enabled: not stopped"
+grep -q 'systemctl start link705-varanny' "$tmp/calls" && fail "varanny not enabled: started: $(calls)"
+reset link705-varanny; touch "$tmp/enabled.link705-varanny"
+run || fail "varanny, no again: exit $?"
+grep -q -E 'systemctl (start|stop|restart|reset-failed) link705-varanny' "$tmp/calls" && fail "varanny, no again: the unit was touched: $(calls)"
+ok "--again: Varanny is stopped first and started again when enabled (after reset-failed and the card closing), left alone when it was not running, never started when not enabled; without --again untouched"
+
+# An enabled Varanny that had failed is revived by Detect again, as the TCI
+# server is: reset-failed and started once the card is closed.
+reset; echo failed > "$tmp/active.link705-varanny"; touch "$tmp/enabled.link705-varanny"
+run --again || fail "varanny failed, again: exit $?: $(cat "$tmp/err")"
+p=$(line 'python'); rf=$(line 'systemctl reset-failed link705-varanny'); st=$(line 'systemctl start link705-varanny'); ro=$(line 'remount,ro')
+[ -n "$rf" ] && [ -n "$st" ] || fail "varanny failed, again: not revived: $(calls)"
+[ "$p" -lt "$rf" ] && [ "$rf" -lt "$st" ] && [ "$st" -gt "$ro" ] || fail "varanny failed, again: order: $(calls)"
+reset; echo failed > "$tmp/active.link705-varanny"
+run --again || fail "varanny failed, not enabled, again: exit $?"
+grep -q -E 'systemctl (start|reset-failed) link705-varanny' "$tmp/calls" && fail "varanny failed, not enabled: started: $(calls)"
+ok "--again: an enabled Varanny that had failed is reset and started again once the card is closed, as the TCI server is; a failed one that is not enabled is not"
+
 for args in "--nope" "again" "--again x"; do
   reset
   # shellcheck disable=SC2086

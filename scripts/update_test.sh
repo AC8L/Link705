@@ -318,7 +318,7 @@ if [ -e "$tmp/setmode-\$1-fails" ]; then
   exit 1
 fi
 rm -f "$tmp"/enabled.*
-case "\$1" in bridge) u=qft8-bridge ;; emulator) u=link705d ;; tci) u=link705-tci ;; *) u="" ;; esac
+case "\$1" in bridge) u=qft8-bridge ;; emulator) u=link705d ;; tci) u=link705-tci ;; varanny) u=link705-varanny ;; *) u="" ;; esac
 [ -n "\$u" ] && echo enabled > "$tmp/enabled.\$u"
 exit 0
 EOT
@@ -358,6 +358,8 @@ exit 0
 EOT
 chmod 0644 "$tmp/stage-proto/scripts/install-card.sh"
 mkdir -p "$tmp/stage-proto/deploy/helpers"; echo helper > "$tmp/stage-proto/deploy/helpers/x.sh"
+# Varanny's programs, without which make-update-file.sh makes no release.
+mkdir -p "$tmp/stage-proto/bin"; for p in xara varanny; do printf '#!/bin/sh\n' > "$tmp/stage-proto/bin/$p"; done
 
 # update_file <version in the file> <raspios> <kernels> [<name>]: $tmp/srv
 # gets <name>-update.tar.gz (link705-1.4 when not given: the name for the
@@ -584,6 +586,19 @@ grep -q '^curl' "$tmp/calls" && fail "marker: downloaded"
 staging_empty || fail "marker: staging left"
 closed || fail "marker: card left open"
 ok "(Review Focus 4) a marker with mode=bridge, a good staged file, the card now in standby: run installs and switches bridge on at the end"
+
+# A card in Varanny mode keeps it: the marker holds mode=varanny, the update
+# switches it on again; a card with only link705-varanny enabled is in that mode.
+card; rm -f "$tmp/enabled.qft8-bridge"; good_marker
+sed -i.bak 's/^mode=bridge$/mode=varanny/' "$marker"; rm -f "$marker.bak"
+upd run; rc=$?
+[ $rc -eq 0 ] || fail "varanny marker: exit $rc: $(cat "$status")"
+[ "$(steps)" = "set-mode standby|install-card|set-mode varanny|power reboot|" ] || fail "varanny marker: steps $(steps)"
+card; rm -f "$tmp/enabled.qft8-bridge"; echo enabled > "$tmp/enabled.link705-varanny"
+upd run; rc=$?
+[ $rc -eq 0 ] || fail "varanny enabled: exit $rc: $(cat "$status")"
+[ "$(steps)" = "download $dlbase/SHA256SUMS|download $dlbase/link705-1.4-update.tar.gz|set-mode standby|install-card|set-mode varanny|power reboot|" ] || fail "varanny enabled: the mode is not kept: $(steps)"
+ok "a card in Varanny mode keeps it over an update: the marker's mode=varanny is switched on again, and the mode is read from link705-varanny"
 
 card; good_marker; echo x >> "$staging/link705-1.4-update.tar.gz"; rm -f "$tmp/enabled.qft8-bridge"
 upd run; rc=$?

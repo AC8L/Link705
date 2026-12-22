@@ -82,7 +82,7 @@ exit 0
 EOF
   chmod 0755 "$tmp/bin/$p"
 done
-rx() { env -i PATH="$PATH" TCI_SERVING="$tmp/no-serving" "$@" TCI_BENCHPROBE="$tmp/bin/benchprobe" TCI_RIGCTL="$tmp/bin/rigctl" \
+rx() { env -i PATH="$PATH" LINK705_LIB="$repo/deploy/helpers" TCI_SERVING="$tmp/no-serving" "$@" TCI_BENCHPROBE="$tmp/bin/benchprobe" TCI_RIGCTL="$tmp/bin/rigctl" \
   bash "$repo/deploy/helpers/tci-run.sh" rx >"$tmp/out" 2>"$tmp/err"; }
 
 : > "$tmp/log"
@@ -189,7 +189,7 @@ serve() {
   rm -f "$tmp/keep-n" "$tmp/keep-args"
   [ -e "$tmp/keep-fixed" ] || printf '%s\n' "$@" | grep -E '^(CAT_|HAMLIB_|TCI_AUDIO)' > "$tmp/keep-out"
   rm -f "$tmp/run/serving"
-  env -i PATH="$PATH" TCI_SERVING="$tmp/run/serving" TCI_WAIT_SECONDS=0.2 "$@" TCI_PYTHON="$tmp/bin/python3" TCI_RIGCTLD="$tmp/bin/rigctld" \
+  env -i PATH="$PATH" LINK705_LIB="$repo/deploy/helpers" TCI_SERVING="$tmp/run/serving" TCI_WAIT_SECONDS=0.2 "$@" TCI_PYTHON="$tmp/bin/python3" TCI_RIGCTLD="$tmp/bin/rigctld" \
   TCI_ENV_FILE="$tmp/tci.env" \
   TCI_PYDIR="$tmp/py" TCI_RIG_TRIES=10 bash "$repo/deploy/helpers/tci-run.sh" >"$tmp/out" 2>"$tmp/err" & sp=$!
 }
@@ -384,5 +384,5 @@ grep -q 'could not write' "$tmp/err" || fail "serve, serving unwritable: $(cat "
 [ -s "$tmp/log" ] && fail "serve, serving unwritable: started $(log)"
 ok "serve: a serving file that cannot be written starts nothing, exit 1"
 
-bash "$repo/deploy/helpers/tci-run.sh" bogus >/dev/null 2>&1; [ $? -eq 2 ] || fail "bad word: not exit 2"
+LINK705_LIB="$repo/deploy/helpers" bash "$repo/deploy/helpers/tci-run.sh" bogus >/dev/null 2>&1; [ $? -eq 2 ] || fail "bad word: not exit 2"
 ok "tci-run with an unknown word: exit 2"

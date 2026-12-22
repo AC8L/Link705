@@ -15,6 +15,8 @@
 # and nothing runs them (find-ports opens serial ports). tci-save (the TCI
 # tab's radio choice) writes its settings and opens no port. tci-detect is the
 # other exception, with its one argument fixed: Detect again opens the ports.
+# varanny-save (the Varanny tab's callsign) writes the callsign alone: the
+# helper takes only "call <CALL>", checks it and opens no port.
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/card-state
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/set-mode
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/power
@@ -27,6 +29,7 @@ link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/bridge-name
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/ssh-login
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tci-save
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tci-detect --again
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/varanny-save
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale on
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale off
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale connect

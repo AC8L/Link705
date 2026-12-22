@@ -91,7 +91,7 @@ run 'Shack-2\n' set
 same "${base/QFT8_BRIDGE_NAME=TX-500MP/QFT8_BRIDGE_NAME=Shack-2}" || fail "change: the file is
 $(cat "$envfile")"
 [ "$(cat "$tmp/out")" = changed ] && [ ! -s "$tmp/err" ] || fail "change: printed $(cat "$tmp/out") $(cat "$tmp/err")"
-want="flock [-n] [7]|flock [-n] [8]|flock [9]|mount [-o] [remount,rw] [/]|flock [9]|mount [-o] [remount,ro] [/]|mdns-name [--quick] with the card ro|tailscale [set-name] with the card ro|systemctl [try-restart] [qft8-bridge]|systemctl with the card ro|"
+want="flock [-n] [7]|flock [-n] [8]|flock [9]|mount [-o] [remount,rw] [/]|flock [9]|mount [-o] [remount,ro] [/]|mdns-name [--quick] with the card ro|tailscale [set-name] with the card ro|systemctl [try-restart] [qft8-bridge]|systemctl with the card ro|systemctl [try-restart] [link705-varanny]|systemctl with the card ro|"
 [ "$(calls)" = "$want" ] || fail "change: calls were
 $(calls)
 not
@@ -100,7 +100,7 @@ $want"
 owner=$(stat -c %u:%g "$envfile" 2>/dev/null || stat -f %u:%g "$envfile")
 [[ "$(cat "$tmp/chown" 2>/dev/null)" =~ ^$owner\ $envfile\.[A-Za-z0-9]+$ ]] || fail "change: the new file was not given the old one's owner before the rename: $(cat "$tmp/chown" 2>/dev/null)"
 closed change
-ok "set: qFT8's lock, then the radio lock; the line replaced where it stands with the card open, the rest byte for byte, 0644, its owner kept (given to the new file before the rename); once the card is closed, mdns-name --quick once (its short waits: the page's request has 60 s), then the bridge try-restarted once; prints changed"
+ok "set: qFT8's lock, then the radio lock; the line replaced where it stands with the card open, the rest byte for byte, 0644, its owner kept (given to the new file before the rename); once the card is closed, mdns-name --quick once (its short waits: the page's request has 60 s), then the bridge and Varanny (whose modem goes by the card's name) try-restarted once each; prints changed"
 
 reset; : > "$tmp/mdns-fails"
 run 'Shack-2\n' set

@@ -59,7 +59,7 @@
 
 | Page | What it does |
 |---|---|
-| **Main** | Switch the **qFT8 Bridge** on and off and see its state. Switch on the **TCI Server** instead: only one of the two holds the radio, so switching one on switches the other off, and both off is standby. The switches for **Tailscale**, **GPS**, the **Time server** and **Updates**. Below them: the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager, and it signs the card out of Tailscale and removes Tailscale. Every file it removes that held a secret is overwritten first, and it asks the SD card to drop its unused space; whether old data can then still be read is up to the SD card, so flash the card again before giving it to someone else (the page says so when the card could not ask). |
+| **Main** | Switch the **qFT8 Bridge** on and off and see its state. Switch on the **TCI Server** or **Varanny** instead: only one of the three holds the radio, so switching one on switches the others off, and all off is standby. The switches for **Tailscale**, **GPS**, the **Time server** and **Updates**. Below them: the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager, and it signs the card out of Tailscale and removes Tailscale. Every file it removes that held a secret is overwritten first, and it asks the SD card to drop its unused space; whether old data can then still be read is up to the SD card, so flash the card again before giving it to someone else (the page says so when the card could not ask). |
 | **Wi-Fi** | Switch the card between Access Point (its own network) and Wi-Fi Client (a network nearby); rename the card's own network or change its password; join and forget saved networks. |
 | **Sound** | Transmit and receive levels of every USB sound device and of the Digirig Zero hat, with defaults for a device you have not saved, kept across reboots. |
 | **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
@@ -67,6 +67,7 @@
 | **SSH** | The **SSH login** of a card flashed from the image (SSH is off until you generate a password there). Shown on a card flashed from the image, and on any card that has joined Tailscale, where it says that SSH answers only at the card's Tailscale address. |
 | **GPS** | Shown only while the GPS switch on the Main page is on. What the card uses, the time, every GPS source with its state, and the choice of a GPS port for a GPS the card cannot recognise. See [GPS and the time server](#gps-and-the-time-server). |
 | **TCI** | Shown while the TCI Server is on or has failed. The radios found, and the choice between Automatic and a single radio. See [TCI Server](#tci-server). |
+| **Varanny** | Shown while Varanny is on or has failed. What it serves, the modem to choose in RadioMail, the callsign the modem identifies with, and the radios found. See [Winlink with RadioMail](#winlink-with-radiomail-varanny-and-xara). |
 | **Update** | Shown only while the Updates switch on the Main page is on. The card's version, the latest release, and the button that updates the card. See [Updating a card](#updating-a-card). |
 | **Digirig Zero hat** | Not a page of its own: fit the [hat](#digirig-zero-hat) and the card finds it at boot. The Sound page shows it as one box with the transmit and receive levels of Radio A and Radio B, with defaults for the TX-500MP, and the bridge offers its serial ports to qFT8: `/dev/ttySC0` for Radio A, `/dev/ttySC1` for Radio B. |
 
@@ -136,6 +137,20 @@ amateur radio community. Please support his project:
 > **qFT8 is not part of this repository or of the Link705 image.** It is
 > Luis's work, all rights reserved. The card downloads it, from qFT8's own
 > releases, only when you press **Install** on its qFT8 page.
+
+### XARA and Varanny, the modem and its launcher
+
+The card's Winlink modem is built on two free programs, both under the MIT
+licence, whose licence texts are kept in the card's files and in this
+repository (`deploy/licenses/`):
+
+- [**XARA**](third_party/xara/README.md) (XaraNext 1.3.0, MIT, Copyright
+  (c) 2026 x0rro): a VARA-compatible modem written in Rust. XARA is currently
+  maintained by NR5P: [NR5P/xara](https://github.com/NR5P/xara).
+- [**Varanny**](https://github.com/islandmagic/varanny) 0.3.5, by Island Magic
+  Co. (MIT): the launcher RadioMail talks to. The card does not carry its
+  source: the build downloads the released program from Varanny's own
+  releases and checks it against a sum kept in this repository.
 
 ### Inspired by DigiPi
 
@@ -210,6 +225,9 @@ There are three ways to get a Link705 card. The first is the easiest.
    network and the read-only file system. It is safe to run again: the same
    one line **updates** a Link705 card and keeps its settings; a card that
    is already read-only is writable for the run and read-only again after.
+   It does not build Varanny and XARA, so Varanny stays off on a card set up
+   this way: the image brings them, and so does the Update tab at the next
+   release after the one installed.
 3. `sudo reboot`. The card comes back read-only.
    - **Set up over Wi-Fi** (the usual way): the installer sets the card to
      Wi-Fi Client, so it stays on that network. It answers at
@@ -296,6 +314,9 @@ the mode. A power cut during the install is finished at the next boot.
   [B](#b-install-on-your-own-raspberry-pi-os-card)).
 - A card set up with the one-line installer updates with the installer:
   `curl -fsSL https://raw.githubusercontent.com/AC8L/Link705/main/install.sh | sudo bash`
+  The installer does not build Varanny and XARA, so Varanny stays off on
+  such a card: the image brings them, and so does the Update tab at the next
+  release after the one installed.
 
 ### Remote operation with Tailscale
 
@@ -644,6 +665,108 @@ A few things to know:
 - The Digirig Zero hat's Radios A and B share one stereo sound card: Radio A
   is its left channel and Radio B its right. Their tab entries say which.
 
+## Winlink with RadioMail: Varanny and XARA
+
+The card can be a Winlink modem for **RadioMail 2**. RadioMail looks for a
+VARA modem on the network, asks the card to start it, and then tunes and keys
+the radio through the card. On the card the modem is **XARA** (a VARA-compatible
+modem that runs natively, so no Wine is needed) and the program that starts it
+for RadioMail is **Varanny**. Varanny, the TCI Server and the qFT8 Bridge use
+the same radio and sound card, so only one of them runs at a time: switching
+one on switches the others off.
+
+1. Plug the radio into the card: a USB radio into a USB port, or the TX-500MP
+   on the Digirig Zero hat's Radio A or Radio B. The TX-500MP is the radio on
+   the bench. The QMX+ has a profile on the card (it is the radio TCI was tried
+   with), but nobody has tried it with XARA on the card. Its profile gives
+   XARA a transmit level of 4 dB: with the same XARA on a Mac the QMX+ needed
+   that for full power [to be confirmed on the bench].
+2. On the **Main** page, switch **Varanny** on. The card finds the radio as the
+   TCI Server does (see "Finding the radio" under [TCI Server](#tci-server)).
+3. Open the **Varanny** tab and enter your callsign, then **Save**. Varanny
+   starts once there is a callsign and a radio; until then the Main page's row
+   says which is missing.
+4. In RadioMail, choose the modem the Main page's row names (`<card name> HF`,
+   for example `link705 HF`). The card announces the modem on the network by
+   Bonjour, which is how RadioMail finds one. If RadioMail does not show the
+   modem, the **Varanny** tab gives the addresses to type.
+
+RadioMail starts the modem when it connects and stops it when it is done. The
+card then returns the radio to receive.
+
+The **Varanny** tab is shown while Varanny is on or has failed. It lists what
+the card serves: the modem (its address and its two ports, 8300 and 8301),
+Varanny itself (port 8273) and rig control (port 4532, Hamlib's network
+protocol), the callsign field, and the radios found, as the TCI tab draws
+them, with **Detect again**. The radio is chosen as for the TCI Server: the
+first one found, and a radio pinned on the TCI tab stays pinned. It cannot be
+chosen on the Varanny tab.
+
+**The callsign.** The modem identifies with it. Lower case is made capitals;
+what is stored is 3 to 7 letters and digits with at least one of each, and an
+optional `-SSID` of 1 to 15 (`AC8L`, `AC8L-7`), and never `N0CALL`. Anything
+else is refused and nothing is stored. Saving a new one restarts a running
+Varanny.
+
+**What the card does.** The modem and RadioMail reach the radio only through
+the card's own rig control. For every radio it lets go of the key after 60
+seconds; it unkeys the radio when the program that keyed it goes away; it
+refuses CW and CW-R and makes every other mode a client sets the radio's
+digital mode; and it refuses clients from outside the local, private,
+link-local and Tailscale addresses.
+
+- **The TX-500MP** is driven by the card's own driver, not Hamlib's: Hamlib's
+  TX-500MP entry cannot select DIG and could send the radio a CW mode.
+- **A radio driven through Hamlib (the QMX+)** has Hamlib's `rigctld` behind the
+  card's rig control, reachable from the card only. Its digital mode is
+  `HAMLIB_DIGU` in the radio's profile: RadioMail sets `PKTUSB`, in which the
+  QMX+ gave no decodable signal on the bench, and the card makes that the
+  QMX+'s own digital mode (Hamlib's `PKTLSB`). The QMX+ itself has not been
+  tried with XARA on the card yet [to be confirmed on the bench]. It stays in
+  its digital mode after a session.
+
+For every radio, the card tells rig control to receive (`T 0`) whenever the
+modem ends, for any reason, and returns the radio to receive at every stop
+and start of Varanny. So the radio is returned to receive when RadioMail goes
+away, when the Wi-Fi drops, when the modem or Varanny is stopped, and when the
+switch is turned off; XARA itself also lets go of the key after 30 seconds.
+
+On the bench, with the TX-500MP on a dummy load, the radio was back in receive
+after a stop in the middle of a call, after the client vanished, after XARA
+was killed while keyed, and after the whole of Varanny was killed (that one
+took about 3 seconds). The 60-second limit let go of the key after 60 seconds;
+XARA's own 30 seconds were not tried there [to be confirmed on the bench].
+
+A few things to know:
+
+- **Varanny, the modem and rig control have no password.** Anyone on the same
+  network can use the radio through them. Rig control refuses clients from
+  outside the local, private, link-local and Tailscale addresses; Varanny and
+  the modem listen on every address.
+- **Not through Tailscale.** RadioMail finds the modem by Bonjour, which does
+  not cross Tailscale, and Varanny cannot be told which address to listen on:
+  while Tailscale is in force its ports still answer on the Wi-Fi.
+- **HF only, one modem and one client at a time.** VARA FM is not offered. XARA's
+  own web page, KISS and digipeating are not set up.
+- **After giving the card another name, add it to RadioMail again** (Forget
+  This Device, then Add Device). RadioMail keeps the address it was told when
+  the device was added, `<card name>.local`, and does not find the card at the
+  old one.
+- **Two cards with Varanny on one network** need different names (the bridge
+  name on the Main page).
+- **RadioMail's Audio Input meter does not work** ("audio device '' not
+  found"). It is only a meter: connecting does not use it. XARA's own page
+  shows the levels and a waterfall while RadioMail is connected to the modem;
+  its address is on the Varanny tab.
+- **Dummy load first.** Use one the first time you connect. This has run with
+  RadioMail 2 on a Mac and an iPhone and a TX-500MP, on a dummy load and then
+  on the air (2026-12-21): RadioMail tuned the radio, a Winlink gateway
+  answered, an email sent from the iPhone reached its recipient, and the old
+  frequency was put back. Receiving a message over the air is still
+  [to be confirmed on the bench].
+- On the Digirig Zero hat, DIP switch 7 and the dummy load advice under
+  [TCI Server](#tci-server) apply.
+
 ## GPS and the time server
 
 The card can read a GPS and use it for three things: its own clock, the
@@ -824,6 +947,13 @@ not been tried.
 
 ## Status
 
+**1.4-beta1.** Adds [Varanny](#winlink-with-radiomail-varanny-and-xara): a switch on
+the Main page that makes the card a Winlink modem for RadioMail, with XARA as
+the modem. With a TX-500MP and RadioMail 2 on an iPhone it sent an email through
+a Winlink gateway on the air; a message received and the QMX+ are still
+[to be confirmed on the bench]. XARA is built with the card's patch for the
+QMX+'s transmit level.
+
 **1.3.2.** Fixes 1.3.1's check for a [Digirig Zero](#digirig-zero-hat)
 whose EEPROM is blank, as production hats come: 1.3.1 missed the hat on a
 freshly flashed card. Now it is found at boot, and the card restarts once
@@ -873,7 +1003,8 @@ installs the working tree on a card over SSH. See
 |---|---|
 | `web/` | The card's web pages: a small Flask app, plain files that are easy to change, with their tests |
 | `deploy/` | systemd units, the helpers behind the pages, radio model files, settings examples |
-| `tci/` | The TCI server: plain Python (the standard library only), with its tests |
+| `tci/` | The TCI server and Varanny's rig control: plain Python (the standard library only), with their tests |
+| `third_party/xara/` | The source archives of XARA, the modem Varanny starts, with their sums |
 | `install.sh` | The one-line installer for a running Raspberry Pi OS card |
 | `scripts/` | The card installer, the qFT8 installer, and the shell tests |
 | `image/` | The image builder (`docker-build.sh`, `build-image.sh`), the pinned stock image, and the card's first-boot step |
@@ -892,11 +1023,18 @@ so that the next sync keeps them.
 
 ## License
 
-Link705 is released under the [MIT License](LICENSE).
+Copyright © 2026 Sardar Azari. Licensed under the [MIT License](LICENSE).
 
-qFT8 is not included and is not covered by this license: it is © Luis
-Quesada Torres, all rights reserved, and is downloaded from its own releases
-by the card when you ask for it. Raspberry Pi OS and the Debian packages in
-the image are covered by their own licenses.
+### Third-Party Components
+
+The card's image and update file bundle **XARA** (`MIT`, with one patch;
+currently maintained by [NR5P](https://github.com/NR5P/xara)) and unmodified
+binaries of **Varanny** (`MIT`). The image also has the Linux
+**ES8328 driver** (`GPLv2`, with Digirig's patch) and Raspberry Pi OS with
+Debian's packages, among them **Hamlib** (`GPLv2+` / `LGPLv2.1+`). **qFT8**
+(© Luis Quesada Torres, all rights reserved) and **Tailscale**
+(`BSD 3-Clause`) are not included: the card downloads them when you ask for
+them. See [`THIRD-PARTY-LICENSES.txt`](deploy/licenses/THIRD-PARTY-LICENSES.txt)
+for license details and corresponding source code links.
 
 <p align="center"><br><b>73 de AC8L</b></p>

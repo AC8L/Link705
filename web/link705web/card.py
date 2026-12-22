@@ -31,6 +31,12 @@ class Result(NamedTuple):
     err: str
 
 
+class Refused(Result):
+    """A helper's exit 2: it refused what it was given and did nothing. Its
+    message (err) is one line for the page to show."""
+    __slots__ = ()
+
+
 TIMED_OUT = Result(False, "", "timed out")
 
 
@@ -68,7 +74,8 @@ class Card:
         """Run one helper. Result(False, "", "timed out") if it does not end in time.
         password: one line on standard input. lines: lines on standard input,
         each refused if it holds a line break of its own. ok_codes: the exit
-        codes that count as done (tci-detect's 3 is "no radio found")."""
+        codes that count as done (tci-detect's 3 is "no radio found"). An exit
+        2 that is not among them is Refused: the helper refused its input."""
         if password is not None and ("\n" in password or "\r" in password):
             return Result(False, "", "a password must be on one line")
         if lines is not None and any("\n" in v or "\r" in v for v in lines):
@@ -94,6 +101,8 @@ class Card:
         except subprocess.TimeoutExpired:
             threading.Thread(target=_reap, args=(proc,), daemon=True).start()
             return TIMED_OUT
+        if proc.returncode == 2 and 2 not in ok_codes:
+            return Refused(False, _decode(out), _decode(err))
         return Result(proc.returncode in ok_codes, _decode(out), _decode(err))
 
     def state(self, clear_failed: bool = False) -> dict:
@@ -112,9 +121,10 @@ class Card:
         return data
 
     def set_mode(self, mode: str) -> Result:
-        # set-mode tci stops a running TCI server and finds the radio itself.
+        # set-mode tci and set-mode varanny stop what is running and find the
+        # radio themselves.
         return self._run("set-mode", mode,
-                         timeout=self.DETECT_TIMEOUT if mode == "tci" else None)
+                         timeout=self.DETECT_TIMEOUT if mode in ("tci", "varanny") else None)
 
     def bridge_password(self, action: str, password: str | None = None) -> Result:
         return self._run("bridge-password", action, password=password,
@@ -194,6 +204,12 @@ class Card:
         """Detect again. Exit 3 (no radio found) is not a failure: TCI is
         left on, waiting."""
         return self._run("tci-detect", "--again", timeout=self.DETECT_TIMEOUT, ok_codes=(0, 3))
+
+    def varanny_save_call(self, call: str) -> Result:
+        """Varanny's callsign, one argument ("" clears it). The page checks it
+        first; the helper checks it again, stores it in capitals and exits 2
+        (Refused) for what is not a callsign."""
+        return self._run("varanny-save", "call", call)
 
     def find_ports(self) -> Result:
         return self._run("find-ports")

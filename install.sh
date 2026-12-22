@@ -11,7 +11,8 @@
 # Everything comes from the git repository: run from a clone, that clone;
 # otherwise a fresh clone of main (LINK705_REF=<branch or tag> picks another).
 # The Go programs (link705d, benchprobe, capdump) are built here from that
-# source. If Go is missing or older than go.mod asks for, the newest Go from
+# source; Varanny and XARA are not (the image and the update file bring
+# them), so Varanny stays off on a card set up only with this script. If Go is missing or older than go.mod asks for, the newest Go from
 # go.dev is put in /usr/local/go first, checked against the SHA-256 go.dev
 # gives for it. The first build takes a few minutes on a Pi Zero 2 W; Go's
 # caches are kept in /var/cache/link705-build, so later runs are quicker.
@@ -145,6 +146,14 @@ bash "$src/scripts/stage-card.sh" "$src" "$stage" "$work/bin" || die "could not 
 say "installing Link705 $(tr -d '[:space:]' < "$stage/VERSION")"
 bash "$stage/scripts/install-card.sh"
 echo
+# Varanny's programs, xara and varanny, are not built here (XARA is a Rust
+# build too heavy for a Pi Zero 2 W): install-card.sh installs the rest and
+# keeps those already on the card.
+if [ -x /usr/local/bin/varanny ] && [ -x /usr/local/bin/xara ]; then
+  echo "Varanny and XARA are not built by this script: the ones already on this card were kept (the image brings newer ones, and so does the Update tab at the next release)."
+else
+  echo "Varanny and XARA are not built by this script, so Varanny stays off on this card: the image brings them, and so does the Update tab at the next release."
+fi
 if [ "$held" = yes ]; then
   echo "Done. The card goes back to read-only as this installer ends."
 else

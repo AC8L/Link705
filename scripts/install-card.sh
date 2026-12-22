@@ -3,8 +3,9 @@
 #
 # Turns a stock Raspberry Pi OS Lite (64-bit) card into a Link-705 card, or
 # brings one up to date. Run as root (sudo) from the directory that
-# "make card-install" fills: bin/ (link705d, benchprobe), deploy/,
-# web/link705web/ and scripts/. Safe to run again: the settings, the saved
+# "make card-install" fills: bin/ (link705d, benchprobe, and Varanny's xara
+# and varanny, which install.sh's stage lacks), deploy/, web/link705web/ and
+# scripts/. Safe to run again: the settings, the saved
 # networks, the card's own network as its owner saved it, the chosen mode,
 # qFT8 and the bridge's password are all kept. A card that is on a saved
 # Wi-Fi network during the run, and has no setting of the Wi-Fi page's switch
@@ -69,7 +70,7 @@ SOUND_USER_UNITS="pipewire.socket pipewire-pulse.socket wireplumber.service pipe
 AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 
 # The units the files part installs, and the ones the system part enables.
-# No mode (qft8-bridge, link705d, link705-tci) is enabled or disabled here: a new card
+# No mode (qft8-bridge, link705d, link705-tci, link705-varanny) is enabled or disabled here: a new card
 # starts in standby, and a card with a mode chosen keeps it. The qFT8
 # download (link705-qft8-fetch) and removal (link705-qft8-remove) are
 # installed but not enabled: the buttons on the qFT8 page start them, and the
@@ -92,7 +93,7 @@ AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 # finishes an update that was cut short, and does nothing otherwise.
 # link705-hat-boot is enabled: at boot it finds a Digirig Zero hat whose
 # EEPROM is blank and puts Digirig's overlay line in config.txt (hat-boot).
-UNITS="qft8-bridge link705d link705-tci link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot link705-gpsd link705-gps-i2c@ link705-gps-hotplug@"
+UNITS="qft8-bridge link705d link705-tci link705-varanny link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot link705-gpsd link705-gps-i2c@ link705-gps-hotplug@"
 OLD_UNITS="link705-tailscale-remove"
 ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults link705-update-resume link705-hat-boot"
 
@@ -145,9 +146,18 @@ run=${LINK705_RUN:-$R/run/link705}
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/helpers/hat-lib.sh deploy/digirig-zero-mixer-off.conf deploy/helpers/tailscale.sh deploy/helpers/tailscale-bind.sh deploy/helpers/tailscale-watch.sh deploy/tailscale.version deploy/tailscale.sha256 deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
   tci/link705tci/__main__.py deploy/link705-tci.service deploy/tci.env.example \
+  deploy/link705-varanny.service deploy/varanny.env.example deploy/varanny-asound.conf deploy/licenses/xara-LICENSE deploy/licenses/varanny-LICENSE deploy/licenses/THIRD-PARTY-LICENSES.txt \
   scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing: run this from the directory make card-install fills"
 done
+# Varanny's two programs come together or not at all. make card-install, the
+# image and the update file bring both; install.sh builds neither (see
+# files_part). One without the other is a broken stage.
+if [ -f "$src/bin/xara" ] && [ ! -f "$src/bin/varanny" ]; then
+  die "$src/bin/varanny is missing, but bin/xara is there: Varanny needs both; run this from the directory make card-install fills"
+elif [ ! -f "$src/bin/xara" ] && [ -f "$src/bin/varanny" ]; then
+  die "$src/bin/xara is missing, but bin/varanny is there: Varanny needs both; run this from the directory make card-install fills"
+fi
 
 lib="$R/usr/local/lib/link705"
 share="$R/usr/local/share/link705"
@@ -155,6 +165,7 @@ web="$R/opt/link705/web"
 settings="$R/etc/link705/qft8-bridge.env"
 config="$R/etc/link705/config.json"
 tci_env="$R/etc/link705/tci.env"
+varanny_env="$R/etc/link705/varanny.env"
 sudo_rule="$R/etc/sudoers.d/link705-web"
 # The rule waits under a name sudo ignores (it holds a dot) until visudo has
 # passed it: a file in /etc/sudoers.d that sudo cannot read breaks sudo for
@@ -273,6 +284,12 @@ files_part() {
   local f b name
 
   for f in "$src"/bin/*; do put "$f" "$R/usr/local/bin/$(basename "$f")" 755; done
+  # Without Varanny's programs (a stage made by install.sh, which builds only
+  # the Go programs) everything else is installed, and the varanny and xara
+  # already on the card, if any, are left as they are. A card without them
+  # has Varanny off: its precheck refuses a start and the pages grey the
+  # switch.
+  [ -f "$src/bin/xara" ] || echo "Varanny's programs (varanny and xara) are not in this install: Varanny stays off on a card that does not have them already."
 
   # Every helper, so one added later needs no change here.
   dir "$lib" 755
@@ -298,11 +315,17 @@ files_part() {
   dir "$share" 755
   dir "$share/radios" 755
   for f in "$src"/deploy/radios/*; do put "$f" "$share/radios/$(basename "$f")" 644; done
-  # The three settings examples stay on the card as the factory copies, which
-  # factory-reset puts back.
-  for name in qft8.sha256 qft8.version tailscale.sha256 tailscale.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json tci.env.example; do
+  # The settings examples (the bridge's, config.json's, TCI's and Varanny's)
+  # stay on the card as the factory copies, which factory-reset puts back;
+  # with them the pinned versions and checksums, the read-only lists and
+  # Varanny's ALSA file.
+  for name in qft8.sha256 qft8.version tailscale.sha256 tailscale.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json tci.env.example varanny.env.example varanny-asound.conf; do
     put "$src/deploy/$name" "$share/$name" 644
   done
+  # The licences of XARA and Varanny, and of the libraries built into the
+  # card's programs, which travel with them.
+  dir "$share/licenses" 755
+  for name in xara-LICENSE varanny-LICENSE THIRD-PARTY-LICENSES.txt; do put "$src/deploy/licenses/$name" "$share/licenses/$name" 644; done
   # The card's version is not written here: it is the run's very last action
   # (see the end of this file).
 
@@ -388,6 +411,14 @@ files_part() {
   else
     install -m 644 "$src/deploy/tci.env.example" "$tci_env"
     echo "made $tci_env from the example"
+  fi
+  # Varanny's settings: made once (no callsign), then kept. A card that
+  # updates from before Varanny gets the file here, with Varanny off.
+  if [ -e "$varanny_env" ]; then
+    echo "kept $varanny_env"
+  else
+    install -m 644 "$src/deploy/varanny.env.example" "$varanny_env"
+    echo "made $varanny_env from the example"
   fi
 
   # The GPS port of an earlier version (config.json's gps_device, the old
@@ -684,8 +715,8 @@ system_part() {
   chown root:root "$R/usr/local/sbin/remount" "$sudo_rule" "$tmpfiles"
   for u in $UNITS; do chown root:root "$R/etc/systemd/system/$u.service"; done
   chown root:root "$udev_rule" "$gps_udev_rule" "$gpsd_udev_override"
-  chown root:root "$R/etc/link705" "$settings" "$tci_env"
-  chmod 644 "$tci_env"
+  chown root:root "$R/etc/link705" "$settings" "$tci_env" "$varanny_env"
+  chmod 644 "$tci_env" "$varanny_env"
   [ -L "$sound_saved" ] || [ ! -f "$sound_saved" ] || chown root:root "$sound_saved"
   chmod 644 "$settings"
   chown root:link705 "$config"
@@ -859,6 +890,7 @@ live_part() {
   live_step systemctl try-restart qft8-bridge
   live_step systemctl try-restart link705d
   live_step systemctl try-restart link705-tci
+  live_step systemctl try-restart link705-varanny
   # The card answers at <bridge name>.local now, without a reboot: the unit
   # runs mdns-name, which tells avahi the name. Never fatal.
   systemctl restart link705-mdns-name.service ||

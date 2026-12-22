@@ -7,9 +7,9 @@ After=network-online.target
 # first. A card without Tailscale has no such unit running, and nothing
 # changes for it.
 After=link705-tailscaled.service
-# The bridge, the IC-705 emulator and the TCI server never hold the radio
-# together: starting any one of them stops the others.
-Conflicts=link705d.service link705-tci.service
+# The bridge, the IC-705 emulator, the TCI server and Varanny never hold the
+# radio together: starting any one of them stops the others.
+Conflicts=link705d.service link705-tci.service link705-varanny.service
 
 [Service]
 User=qft8

@@ -20,6 +20,7 @@
   <a href="/wifi"{% if tab == "wifi" %} class="on" aria-current="page"{% endif %}>Wi-Fi</a>
   <a href="/sound"{% if tab == "sound" %} class="on" aria-current="page"{% endif %}>Sound</a>
   {% if tci_tab or tab == "tci" %}<a href="/tci"{% if tab == "tci" %} class="on" aria-current="page"{% endif %}>TCI</a>{% endif %}
+  {% if varanny_tab or tab == "varanny" %}<a href="/varanny"{% if tab == "varanny" %} class="on" aria-current="page"{% endif %}>Varanny</a>{% endif %}
   {% if emulator_ready %}<a href="/initialize"{% if tab == "initialize" %} class="on" aria-current="page"{% endif %}>Initialize</a>{% endif %}
   {% if tailscale_on %}<a href="/tailscale"{% if tab == "tailscale" %} class="on" aria-current="page"{% endif %}>Tailscale</a>{% endif %}
   {% if gps_on %}<a href="/gps"{% if tab == "gps" %} class="on" aria-current="page"{% endif %}>GPS</a>{% endif %}

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block content %}
+{% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
+
+<div class="box first">
+  <h2>Varanny</h2>
+  {% if v.serving %}
+  <div class="kv"><span>Serving</span><span>{{ v.name }} · {{ v.place }}{% if v.how %} · {{ v.how }}{% endif %}</span></div>
+  {% else %}
+  <div class="kv"><span>Serving</span><span>no radio found</span></div>
+  {% endif %}
+  {# Without a name for the card (none known) the rows give the ports only. #}
+  {% if v.host %}
+  <div class="kv"><span>Modem in RadioMail</span><span>{{ v.modem }} · {{ v.host }}, ports {{ v.vara_port }} and {{ v.data_port }}</span></div>
+  <div class="kv"><span>Varanny</span><span>{{ v.host }}:{{ v.port }}</span></div>
+  <div class="kv"><span>Rig control</span><span>{{ v.host }}:{{ v.rig_port }} · Hamlib</span></div>
+  <div class="kv"><span>XARA's page</span><span><a href="http://{{ v.host }}:{{ v.ui_port }}/" target="_blank" rel="noopener">http://{{ v.host }}:{{ v.ui_port }}/</a></span></div>
+  {% else %}
+  <div class="kv"><span>Modem in RadioMail</span><span>{{ v.modem }} · ports {{ v.vara_port }} and {{ v.data_port }}</span></div>
+  <div class="kv"><span>Varanny</span><span>port {{ v.port }}</span></div>
+  <div class="kv"><span>Rig control</span><span>port {{ v.rig_port }} · Hamlib</span></div>
+  <div class="kv"><span>XARA's page</span><span>port {{ v.ui_port }}</span></div>
+  {% endif %}
+  <p class="note">XARA's page opens only while RadioMail is connected to the modem. It shows the waterfall, the levels and the call, and changes nothing.</p>
+</div>
+
+<form method="post" action="/varanny/call" class="box">
+  <div class="row">
+    <label class="field">Callsign
+      <input type="text" name="call" maxlength="10" value="{{ call }}"
+        autocapitalize="characters" autocomplete="off" spellcheck="false">
+    </label>
+    <button class="btn small plain">Save</button>
+  </div>
+  <p class="note">The modem identifies with this callsign. Varanny starts once a callsign is saved.</p>
+</form>
+
+<div class="box">
+  <h2>Detected radios</h2>
+  {% if v.found %}
+  <table class="levels">
+    <tr><th>Radio</th><th>Port</th><th>How</th></tr>
+    {% for e in v.found %}
+    <tr>
+      <td>{{ e.name }}</td>
+      <td>{{ e.port }}</td>
+      <td>{{ e.how }}{% if e.detail %} · {{ e.detail }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% elif v.found_at %}
+  <p class="hint">Nothing was found.</p>
+  {% else %}
+  <p class="hint">Nothing was found yet: press Detect again.</p>
+  {% endif %}
+  {% for n in v.notes %}<p class="note">{{ n }}</p>{% endfor %}
+</div>
+
+<form method="post" action="/varanny/detect" class="box">
+  <div><button class="btn">Detect again</button></div>
+  <p class="note">Asks every radio port which radio is on it. RadioMail is cut off for a few seconds. Opening a port can key a radio for a moment: use a dummy load the first time.</p>
+</form>
+
+<p class="note">Varanny, the modem and rig control have no password: anyone on the same network can use the radio through them. The radio is chosen as for the TCI Server; a radio pinned on the TCI tab stays pinned.</p>
+{% endblock %}

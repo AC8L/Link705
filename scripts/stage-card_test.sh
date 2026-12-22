@@ -15,7 +15,7 @@ ok() { echo "ok - $1"; }
 [ -f "$script" ] || fail "scripts/stage-card.sh is missing"
 
 mkdir -p "$tmp/bin"
-for p in link705d benchprobe capdump; do printf '#!/bin/sh\n' > "$tmp/bin/$p"; done
+for p in link705d benchprobe capdump xara varanny; do printf '#!/bin/sh\n' > "$tmp/bin/$p"; done
 
 bash "$script" "$repo" "$tmp/stage" "$tmp/bin"; rc=$?
 [ "$rc" -eq 0 ] || fail "staging exited $rc, not 0"

@@ -154,15 +154,17 @@ def test_unknown_mode_is_refused(client, card):
 
 OLD_NOTE = ("Only one holds the radio: switching one on switches the others off. All off = standby. "
             "The choice is kept across reboots.")
-NEW_NOTE = ("Only one holds the radio: switching the bridge or TCI on switches the other off. "
-            "Both off = standby. The choice is kept across reboots.")
+NEW_NOTE = ("Only one holds the radio: switching the bridge, TCI or Varanny on switches the others off. "
+            "All off = standby. The choice is kept across reboots.")
 
 
 def test_the_emulator_is_hidden_until_it_is_built(card, make_client):
     client = make_client()
     text = page(client.get("/"))
     assert 'id="emulator"' not in text
-    assert "IC-705 Emulator" not in text and "RadioMail" not in text
+    # The emulator's hint; Varanny's row has its own ("for RadioMail and other
+    # Winlink programs").
+    assert "IC-705 Emulator" not in text and '<div class="hint">for RadioMail</div>' not in text
     assert NEW_NOTE in text and OLD_NOTE not in text
     r = client.post("/mode", data={"mode": "emulator"})
     assert r.status_code == 400

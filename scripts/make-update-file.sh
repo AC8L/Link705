@@ -10,6 +10,7 @@
 #   raspios=YYYY-MM-DD                   (these two lines are those of FILE,
 #   kernels=<names of /lib/modules/*>     the base OS the file was made for)
 # FILE is the image's /usr/local/share/link705/base-os. It must have both lines.
+# The stage must hold bin/xara and bin/varanny.
 # Prints the file's path. Used by image/build-image.sh and, for the bench,
 # make update-file.
 # Exit 0 done, 1 failed, 2 refused arguments (nothing written).
@@ -34,6 +35,12 @@ done
 [ -n "$stage" ] && [ -n "$base_os" ] && [ -n "$commit" ] && [ -n "$out" ] && [ -n "$name" ] || usage
 
 [ -f "$stage/VERSION" ] || refuse "$stage/VERSION is missing: $stage is not a staged directory"
+# A release carries Varanny's programs (make build puts them in
+# bin/linux-arm64); install-card.sh would install a stage without them, and
+# the cards that update from it would have no Varanny.
+for prog in xara varanny; do
+  [ -f "$stage/bin/$prog" ] || refuse "$stage/bin/$prog is missing: a release carries Varanny's programs (run make build first)"
+done
 [ -f "$base_os" ] || refuse "$base_os is not a file"
 # "unknown" is what build-image.sh has when the checkout is not a git one.
 [[ "$commit" =~ ^[0-9a-f]{7,40}$ || "$commit" = unknown ]] || refuse "--commit is not 7 to 40 lower-case hexadecimal digits: $commit"

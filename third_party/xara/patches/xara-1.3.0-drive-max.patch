@@ -1,0 +1,125 @@
+XARA 1.3.0: optional --drive-max-db M (0-12 dB, default 0).
+
+XARA caps TX drive at 0 dB and, even there, keeps the signal 6-12 dB under
+full scale (PAPR backoff). Radios like the QRP Labs QMX+ need a louder signal
+to reach full power. With --drive-max-db M, --drive-db (and the web UI
+drive control) may go up to M; above 0 the loudest peaks clip at full scale.
+Without the option nothing changes (all of XARA's tests pass).
+Applied by bootstrap.sh with: patch -p1 (from the directory holding xara/).
+
+diff -ruN -x vendor -x target -x .cargo -x Cargo.lock a/xara/README.md b/xara/README.md
+--- a/xara/README.md	2026-11-19 00:38:18
++++ b/xara/README.md	2026-12-09 19:19:33
+@@ -99,6 +99,8 @@
+ 
+     --radio                 enable radio mode
+     --drive-db D            TX drive (<= 0 dB, default -5)
++    --drive-max-db M        allow drive up to M dB (0-12, default 0) for radios
++                            needing more audio; above 0 peaks are clipped
+     --ptt [see section]     PTT has a lot of options
+ 
+     --ui-port N             serve web UI on port N (default off)
+diff -ruN -x vendor -x target -x .cargo -x Cargo.lock a/xara/crates/xara/src/main.rs b/xara/crates/xara/src/main.rs
+--- a/xara/crates/xara/src/main.rs	2026-11-19 00:38:18
++++ b/xara/crates/xara/src/main.rs	2026-12-09 19:19:41
+@@ -33,6 +33,9 @@
+     sections: &["minimum config", "options", "PTT settings"],
+ };
+ 
++/// Ceiling for --drive-max-db. Above 0 dB the loudest parts of the signal
++/// are clipped at full scale (distortion), so this stays modest.
++const DRIVE_MAX_LIMIT_DB: f64 = 12.0;
+ const SECOND_SIGNAL_GRACE: Duration = Duration::from_secs(2);
+ const EXIT_RESTART_FAILED: u8 = 75;
+ const TOKEN_ENV: &str = "XARA_UI_TOKEN";
+@@ -52,6 +55,7 @@
+     persistence: f64,
+     addr: String,
+     drive_db: f64,
++    drive_max_db: f64,
+     quiet: bool,
+     ui: UiArgs,
+     ui_control: bool,
+@@ -92,6 +96,7 @@
+         persistence: xara_arq::hf::broadcast::DEFAULT_PERSISTENCE,
+         addr: xara::DEFAULT_ADDR.into(),
+         drive_db: DEFAULT_DRIVE_DB,
++        drive_max_db: 0.0,
+         quiet: false,
+         ui: UiArgs::default(),
+         ui_control: false,
+@@ -150,6 +155,7 @@
+         "--persistence" => a.persistence = finite(k, &v()?)?.clamp(0.0, 1.0),
+         "--addr" => a.addr = v()?,
+         "--drive-db" => a.drive_db = finite(k, &v()?)?,
++        "--drive-max-db" => a.drive_max_db = finite(k, &v()?)?,
+         "--quiet" => a.quiet = true,
+         "--ui-control" => a.ui_control = true,
+         "--ui-token" => {
+@@ -237,9 +243,16 @@
+     if !a.digi.is_empty() && a.fm.is_none() {
+         return Err("--digi needs --fm".into());
+     }
+-    if a.drive_db > 0.0 {
+-        return Err("--drive-db must be <= 0".into());
++    if !(0.0..=DRIVE_MAX_LIMIT_DB).contains(&a.drive_max_db) {
++        return Err(format!("--drive-max-db must be 0..{DRIVE_MAX_LIMIT_DB}"));
+     }
++    if a.drive_db > a.drive_max_db {
++        return Err(if a.drive_max_db == 0.0 {
++            "--drive-db must be <= 0".into()
++        } else {
++            format!("--drive-db must be <= {} (--drive-max-db)", a.drive_max_db)
++        });
++    }
+     if a.tx_buffer_ms.is_some_and(|n| !(ratematch::MIN_MS..=ratematch::MAX_MS).contains(&n)) {
+         return Err(format!("--tx-buffer-ms must be {}..{}", ratematch::MIN_MS, ratematch::MAX_MS));
+     }
+@@ -490,7 +503,13 @@
+     let tx = TxPath::new(audio::samples(a.timing.lead), tx_buffer(a), io.path()?);
+     let b = tx.budget();
+     say!("audio: {b}");
+-    let opts = Options { drive_db: a.drive_db, tx_latency: b.total(), rx_lag: b.lag(), ptt_tail: tail_samples(a) };
++    let opts = Options {
++        drive_db: a.drive_db,
++        drive_max_db: a.drive_max_db,
++        tx_latency: b.total(),
++        rx_lag: b.lag(),
++        ptt_tail: tail_samples(a),
++    };
+     let host = Host::bind(&a.addr, a.port)?;
+     let mode = match a.fm {
+         Some(bw) => format!("FM {bw:?}"),
+diff -ruN -x vendor -x target -x .cargo -x Cargo.lock a/xara/crates/xara/src/station/mod.rs b/xara/crates/xara/src/station/mod.rs
+--- a/xara/crates/xara/src/station/mod.rs	2026-11-19 00:38:18
++++ b/xara/crates/xara/src/station/mod.rs	2026-12-09 19:19:33
+@@ -22,6 +22,8 @@
+ #[derive(Clone, Debug)]
+ pub struct Options {
+     pub drive_db: f64,
++    /// Highest drive allowed (0 unless raised with --drive-max-db).
++    pub drive_max_db: f64,
+     pub tx_latency: Time,
+     pub rx_lag: Time,
+     pub ptt_tail: Time,
+@@ -29,7 +31,7 @@
+ 
+ impl Default for Options {
+     fn default() -> Self {
+-        Self { drive_db: DEFAULT_DRIVE_DB, tx_latency: 0, rx_lag: 0, ptt_tail: 0 }
++        Self { drive_db: DEFAULT_DRIVE_DB, drive_max_db: 0.0, tx_latency: 0, rx_lag: 0, ptt_tail: 0 }
+     }
+ }
+ 
+diff -ruN -x vendor -x target -x .cargo -x Cargo.lock a/xara/crates/xara/src/tnc.rs b/xara/crates/xara/src/tnc.rs
+--- a/xara/crates/xara/src/tnc.rs	2026-11-19 00:38:18
++++ b/xara/crates/xara/src/tnc.rs	2026-12-09 19:19:33
+@@ -215,7 +215,7 @@
+     }
+ 
+     fn set_drive(&mut self, db: f64) -> f64 {
+-        let db = db.clamp(DRIVE_MIN_DB, 0.0).round_ties_even();
++        let db = db.clamp(DRIVE_MIN_DB, self.station.options().drive_max_db).round_ties_even();
+         self.station.set_drive(db);
+         db
+     }

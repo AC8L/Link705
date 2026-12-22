@@ -23,6 +23,8 @@ src="$tmp/src"
 mkdir -p "$src/bin" "$src/scripts" "$src/web"
 printf 'link705d stand-in\n' > "$src/bin/link705d"
 printf 'benchprobe stand-in\n' > "$src/bin/benchprobe"
+printf 'xara stand-in\n' > "$src/bin/xara"
+printf 'varanny stand-in\n' > "$src/bin/varanny"
 cp -R "$repo/deploy" "$src/deploy"
 cp -R "$repo/web/link705web" "$src/web/link705web"
 mkdir -p "$src/tci" && cp -R "$repo/tci/link705tci" "$src/tci/link705tci" && rm -rf "$src/tci/link705tci/__pycache__"
@@ -37,7 +39,7 @@ fake() { printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n%s\n' "$1" "$tmp" "${2:-
 # Units listed (one per line) in $tmp/units-absent do not exist: cat, disable,
 # stop and restart of them fail (1, 1, 5, 5); stop fails for units listed in
 # $tmp/stop-fails.
-fake systemctl '[ "$1" = is-active ] && { case "$2" in link705-update*) cat '"$tmp"'/update-active 2>/dev/null || echo inactive ;; *) cat '"$tmp"'/active 2>/dev/null || echo inactive ;; esac; }
+fake systemctl '[ "$1" = is-active ] && { case "$2" in link705-update*) cat '"$tmp"'/update-active 2>/dev/null || echo inactive ;; link705-varanny*) cat '"$tmp"'/varanny-active 2>/dev/null || echo inactive ;; *) cat '"$tmp"'/active 2>/dev/null || echo inactive ;; esac; }
 case "$1" in cat|disable|stop|restart) [ -e '"$tmp"'/units-absent ] && grep -q -x -F "$2" '"$tmp"'/units-absent && exit 5 ;; esac
 [ "$1" = stop ] && [ -e '"$tmp"'/stop-fails ] && grep -q -x -F "$2" '"$tmp"'/stop-fails && exit 1
 exit 0'
@@ -235,6 +237,8 @@ dirty() {
   printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/serial/by-id/usb-x\n' >> "$root/etc/link705/qft8-bridge.env"
   echo '{"cat_device": "/dev/serial/by-id/usb-x"}' > "$root/etc/link705/config.json"; chmod 600 "$root/etc/link705/config.json"
   printf 'TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\n' >> "$root/etc/link705/tci.env"
+  printf 'VARANNY_CALL=AC8L\nXARA_HF_BANDWIDTH=500\n' >> "$root/etc/link705/varanny.env"
+  mkdir -p "$root/etc/link705/xara/keying-hf"; echo table > "$root/etc/link705/xara/keying-hf/own-table"; echo top > "$root/etc/link705/xara/note"
   echo 'state.Device {}' > "$root/var/lib/alsa/asound.state"
   echo Device > "$root/etc/link705/sound-saved"
   echo client > "$root/etc/link705/wifi-mode"
@@ -315,7 +319,7 @@ first_boot_files() { grep -v -E '^\./var/lib/cloud/(instances/[^/]+|data)/.* [0-
 reset_run() {
   /bin/rm -rf "$tmp/run" "$tmp/fetch-busy" "$tmp/radio-busy" "$tmp/ro-fails" "$tmp/setmode-fails" "$tmp/setmode-keeps-bridge" \
     "$tmp/boot-opts" "$tmp/boot-rw-fails" "$tmp/rm-fails" "$tmp/radio-busy-later" "$tmp/radio-n" "$tmp/stray" "$tmp/stray-survives-term" "$tmp/stray-survives-kill" \
-    "$tmp/update-active" "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/units-absent" "$tmp/stop-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
+    "$tmp/update-active" "$tmp/varanny-active" "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/units-absent" "$tmp/stop-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; echo active > "$tmp/active"
 }
 # update_run_files: what an update leaves in the run directory (made after reset_run, which empties it).
@@ -367,7 +371,7 @@ missing=$(LC_ALL=C comm -23 "$tmp/fresh-reset" "$tmp/after" | tr '\n' '|')
 ok "a used card after the reset is, file by file (contents, modes, links), the card a fresh install makes on the same system, but for the new machine id and cloud-init's files of the first boot (their directories kept); qFT8's home is the skeleton's files again and /opt/qft8 is gone; the wired netplan file, the keys, and everything beside the places emptied are kept"
 
 links_wiped reset
-for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env; do
+for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env; do
   ls "$root/etc/link705" | grep -q -E "^$(printf '%s' "$n" | sed 's/\./\\./g')\.[A-Za-z0-9]{6}\$" && fail "reset: a leftover of $n is left: $(ls "$root/etc/link705")"
 done
 ok "every file that held a secret (the bridge passwords and their leftover, every file of qFT8's own directory at any depth, the saved networks with their ~ copy and leftover, the netplan files with wifis:, Imager's seed, every file of cloud-init's first boot) was overwritten in place before it was removed: a second name made beforehand holds only zeros"
@@ -377,6 +381,11 @@ cmp -s "$root/etc/link705/config.json" "$repo/deploy/config.example.json" || fai
 [ -e "$root/var/lib/link705/tci-found.json" ] && fail "reset: the found radios (tci-found.json) are left"
 [ -e "$root/var/lib/link705/keep" ] || fail "reset: the other files of /var/lib/link705 were not kept"
 cmp -s "$root/etc/link705/tci.env" "$repo/deploy/tci.env.example" || fail "reset: the TCI settings are not the shipped example"
+cmp -s "$root/etc/link705/varanny.env" "$repo/deploy/varanny.env.example" || fail "reset: the Varanny settings are not the shipped example"
+grep -q AC8L "$root/etc/link705/varanny.env" && fail "reset: the callsign is left in varanny.env"
+[ "$(mode "$root/etc/link705/varanny.env")" = 644 ] || fail "reset: varanny.env mode $(mode "$root/etc/link705/varanny.env")"
+grep -q -E "^chown root:root $root/etc/link705/varanny\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: varanny.env was not given to root:root: $(grep '^chown' "$tmp/calls")"
+[ -e "$root/etc/link705/xara" ] && fail "reset: /etc/link705/xara is left: $(ls -R "$root/etc/link705/xara")"
 [ "$(mode "$root/etc/link705/tci.env")" = 644 ] || fail "reset: tci.env mode $(mode "$root/etc/link705/tci.env")"
 grep -q -E "^chown root:root $root/etc/link705/tci\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: tci.env was not given to root:root: $(grep '^chown' "$tmp/calls")"
 [ "$(mode "$root/etc/link705/qft8-bridge.env")" = 644 ] && [ "$(mode "$root/etc/link705/config.json")" = 640 ] || fail "reset: settings modes $(mode "$root/etc/link705/qft8-bridge.env") $(mode "$root/etc/link705/config.json")"
@@ -384,7 +393,7 @@ grep -q -E "^chown root:root $root/etc/link705/qft8-bridge\.env\.[A-Za-z0-9]+\$"
 grep -q -E "^chown root:link705 $root/etc/link705/config\.json\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: config.json was not given to root:link705: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:root $root/etc/link705/sound-saved\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: sound-saved was not given to root:root: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:root $root/etc/machine-id\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: the machine id was not given to root:root: $(grep '^chown' "$tmp/calls")"
-[ "$(grep -c '^chown ' "$tmp/calls")" = 5 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
+[ "$(grep -c '^chown ' "$tmp/calls")" = 6 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
 grep -q -x 'ssid=76;105;110;107;45;55;48;53;' "$ap" && grep -q -x 'psk=abcdefgh' "$ap" || fail "reset: the card's own network is not Link-705 with abcdefgh: $(cat "$ap")"
 [ "$(cat "$netplan/$wired")" = "$(cat "$tmp/fresh-root/etc/netplan/$wired")" ] || fail "reset: the wired network changed"
 outside_kept reset
@@ -936,6 +945,14 @@ for what in "set-mode fails:setmode-fails" "the bridge still runs:setmode-keeps-
   untouched "${what%%:*}"
 done
 ok "when the bridge cannot be stopped (set-mode fails, or it still runs): exit 1, nothing removed, no restart"
+
+fresh_card; dirty; reset_run; listing "$root" > "$tmp/before"; echo active > "$tmp/varanny-active"
+run RESET
+[ "$rc" -eq 1 ] || fail "varanny running: exit $rc"
+grep -q -x 'set-mode standby' "$tmp/calls" || fail "varanny running: set-mode not run"
+grep -q 'Varanny is still running; nothing was removed' "$tmp/err" || fail "varanny running: not said: $(cat "$tmp/err")"
+untouched "varanny running"
+ok "when link705-varanny still runs after standby: exit 1, said, nothing removed, no restart"
 
 fresh_card; dirty; reset_run; update_run_files; listing "$root" > "$tmp/before"; listing "$tmp/run" > "$tmp/run-before"; echo active > "$tmp/update-active"
 run RESET

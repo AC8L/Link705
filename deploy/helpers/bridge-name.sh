@@ -21,7 +21,8 @@
 # was, the key's line replaced where it stands (added at the end, after a
 # line break if the file has none, when there is none); the card closed; then
 # a running bridge is restarted through its unit, whose stop step returns the
-# radio to receive, and one that is off stays off. Before that, mdns-name
+# radio to receive, and one that is off stays off; so is a running Varanny,
+# whose modem goes by the card's name ("<name> HF"). Before that, mdns-name
 # tells avahi the new name, so the card answers at <name>.local (a failure
 # is said and changes nothing else), and tailscale set-name gives Tailscale
 # the same name as its device name (it says its own failures, and they are
@@ -135,5 +136,8 @@ card_close || { echo "bridge-name: the card could not be made read-only again" >
 # Once the card is closed: the bridge, if it runs, starts again under the new
 # name. try-restart leaves a stopped bridge stopped.
 systemctl try-restart qft8-bridge || { echo "bridge-name: the name is saved, but the bridge could not be restarted" >&2; exit 1; }
+# Varanny's modem is "<the card's name> HF": a running Varanny starts again
+# to advertise the new name. A stopped one stays stopped.
+systemctl try-restart link705-varanny || { echo "bridge-name: the name is saved, but Varanny could not be restarted" >&2; exit 1; }
 echo changed
 exit 0

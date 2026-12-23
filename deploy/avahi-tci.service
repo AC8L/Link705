@@ -1,0 +1,12 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- Announces the card's TCI server while TCI is switched on (set-mode tci).
+     tci-announce copies this file to /etc/avahi/services/link705-tci.service
+     with the port line changed to TCI_PORT of /etc/link705/tci.env. -->
+<service-group>
+  <name replace-wildcards="yes">Link705 on %h</name>
+  <service>
+    <type>_tci._tcp</type>
+    <port>40001</port>
+  </service>
+</service-group>

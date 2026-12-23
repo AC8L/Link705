@@ -1,4 +1,6 @@
 """The program's settings, from the environment the unit gives it."""
+import subprocess
+
 import pytest
 
 from link705tci import main
@@ -65,3 +67,47 @@ def test_config_channel_default_mono_and_rejects_other():
     assert main.config(env(TCI_AUDIO_CHANNEL="right")).channel == "right"
     with pytest.raises(main.ConfigError):
         main.config(env(TCI_AUDIO_CHANNEL="both"))
+
+
+# The name clients are told
+
+@pytest.mark.parametrize("answer,want", [
+    ('s "tx500mp"\n', "link705-tx500mp"),
+    ('s "TX500MP"\n', "link705-tx500mp"),
+    ('s "qmx-p"\n', "link705-qmx-p"),
+    ('s "link705"\n', "link705"),
+    ('s "Link705"\n', "link705"),
+    ('s "link705-2"\n', "link705-link705-2"),   # avahi's own name for a second card called link705
+    ('', "link705"),
+    ('s "a b"\n', "link705"),
+    ('s "x;trx:0,true"\n', "link705"),
+])
+def test_clients_are_told_link705_and_the_cards_name_when_it_has_another(answer, want):
+    from link705tci.main import card_device
+    assert card_device(lambda: answer) == want
+
+
+@pytest.mark.parametrize("error", [OSError("no busctl"),
+                                   subprocess.TimeoutExpired("busctl", 2),
+                                   subprocess.CalledProcessError(1, "busctl")])
+def test_clients_are_told_link705_when_avahi_does_not_answer(error):
+    from link705tci.main import card_device
+
+    def ask():
+        raise error
+    assert card_device(ask) == "link705"
+
+
+def test_a_trial_name_takes_the_place_of_the_cards_name():
+    """TCI_DEVICE_AS, given to the unit by hand: RadioMail 2.1.0 (13) lists only a
+    server that says device:OpenX6X00."""
+    assert main.config(env()).device_as == ""
+    assert main.config(env(TCI_DEVICE_AS=" OpenX6X00 ")).device_as == "OpenX6X00"
+    assert main.device_for(main.config(env(TCI_DEVICE_AS="OpenX6X00"))) == "OpenX6X00"
+    assert main.device_for(main.config(env())) is main.card_device
+
+
+@pytest.mark.parametrize("bad", ["a;trx:0,true", "a,b", "a:b", "x" * 33, "-x", "ä"])
+def test_a_trial_name_that_would_break_a_tci_line_is_refused(bad):
+    with pytest.raises(main.ConfigError):
+        main.config(env(TCI_DEVICE_AS=bad))

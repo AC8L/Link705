@@ -7,6 +7,7 @@ A small client here speaks WebSocket as a TCI client does.
 import asyncio
 import os
 import struct
+import time
 
 import pytest
 
@@ -63,15 +64,25 @@ class FakePlayback:
 
 class Client:
     @classmethod
-    async def connect(cls, port, request=None):
+    async def open(cls, port, request=None):
+        """Connects and asks for the upgrade, without waiting for the answer."""
         self = cls()
         self.r, self.w = await asyncio.open_connection("127.0.0.1", port)
         key = "dGhlIHNhbXBsZSBub25jZQ=="
         self.w.write(request or (
             "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
             f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
-        self.status = (await self.r.readuntil(b"\r\n\r\n")).decode()
         self.texts, self.binaries = [], []
+        return self
+
+    async def answer(self):
+        self.status = (await self.r.readuntil(b"\r\n\r\n")).decode()
+        return self.status
+
+    @classmethod
+    async def connect(cls, port, request=None):
+        self = await cls.open(port, request)
+        await self.answer()
         return self
 
     def send(self, opcode, payload):
@@ -159,7 +170,8 @@ def bench():
         settings = Settings(host="127.0.0.1", port=0, program="Link705",
                             device="Lab599 TX-500MP", vfo_limits=(100000, 56000000),
                             silence=kw.pop("silence", 0.3), max_tx=kw.pop("max_tx", 30.0),
-                            poll=kw.pop("poll", 0.1), tx_lead=kw.pop("tx_lead", 0.0))
+                            poll=kw.pop("poll", 0.1), tx_lead=kw.pop("tx_lead", 0.0),
+                            busy_wait=kw.pop("busy_wait", 0.3))
         driver = Lab599(radio, timeout=0.05)
         driver._dig = True
         server = Server(settings, driver, capture=FakeCapture, playback=new_playback)
@@ -233,6 +245,78 @@ def test_a_change_made_on_the_radio_is_told_to_the_client(bench):
         b.radio.freq = 10136000
         await c.until_text("vfo:0,0,10136000;")
         await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_device_name_given_as_a_function_is_asked_at_every_connection(bench):
+    """The card's name may change while the server runs (the Bridge page)."""
+    async def go():
+        b = bench()
+        names = ["link705-one", "link705-two"]
+        b.server.settings.device = lambda: names.pop(0)
+        await b.server.start()
+        for want in ("device:link705-one;", "device:link705-two;"):
+            c = await Client.connect(b.port)
+            await c.until_text(want)
+            await c.close()
+            await asyncio.sleep(0.1)
+        await b.server.close()
+    run(go())
+
+
+def slow_radio(b, seconds):
+    """The radio takes `seconds` to answer the read made when a client connects."""
+    status = b.server.cat.status
+
+    def slow():
+        time.sleep(seconds)
+        return status()
+    b.server.cat.status = slow
+
+
+def test_the_other_half_of_a_connection_made_twice_gets_no_503(bench):
+    """A program on a Mac or an iPhone that connects to the card by name opens
+    the card's IPv6 and IPv4 addresses side by side and keeps the first that
+    answers. A 503 on the other one, before the first is answered, makes it
+    give up both (RadioMail, 2026-12-23)."""
+    async def go():
+        b = bench(busy_wait=2.0)
+        slow_radio(b, 0.3)
+        await b.server.start()
+        b.server.allow = lambda ip: True
+        v6 = await Client.open(b.port)
+        first = v6.w.get_extra_info("sockname")[1]
+        b.server.host_of = lambda peer: "fe80::1" if peer[1] == first else "192.168.8.126"
+        await asyncio.sleep(0.1)                 # the radio is still being read
+        v4 = await Client.open(b.port)
+        assert (await v6.answer()).startswith("HTTP/1.1 101")
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(v4.r.read(1), 0.5)    # nothing said to the other
+        await v4.close()                         # the program drops the one it did not keep
+        await v6.until_text("start;")
+        v6.text("vfo:0,0,14074000;")
+        await v6.until_text("vfo:0,0,14074000;")
+        await v6.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_second_client_that_waited_gets_in_when_the_first_has_left(bench):
+    async def go():
+        b = bench(busy_wait=0.5)
+        await b.server.start()
+        c1 = await Client.connect(b.port)
+        await c1.until_text("start;")
+        first = c1.w.get_extra_info("sockname")[1]
+        b.server.allow = lambda ip: True
+        b.server.host_of = lambda peer: peer[0] if peer[1] == first else "192.168.1.50"
+        c2 = await Client.open(b.port)
+        await asyncio.sleep(0.1)
+        await c1.close()
+        assert (await c2.answer()).startswith("HTTP/1.1 101")
+        await c2.until_text("start;")
+        await c2.close()
         await b.server.close()
     run(go())
 
@@ -488,6 +572,48 @@ def test_a_safety_unkey_unkeys_the_radio_before_the_audio_stops(bench):
         await c.close()
         await b.server.close()
     run(go())
+
+
+def unkey_line_after(bench, caplog, sent):
+    """The server's line for one transmission in which the client sent `sent`
+    (lists of stereo float samples, one per audio frame)."""
+    async def go():
+        b = bench(silence=5.0)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_binary(frames.TX_CHRONO)
+        for samples in sent:
+            c.send(wsproto.BINARY, frames.encode(frames.TX_AUDIO_STREAM, samples,
+                                                 fmt=frames.FLOAT32, rate=48000, channels=2))
+        await asyncio.sleep(0.1)
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;")
+        await c.close()
+        await b.server.close()
+    caplog.set_level("INFO")
+    run(go())
+    return next(r.getMessage() for r in caplog.records if "unkeyed" in r.getMessage())
+
+
+def test_the_unkey_line_gives_the_level_of_the_audio_the_client_sent(bench, caplog):
+    """How loud a program's transmit audio is decides the radio's power: half of
+    full scale all the way is a peak and an average of -6 dBFS."""
+    line = unkey_line_after(bench, caplog, [[0.5, 0.0] * 1024, [-0.5, 0.0] * 1024])
+    assert "2048 samples" in line
+    assert "peak -6.0 dBFS, average -6.0 dBFS, 0 samples at full scale" in line
+
+
+def test_the_level_is_taken_before_clipping_and_counts_what_is_at_full_scale(bench, caplog):
+    line = unkey_line_after(bench, caplog, [[1.0, 0.0, -2.0, 0.0] + [0.0, 0.0] * 1022])
+    assert "peak 6.0 dBFS" in line and "2 samples at full scale" in line
+
+
+def test_the_level_of_silence_and_of_no_audio_at_all(bench, caplog):
+    assert unkey_line_after(bench, caplog, [[0.0, 0.0] * 1024]).endswith("1024 samples, silence")
+    caplog.clear()
+    assert unkey_line_after(bench, caplog, []).endswith("0 samples, no level")
 
 
 def test_the_unkey_line_counts_what_the_transmission_carried(bench, caplog):

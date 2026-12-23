@@ -281,7 +281,7 @@ dir() {
 
 files_part() {
   echo "== files"
-  local f b name
+  local f b name tci_announce
 
   for f in "$src"/bin/*; do put "$f" "$R/usr/local/bin/$(basename "$f")" 755; done
   # Without Varanny's programs (a stage made by install.sh, which builds only
@@ -361,11 +361,12 @@ files_part() {
   put "$src/deploy/link705-sound-defaults.rules" "$udev_rule" 644
   # The GPS: the card's own udev rule, and an empty 60-gpsd.rules over Debian's
   # (it hands every USB serial port to gpsd); /etc/default/gpsd; the files
-  # that gps on and gps timeserver-on copy from $share; i2c-dev at boot.
+  # that gps on and gps timeserver-on copy from $share, and the one
+  # tci-announce does (the TCI server's announcement); i2c-dev at boot.
   put "$src/deploy/link705-gps.rules" "$gps_udev_rule" 644
   put "$src/deploy/gpsd-no-hotplug.rules" "$gpsd_udev_override" 644
   put "$src/deploy/gpsd.default" "$R/etc/default/gpsd" 644
-  for name in avahi-gpsd.service avahi-ntp.service nm-dnsmasq-ntp.conf; do
+  for name in avahi-gpsd.service avahi-ntp.service avahi-tci.service nm-dnsmasq-ntp.conf; do
     put "$src/deploy/$name" "$share/$name" 644
   done
   put "$src/deploy/modules-i2c.conf" "$R/etc/modules-load.d/link705-i2c.conf" 644
@@ -412,6 +413,14 @@ files_part() {
     install -m 644 "$src/deploy/tci.env.example" "$tci_env"
     echo "made $tci_env from the example"
   fi
+  # The TCI server's announcement on the network (tci-announce): set-mode
+  # writes it when TCI is switched on. A card that updates with TCI switched
+  # on (its unit enabled) from a version without the announcement gets it
+  # here; with TCI off there is none. Never fatal: the server's address can
+  # always be typed.
+  if [ -L "$R/etc/systemd/system/multi-user.target.wants/link705-tci.service" ]; then tci_announce=on; else tci_announce=off; fi
+  LINK705_ROOT="$R" LINK705_LIB="$lib" LINK705_SHARE="$share" bash "$lib/tci-announce" "$tci_announce" ||
+    echo "install-card: the TCI server's announcement on the network could not be switched $tci_announce; switch TCI off and on to try again" >&2
   # Varanny's settings: made once (no callsign), then kept. A card that
   # updates from before Varanny gets the file here, with Varanny off.
   if [ -e "$varanny_env" ]; then

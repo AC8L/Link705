@@ -334,6 +334,7 @@ want etc/udev/rules.d/90-link705-gps.rules 644 "$repo/deploy/link705-gps.rules"
 want etc/default/gpsd 644 "$repo/deploy/gpsd.default"
 want "$share/avahi-gpsd.service" 644 "$repo/deploy/avahi-gpsd.service"
 want "$share/avahi-ntp.service" 644 "$repo/deploy/avahi-ntp.service"
+want "$share/avahi-tci.service" 644 "$repo/deploy/avahi-tci.service"
 want "$share/nm-dnsmasq-ntp.conf" 644 "$repo/deploy/nm-dnsmasq-ntp.conf"
 want etc/modules-load.d/link705-i2c.conf 644 "$repo/deploy/modules-i2c.conf"
 grep -q -x 'i2c-dev' "$root/etc/modules-load.d/link705-i2c.conf" || fail "modules: i2c-dev is not named"
@@ -776,6 +777,28 @@ install "$rootu"; [ "$rc" -eq 0 ] || fail "varanny kept: exit $rc"
 grep -q 'kept .*varanny.env' "$tmp/out" || fail "varanny kept: not said: $(cat "$tmp/out")"
 [ ! -e "$rootu/etc/link705/xara" ] || fail "varanny: the installer made /etc/link705/xara"
 ok "a card with every 1.3.2 file and no varanny.env gets it from the example, keeps its mode link and tci.env; an edited varanny.env is kept; the unit is installed and not enabled; /etc/link705/xara is never made"
+
+# The TCI server's announcement on the network (1.4.1): a card that updates
+# with TCI switched on gets it, with its own TCI_PORT; a card with TCI off has
+# none, and one left behind is removed; a new card has none.
+announce=etc/avahi/services/link705-tci.service
+[ -e "$root/$announce" ] && fail "announcement: a new card (no mode) has one"
+[ -f "$rootu/$announce" ] || fail "announcement: a card that updates with TCI on did not get it: $(cat "$tmp/err")"
+cmp -s "$rootu/$announce" "$repo/deploy/avahi-tci.service" || fail "announcement: not the shipped file for port 40001"
+[ "$(mode "$rootu/$announce")" = 644 ] || fail "announcement: mode"
+printf 'TCI_PORT=50001\n' >> "$rootu/etc/link705/tci.env"
+install "$rootu"; [ "$rc" -eq 0 ] || fail "announcement, own port: exit $rc: $(cat "$tmp/err")"
+grep -q -x '    <port>50001</port>' "$rootu/$announce" || fail "announcement: the card's own TCI_PORT is not in it: $(cat "$rootu/$announce")"
+rm "$rootu/etc/systemd/system/multi-user.target.wants/link705-tci.service"
+install "$rootu"; [ "$rc" -eq 0 ] || fail "announcement, TCI off: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$rootu/$announce" ] || fail "announcement: left on a card with TCI off"
+# A fault there never fails the install: said, and the rest is installed.
+ln -s /etc/systemd/system/link705-tci.service "$rootu/etc/systemd/system/multi-user.target.wants/link705-tci.service"
+printf 'TCI_PORT=70000\n' >> "$rootu/etc/link705/tci.env"
+install "$rootu"; [ "$rc" -eq 0 ] || fail "announcement, bad port: exit $rc: $(cat "$tmp/err")"
+grep -q "install-card: the TCI server's announcement on the network could not be switched on; switch TCI off and on to try again" "$tmp/err" || fail "announcement, bad port: not said: $(cat "$tmp/err")"
+[ ! -e "$rootu/$announce" ] || fail "announcement, bad port: announced"
+ok "a card that updates with TCI switched on gets the announcement with its own TCI_PORT; with TCI off it has none and one left behind is removed; a fault is said and the install goes on"
 
 # --- provision-pi.sh is retired ---
 [ -e "$repo/scripts/provision-pi.sh" ] && fail "scripts/provision-pi.sh still exists"

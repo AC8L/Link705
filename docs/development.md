@@ -185,7 +185,7 @@ Two cases, decided by the workflow's first job, "What changed". Its "Tests" and 
 
 - `README.md` and `LICENSE` at the top of the repository (and `CLAUDE.md`, where a working tree has one)
 - everything under `docs/` (the guides and the pictures)
-- everything under `3DPrints/` (the enclosure)
+- everything under `3DPrints/` (the enclosures)
 
 `scripts/docs-only.sh` holds the list and `scripts/docs-only_test.sh` tests it. One other file in the pull request, and everything runs as usual. A file that a card gets or the workflow's tests read must never be added to the list: a `README.md` further down (`deploy/` goes on the card whole) is not on it.
 

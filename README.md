@@ -19,7 +19,7 @@
 <p align="center">
   <a href="docs/screenshots/enclosure/tx500mp-with-enclosure.jpg"><img src="docs/screenshots/enclosure/tx500mp-with-enclosure.jpg" width="170" alt="A Lab599 TX-500MP standing upright on 7.074 MHz, with Link705 in its black 3D-printed enclosure fixed to the radio's right side, the dome over the GPS antenna facing out. The photo's background and the enclosure's cables are cut away"></a><a href="docs/screenshots/enclosure/tx500mp-with-enclosure-side.jpg"><img src="docs/screenshots/enclosure/tx500mp-with-enclosure-side.jpg" width="554" alt="The same TX-500MP lying on its side, its three cables plugged in, with the Link705 enclosure on top of it, the dome over the GPS antenna pointing up. The photo's background is cut away"></a>
   <br>
-  <sub>Link705 on a Lab599 TX-500MP: a Raspberry Pi Zero 2 W, a Digirig Zero hat and a GPS in a <a href="#3d-printed-enclosure">3D-printed enclosure</a></sub>
+  <sub>Link705 on a Lab599 TX-500MP: a Raspberry Pi Zero 2 W, a Digirig Zero hat and a GPS in a <a href="#type-a-digirig-zero-and-gps">3D-printed enclosure</a></sub>
 </p>
 
 ---
@@ -489,9 +489,10 @@ on the bench]; press "Generate" there for a password of the card's own, or
 
 ## Digirig Zero hat
 
-The image carries the drivers for the **Digirig Zero**, a Raspberry Pi hat
+The image carries the drivers for the
+**[Digirig Zero](https://digirig.net/product/digirig-zero/)**, a Raspberry Pi hat
 from [Digirig](https://digirig.net) with a sound card and two serial ports
-for two radios (Radio A and Radio B). It is not on sale yet. Link705's
+for two radios (Radio A and Radio B). Link705's
 support for it was built and tested on an early prototype (Rev 0.1),
 **generously donated by Denis, K0TX, of [Digirig](https://digirig.net)**.
 Thank you, Denis! It was also tested with an early release Digirig Zero, v0.2.
@@ -502,7 +503,7 @@ Thank you, Denis! It was also tested with an early release Digirig Zero, v0.2.
     <td align="center" width="50%"><a href="docs/screenshots/digirig-zero/hat-stack.jpg"><img src="docs/screenshots/digirig-zero/hat-stack.jpg" width="400" alt="The hat on a Raspberry Pi Zero 2 W, which sits on a UPS module with its battery"></a><br><sub>On a Raspberry Pi Zero 2 W, above a UPS module</sub></td>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/enclosure/hat-soldered-to-pi.jpg"><img src="docs/screenshots/enclosure/hat-soldered-to-pi.jpg" width="400" alt="A Digirig Zero soldered to the header pins of a Raspberry Pi Zero 2 W, seen from the header's side, with brass standoffs between the two boards and on top of the hat"></a><br><sub>Soldered to a Raspberry Pi Zero 2 W, for the <a href="#3d-printed-enclosure">enclosure</a></sub></td>
+    <td align="center"><a href="docs/screenshots/enclosure/hat-soldered-to-pi.jpg"><img src="docs/screenshots/enclosure/hat-soldered-to-pi.jpg" width="400" alt="A Digirig Zero soldered to the header pins of a Raspberry Pi Zero 2 W, seen from the header's side, with brass standoffs between the two boards and on top of the hat"></a><br><sub>Soldered to a Raspberry Pi Zero 2 W, for the <a href="#type-a-digirig-zero-and-gps">enclosure</a></sub></td>
     <td align="center"><a href="docs/screenshots/digirig-zero/hat-at-work.jpg"><img src="docs/screenshots/digirig-zero/hat-at-work.jpg" width="400" alt="The hat with a radio's two cables plugged in and its green LED lit"></a><br><sub>Plugged in and running</sub></td>
   </tr>
 </table>
@@ -812,12 +813,15 @@ In its menu, under *System config → GPS & Ser. Ports*, set:
 Then restart the QMX+. The second port answers CAT commands too, so do not
 choose it as a radio's port anywhere.
 
+A card made for this radio, with its enclosure, is in
+[Type B (USB): Zero2Go Omini, for the QMX+](#type-b-usb-zero2go-omini-for-the-qmx).
+
 ### Wiring a PA1010D
 
 One way: the Adafruit Mini GPS PA1010D on I2C bus 3, through a 4-wire STEMMA
 QT cable. Picture to solder by: [the PA1010D's STEMMA QT cable on the hat's
 header](docs/screenshots/digirig-zero/hat-gps-wiring.jpg). Where the board
-then goes is in [3D-printed enclosure](#3d-printed-enclosure).
+then goes is in [Type A: Digirig Zero and GPS](#type-a-digirig-zero-and-gps).
 
 <p align="center">
   <a href="docs/screenshots/enclosure/gps-cable-soldered.jpg"><img src="docs/screenshots/enclosure/gps-cable-soldered.jpg" width="440" alt="A Digirig Zero hat seen from above with the four wires of a STEMMA QT cable soldered to its header: red to pin 17, black to pin 30, blue to pin 29 and yellow to pin 31. The cable's white plug lies free below the hat"></a>
@@ -825,9 +829,13 @@ then goes is in [3D-printed enclosure](#3d-printed-enclosure).
   <sub>The four wires on the hat's header: red to pin 17, black to pin 30, blue to pin 29, yellow to pin 31</sub>
 </p>
 
-- Plug one end of the cable (Adafruit 5384, STEMMA QT / Qwiic) into either
-  of the board's two STEMMA QT sockets. Cut the other end and solder its
-  four wires to the hat's header:
+- Use the [Grove to STEMMA QT cable](https://www.adafruit.com/product/4528)
+  (Adafruit 4528, 100 mm). The usual cable with a STEMMA QT plug at both ends
+  is stiffer and harder to fit into the tight space between the GPS board and
+  the hat.
+- Cut off the large Grove plug, with the wires at the length you need. Plug
+  the small STEMMA QT plug into either of the board's two sockets, and solder
+  the four wires to the hat's header:
   - red (3.3 V) to pin 17
   - black (GND) to pin 30
   - blue (SDA) to pin 29 (GPIO 5)
@@ -901,18 +909,30 @@ on, qFT8 may still list a GPS port. Opening it fails, because gpsd holds it.
 A factory reset turns GPS and the time server off and removes their
 settings.
 
-## 3D-printed enclosure
+## Hardware builds and enclosures
+
+A card is built in one of two ways, Type A or Type B, depending on the radio. Each has a case
+to print, in [`3DPrints/`](3DPrints/README.md).
+
+| Build | For | On the Raspberry Pi Zero 2 W | GPS |
+|---|---|---|---|
+| [Type A: Digirig Zero and GPS](#type-a-digirig-zero-and-gps) | Radios wired by serial, audio and PTT cables, such as the Lab599 TX-500MP | A Digirig Zero hat and a GPS board | The card's own |
+| [Type B (USB): Zero2Go Omini](#type-b-usb-zero2go-omini-for-the-qmx) | Radios with audio and CAT on one USB cable, such as the QRP Labs QMX+ | A Zero2Go Omini power supply | The radio's, over the same USB cable |
+
+Both run the same image.
+
+### Type A: Digirig Zero and GPS
 
 A case to print for a card with the [Digirig Zero hat](#digirig-zero-hat)
 soldered to the Pi and an Adafruit Mini GPS PA1010D
 [wired to it](#wiring-a-pa1010d): about 71 × 37.5 × 35 mm closed, small
 enough to fix to the side of the radio with hook-and-loop tape. The two
 files to print, their openings and how to put it together are in
-[`3DPrints/`](3DPrints).
+[`3DPrints/DigirigZero+GPS/`](3DPrints/DigirigZero+GPS/README.md).
 
 <table>
   <tr valign="top">
-    <td align="center" width="50%"><a href="3DPrints/link705-enclosure-with-gps.png"><img src="3DPrints/link705-enclosure-with-gps.png" width="400" alt="A drawing of the two printed parts: the shell, with a round dome on its top, four screw holes in its corners, four round holes and one slot in its long side, and two openings in its end; and below it the cap, a flat plate with a rim, two crossed ribs and four screw holes"></a><br><sub>The two parts: the shell with its dome, and the cap</sub></td>
+    <td align="center" width="50%"><a href="3DPrints/DigirigZero+GPS/link705-enclosure-with-gps.png"><img src="3DPrints/DigirigZero+GPS/link705-enclosure-with-gps.png" width="400" alt="A drawing of the two printed parts: the shell, with a round dome on its top, four screw holes in its corners, four round holes and one slot in its long side, and two openings in its end; and below it the cap, a flat plate with a rim, two crossed ribs and four screw holes"></a><br><sub>The two parts: the shell with its dome, and the cap</sub></td>
     <td align="center" width="50%"><a href="docs/screenshots/enclosure/gps-on-hat-top.jpg"><img src="docs/screenshots/enclosure/gps-on-hat-top.jpg" width="400" alt="The GPS board lying on top of the hat, antenna up, held down with Kapton tape, the cable plugged into one of its two sockets; four brass standoffs stand at the corners"></a><br><sub>What goes inside: the GPS board on the hat, antenna up</sub></td>
   </tr>
   <tr valign="top">
@@ -927,6 +947,35 @@ files to print, their openings and how to put it together are in
 - **The cap** (`link705-enclosure-cap.stl`) closes it under the Pi.
 - The GPS board lies on top of the hat, over its DIP switches, with Kapton
   tape over its back: set the switches first.
+
+**Bill of materials:** the parts, with links, are in
+[the build's own page](3DPrints/DigirigZero+GPS/README.md#bill-of-materials).
+
+### Type B (USB): Zero2Go Omini, for the QMX+
+
+The QMX+ has its own sound card, CAT and GPS, and gives the card all three
+over one USB cable. The card then needs no hat and no GPS board, only power:
+the [Zero2Go Omini](https://www.adafruit.com/product/4114), a power supply
+the size of the Pi that sits on its header and takes 3.5 to 28 V DC, so it
+runs from the radio's 12 V supply. The case is about 71 × 36.5 × 20.5 mm
+closed. The three files to print, their openings and how to put it together
+are in [`3DPrints/Zero2Go Omini (QMX+)/`](3DPrints/Zero2Go%20Omini%20%28QMX+%29/README.md).
+
+<p align="center">
+  <a href="3DPrints/Zero2Go%20Omini%20%28QMX+%29/Link705%20Enclosure%20-%20Zero2Go.png"><img src="3DPrints/Zero2Go%20Omini%20%28QMX+%29/Link705%20Enclosure%20-%20Zero2Go.png" width="640" alt="A drawing of the three printed parts: a small round button; the shell, with a flat top, a round hole above a slot in its end, and in its long side a domed cable opening, a slot and three raised covers; and below it the cap, a flat plate with a rim, two crossed ribs and screw holes"></a>
+  <br>
+  <sub>The three parts: the button, the shell and the cap. Photos will follow.</sub>
+</p>
+
+- **The shell** has openings for the power wires, the Pi's USB port (for the
+  radio), the button and the SD card.
+- **The button** reaches the Zero2Go's own: press it to switch the card on
+  after connecting power. To switch off, use "Shut down" on the Main page.
+- **The cap** is the same as in the other build.
+- Set the QMX+ up to stream its GPS as in [The QMX+](#the-qmx).
+
+**Bill of materials:** the parts, with links, are in
+[the build's own page](3DPrints/Zero2Go%20Omini%20%28QMX+%29/README.md#bill-of-materials).
 
 ## Tested with
 
@@ -1015,7 +1064,7 @@ installs the working tree on a card over SSH. See
 | `image/` | The image builder (`docker-build.sh`, `build-image.sh`), the pinned stock image, and the card's first-boot step |
 | `cmd/`, `internal/` | Go programs: `link705d` (IC-705 emulator, in progress), `benchprobe` (bench tool), `capdump` (Icom LAN capture decoder) |
 | `docs/` | Setting up and using the card, and development notes |
-| `3DPrints/` | The [3D-printed enclosure](#3d-printed-enclosure): two STL files and how to put it together |
+| `3DPrints/` | The [3D-printed enclosures](#hardware-builds-and-enclosures), one folder for each build: the STL files and how to put it together |
 
 ## Contributing
 

@@ -997,16 +997,15 @@ not been tried.
 
 ## Status
 
-**1.4-beta2.** While Varanny is in use, the card's log says which frequency
-RadioMail set and where the radio then was. The qFT8 version the card was
-tested with is 3.50.
-
-**1.4-beta1.** Adds [Varanny](#winlink-with-radiomail-varanny-and-xara): a switch on
+**1.4.** Adds [Varanny](#winlink-with-radiomail-varanny-and-xara): a switch on
 the Main page that makes the card a Winlink modem for RadioMail, with XARA as
 the modem. With a TX-500MP and RadioMail 2 on an iPhone it sent an email through
 a Winlink gateway on the air; a message received and the QMX+ are still
 [to be confirmed on the bench]. XARA is built with the card's patch for the
-QMX+'s transmit level.
+QMX+'s transmit level. While Varanny is in use, the card's log says which
+frequency RadioMail set and where the radio then was. The qFT8 version the
+card was tested with is 3.50. A card on 1.3 or later, or on a 1.4 beta,
+updates to it from its Update tab; an older card flashes this image.
 
 **1.3.2.** Fixes 1.3.1's check for a [Digirig Zero](#digirig-zero-hat)
 whose EEPROM is blank, as production hats come: 1.3.1 missed the hat on a

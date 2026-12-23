@@ -64,6 +64,7 @@ test-sh:
 	bash scripts/tci-run_test.sh
 	bash scripts/tci-unit_test.sh
 	bash scripts/tci-save_test.sh
+	bash scripts/tci-announce_test.sh
 	bash scripts/tci-detect_test.sh
 	bash scripts/varanny-save_test.sh
 	bash scripts/varanny-run_test.sh

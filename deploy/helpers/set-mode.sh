@@ -8,6 +8,13 @@
 # held) to find the radio, after the other units are off and before their unit
 # is enabled; varanny first runs varanny-precheck, as tci runs tci-precheck.
 #
+# tci also announces the TCI server on the network (tci-announce on: Bonjour,
+# _tci._tcp, for programs that browse for a TCI server), and every other mode
+# takes the announcement away (tci-announce off), with the card still open
+# and after the radio's return to receive, which never waits for it. A failure
+# there is said and the mode change goes on: the server's address can always
+# be typed.
+#
 # The TCI server's unit returns its own radio to receive after every stop
 # (tci-run rx, from its settings); Varanny's unit does the same (varanny-run
 # rx).
@@ -58,8 +65,15 @@ card_open || exit 1
 
 # step <command...>: run it, or give up with exit 1.
 step() { "$@" || { echo "set-mode: failed: $*" >&2; exit 1; }; }
+# announce on|off: the TCI server's announcement on the network, written or
+# removed inside this script's own open of the card. Never stops a mode change.
+announce() {
+  LINK705_CARD_HELD=1 "$LINK705_LIB/tci-announce" "$1" ||
+    echo "set-mode: the TCI server's announcement on the network could not be switched $1; the mode change goes on" >&2
+}
 
-# With the card open, only what writes to it: the unit links. The wanted mode
+# With the card open, only what writes to it: the unit links and the TCI
+# server's announcement. The wanted mode
 # is started once the card is closed again, so it never runs while the card
 # changes under it.
 case "$mode" in
@@ -67,12 +81,14 @@ case "$mode" in
     step systemctl disable --now link705d
     step systemctl disable --now link705-varanny
     step systemctl disable --now link705-tci
+    announce off
     step systemctl enable qft8-bridge ;;
   emulator)
     step systemctl disable --now qft8-bridge
     step systemctl disable --now link705-varanny
     step systemctl disable --now link705-tci
     radio_rx set-mode
+    announce off
     step systemctl enable link705d ;;
   tci)
     step systemctl disable --now qft8-bridge
@@ -89,7 +105,8 @@ case "$mode" in
       0|3) ;;
       *) echo "set-mode: failed: tci-detect" >&2; exit 1 ;;
     esac
-    step systemctl enable link705-tci ;;
+    step systemctl enable link705-tci
+    announce on ;;
   varanny)
     step systemctl disable --now qft8-bridge
     step systemctl disable --now link705d
@@ -104,13 +121,15 @@ case "$mode" in
       0|3) ;;
       *) echo "set-mode: failed: tci-detect" >&2; exit 1 ;;
     esac
+    announce off
     step systemctl enable link705-varanny ;;
   standby)
     step systemctl disable --now qft8-bridge
     step systemctl disable --now link705d
     step systemctl disable --now link705-varanny
     step systemctl disable --now link705-tci
-    radio_rx set-mode ;;
+    radio_rx set-mode
+    announce off ;;
 esac
 
 rc=0

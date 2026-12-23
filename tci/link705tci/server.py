@@ -1,7 +1,7 @@
 """The TCI server: one client at a time, the radio, and the audio between them.
 
 Server listens for WebSocket connections and lets one client in at a time
-(a second gets HTTP 503). On a connection it reads the radio first (a radio
+(a second that stays gets HTTP 503 after `busy_wait`). On a connection it reads the radio first (a radio
 that does not answer is a 503 too), then sends TCI's greeting, and runs a
 Session:
 
@@ -25,6 +25,7 @@ second call onto the serial port.
 import asyncio
 import ipaddress
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -115,12 +116,13 @@ class Settings:
     host: str
     port: int
     program: str
-    device: str
+    device: object          # TCI's device name, or a function that gives it at each connection
     vfo_limits: tuple
     silence: float = 1.0
     max_tx: float = 180.0
     poll: float = 1.0
     tx_lead: float = 0.3    # seconds of transmit audio asked for ahead
+    busy_wait: float = 2.0  # seconds a second connection is left unanswered before its 503
 
 
 class Server:
@@ -182,6 +184,16 @@ class Server:
             # the old is unkeyed and closed first.
             log.info("%s: takes over from %s", peer, old.peer)
             await old.end()
+        if self._busy and not await _still_waiting(reader, self.settings.busy_wait):
+            # A program on a Mac or an iPhone that connects to the card by name
+            # opens the card's IPv6 and IPv4 addresses side by side, keeps the
+            # first that answers and closes the other. A 503 on that other one
+            # before the first is answered makes it give up both, so a second
+            # connection is left unanswered for a moment: the program's spare
+            # one is closed by the program itself meanwhile.
+            log.info("%s: closed by the client unanswered, a client is already connected", peer)
+            writer.close()
+            return
         if self._busy:
             log.info("%s: refused, a client is already connected", peer)
             await _refuse(writer, 503, "another TCI client is connected\n")
@@ -197,7 +209,11 @@ class Server:
                 return
             writer.write(wsproto.handshake_response(key))
             s = self.settings
-            proto = Protocol(program=s.program, device=s.device, vfo_limits=s.vfo_limits,
+            device = s.device
+            if callable(device):
+                # The card's name at this moment: it can change while the server runs.
+                device = await asyncio.to_thread(device)
+            proto = Protocol(program=s.program, device=device, vfo_limits=s.vfo_limits,
                              modes=self.cat.modes, freq=st.freq, mode=st.mode)
             proto.trx = st.tx
             session = self._session = Session(self, reader, writer, proto, peer)
@@ -208,6 +224,30 @@ class Server:
                 self._session = None
                 self._busy = False
             log.info("%s: gone", peer)
+
+
+def level_text(samples, peak, squares, full):
+    """The level of a transmission's audio for the log: its peak and its
+    average (RMS) in dB against full scale, and how many samples were at full
+    scale or beyond. A tone at full scale reads peak 0.0, average -3.0."""
+    if not samples:
+        return "no level"
+    if peak <= 0 or squares <= 0:
+        return "silence"
+    return (f"peak {20 * math.log10(peak):.1f} dBFS, "
+            f"average {10 * math.log10(squares / samples):.1f} dBFS, "
+            f"{full} samples at full scale")
+
+
+async def _still_waiting(reader, seconds):
+    """False when the client closes, or says anything, within `seconds` of asking."""
+    try:
+        await asyncio.wait_for(reader.read(1), seconds)
+    except asyncio.TimeoutError:
+        return True
+    except ConnectionError:
+        pass
+    return False
 
 
 async def _refuse(writer, status, text):
@@ -238,6 +278,8 @@ class Session:
         self.rx_count = 0
         self.chrono_count = 0
         self.tx_frames = self.tx_samples = 0
+        self.tx_peak = self.tx_squares = 0.0
+        self.tx_full = 0
         self.keyed_at = None
         self._done = asyncio.Event()
         self._bad_frames = 0
@@ -376,6 +418,8 @@ class Session:
         await self.server.radio(self.server.cat.key)
         self.chrono_count = 0
         self.tx_frames = self.tx_samples = 0
+        self.tx_peak = self.tx_squares = 0.0
+        self.tx_full = 0
         self.keyed_at = self.server.clock()
         self.chrono_task = asyncio.ensure_future(self._chrono_loop())
         log.info("%s: keyed", self.peer)
@@ -423,9 +467,10 @@ class Session:
             finally:
                 self.rx_count = 0
                 self.unkeying = False
-        log.info("%s: unkeyed (%s) after %.1f s: %d chrono, %d audio frames, %d samples",
+        log.info("%s: unkeyed (%s) after %.1f s: %d chrono, %d audio frames, %d samples, %s",
                  self.peer, why, self.server.clock() - (self.keyed_at or self.server.clock()),
-                 self.chrono_count, self.tx_frames, self.tx_samples)
+                 self.chrono_count, self.tx_frames, self.tx_samples,
+                 level_text(self.tx_samples, self.tx_peak, self.tx_squares, self.tx_full))
 
     async def _chrono_loop(self):
         loop = asyncio.get_running_loop()
@@ -457,7 +502,24 @@ class Session:
         mono = frames.channel0(f.samples, self.proto.audio.channels)
         self.tx_frames += 1
         self.tx_samples += len(mono)
+        self._measure(mono)
         await self.playback.write(mono)
+
+    def _measure(self, mono):
+        """Adds one frame to the transmission's level, as the client sent it
+        (the sound card's own clipping comes later). The sums run in C: the
+        card has every sample of the transmit audio to handle as it is."""
+        if not mono:
+            return
+        root = math.hypot(*mono)            # the square root of the sum of squares
+        if not math.isfinite(root):
+            return                          # a frame with a NaN or an infinity in it
+        peak = max(max(mono), -min(mono))
+        self.tx_squares += root * root
+        if peak > self.tx_peak:
+            self.tx_peak = peak
+        if peak >= 1.0:
+            self.tx_full += sum(1 for v in mono if v >= 1.0 or v <= -1.0)
 
     async def _watchdog_loop(self):
         while True:

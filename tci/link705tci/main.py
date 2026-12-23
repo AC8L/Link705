@@ -12,7 +12,12 @@ the environment (/etc/link705/tci.env):
                     (e.g. plughw:CARD=Device,DEV=0)
   TCI_AUDIO_CHANNEL mono (default), left or right: one side of a stereo card
                     (the Digirig Zero hat: radio A left, radio B right)
-  TCI_DEVICE_NAME   the radio's name, sent to clients
+  TCI_DEVICE_NAME   the radio's name, for the log (clients are told the
+                    card's name instead: card_device below)
+  TCI_DEVICE_AS     for trials, not in tci.env: what clients are told as TCI's
+                    device in place of the card's name (RadioMail 2.1.0 lists
+                    only a server that says OpenX6X00). Given to the unit by
+                    hand, in a drop-in; empty or missing: the card's name
   TCI_BIND          the address to listen on; empty: every address (clients
                     from outside the local network are refused in any case)
   TCI_PORT          default 40001
@@ -29,8 +34,10 @@ On SIGTERM or SIGINT the server closes: a keyed radio is unkeyed first.
 import asyncio
 import logging
 import os
+import re
 import signal
 import socket
+import subprocess
 import sys
 from dataclasses import dataclass
 
@@ -52,6 +59,7 @@ class Config:
     rigctld_port: int
     audio_device: str
     device_name: str
+    device_as: str
     bind: str
     port: int
     max_tx: float
@@ -106,18 +114,55 @@ def config(env):
     channel = env.get("TCI_AUDIO_CHANNEL", "").strip() or "mono"
     if channel not in ("mono", "left", "right"):
         raise ConfigError(f"TCI_AUDIO_CHANNEL must be mono, left or right, not {channel!r}")
+    device_as = env.get("TCI_DEVICE_AS", "").strip()
+    if device_as and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+-]{0,31}", device_as):
+        raise ConfigError("TCI_DEVICE_AS must be 1 to 32 letters, digits, spaces or . _ + -, "
+                          f"the first a letter or a digit, not {device_as!r}")
     return Config(
         driver=driver, cat_device=device, cat_baud=baud,
         rigctld_port=_number(env, "RIGCTLD_PORT", 4532, 1, 65535),
         hamlib_digu=digu, hamlib_digl=digl,
         audio_device=sound, channel=channel,
         device_name=env.get("TCI_DEVICE_NAME", "").strip() or "radio",
+        device_as=device_as,
         bind=env.get("TCI_BIND", "").strip(),
         port=_number(env, "TCI_PORT", 40001, 1, 65535),
         max_tx=float(_number(env, "TCI_MAX_TX_SECONDS", 180, 1, 600)),
         silence=1.0,
         tx_buffer_ms=_number(env, "TCI_TX_BUFFER_MS", 300, 20, 500),
     )
+
+
+_AVAHI_HOST_NAME = ("busctl", "--system", "call", "org.freedesktop.Avahi", "/",
+                    "org.freedesktop.Avahi.Server", "GetHostName")
+
+
+def ask_avahi():
+    """avahi's answer to GetHostName: `s "tx500mp"` for a card at tx500mp.local."""
+    return subprocess.run(_AVAHI_HOST_NAME, capture_output=True, text=True, timeout=2,
+                          check=True).stdout
+
+
+def card_device(ask=ask_avahi):
+    """The name clients are told, TCI's `device`: link705, or link705-<name>
+    for a card that answers at another name than link705.local (Sardar,
+    2026-12-23), so that a program that lists the TCI servers it found can
+    tell two cards apart. The name is the one avahi answers to at this moment,
+    the same that the card's announcement carries ("Link705 on <name>"), in
+    lower case. link705 alone when avahi does not answer or gives something
+    that is not a host name.
+    """
+    try:
+        m = re.fullmatch(r's "([A-Za-z0-9-]{1,63})"\s*', ask())
+    except (OSError, subprocess.SubprocessError):
+        m = None
+    name = m.group(1).lower() if m else "link705"
+    return "link705" if name == "link705" else f"link705-{name}"
+
+
+def device_for(c):
+    """What the server tells clients: the trial name when one is given, else the card's."""
+    return c.device_as or card_device
 
 
 def make_cat(c):
@@ -133,7 +178,7 @@ def make_cat(c):
 async def serve(c, cat, log):
     chans = 1 if c.channel == "mono" else 2   # a stereo card serves one side
     server = Server(Settings(host=c.bind or None, port=c.port, program=c.program,
-                             device=c.device_name, vfo_limits=c.vfo_limits,
+                             device=device_for(c), vfo_limits=c.vfo_limits,
                              silence=c.silence, max_tx=c.max_tx,
                              tx_lead=c.tx_buffer_ms / 1000),
                     cat,
@@ -164,6 +209,9 @@ def main():
     if c.driver == "lab599":
         try:
             log.info("radio: %s, ID %s", c.device_name, cat.identify())
+            if c.device_as:
+                log.info("clients are told device:%s (TCI_DEVICE_AS), not the card's name",
+                         c.device_as)
         except CatError as e:
             log.error("link705-tci: %s", e)
             return 1

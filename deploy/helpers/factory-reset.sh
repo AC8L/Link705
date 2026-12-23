@@ -42,7 +42,8 @@
 #      half-written <file>.XXXXXX leftovers (overwritten) of
 #      qft8-bridge.env, config.json, bridge-password.env, sound-saved,
 #      wifi-mode, tailscale, radio-check, tci.env and varanny.env removed; the
-#      found radios (/var/lib/link705/tci-found.json) removed; Varanny's
+#      found radios (/var/lib/link705/tci-found.json) and the TCI server's
+#      announcement (/etc/avahi/services/link705-tci.service) removed; Varanny's
 #      settings (/etc/link705/varanny.env) replaced by the factory copy (the
 #      callsign goes) and the owner's /etc/link705/xara removed with every
 #      file in it; the
@@ -570,6 +571,9 @@ factory tci.env.example "$etc/tci.env" 644 root:root || r=1
 # The radios tci-detect found are the card's own state; a fresh install has
 # none. (The serving file is in /run, which is memory.)
 remove_file "$LINK705_ROOT/var/lib/link705/tci-found.json" || r=1
+# The TCI server's announcement on the network (tci-announce). Step 1's
+# standby has taken it away already; this is for one that outlived it.
+remove_file "$LINK705_ROOT/etc/avahi/services/link705-tci.service" || r=1
 # Varanny's settings: the callsign saved on the Varanny tab goes. The owner's
 # own /etc/link705/xara (VARA tables for XARA) is removed with everything in
 # it, as a fresh flash has none. (/run/link705-varanny is memory.)

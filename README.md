@@ -611,6 +611,11 @@ switches the other off.
 3. In the program: JTDX, for example, has *Settings → Radio → Rig: TCI Client
    RX1*, server `link705.local:40001`, PTT method CAT.
 
+While TCI is on, the card also announces the server on the network (Bonjour,
+service type `_tci._tcp`, as "Link705 on <card name>"), the way radios with a
+TCI server of their own do. A program that looks for TCI servers finds the
+card by itself; in any other, type the address as above.
+
 **Finding the radio.** Switching TCI on, and **Detect again** on the **TCI**
 tab, look at the card's radio ports in this order: the USB ports, sorted by
 their name in `/dev/serial/by-id`; then, on the Digirig Zero hat, Radio A
@@ -996,6 +1001,18 @@ very welcome. Other 64-bit Raspberry Pi boards will probably work but have
 not been tried.
 
 ## Status
+
+**1.4.1.** The TCI Server is announced on the network (Bonjour, service type
+`_tci._tcp`) while TCI is switched on, so a program that looks for TCI servers
+finds the card without its address being typed. The server now tells
+programs the card's name, `link705` or `link705-<card name>`, where it told
+them the radio's. A program on a Mac or an iPhone
+that connects to the card by name no longer loses its connection: such a
+program tries the card's IPv6 and IPv4 addresses side by side, and the TCI
+Server answered the spare one with a refusal that ended both. The server's log
+gives the level of each transmission's audio, for when a program's level is
+too low or too high for the radio. A card on 1.3 or later updates to it from
+its Update tab.
 
 **1.4.** Adds [Varanny](#winlink-with-radiomail-varanny-and-xara): a switch on
 the Main page that makes the card a Winlink modem for RadioMail, with XARA as

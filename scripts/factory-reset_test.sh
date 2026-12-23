@@ -552,12 +552,16 @@ fresh_card; dirty; reset_run
 mkdir -p "$root/etc/avahi/services" "$root/etc/NetworkManager/dnsmasq-shared.d" "$root/etc/chrony"
 printf 'on\n' > "$root/etc/link705/gps"; printf 'on\n' > "$root/etc/link705/timeserver"; printf 'GPS_PORT=/dev/serial0\n' > "$root/etc/link705/gps.env"
 for f in etc/avahi/services/link705-gpsd.service etc/avahi/services/link705-ntp.service etc/NetworkManager/dnsmasq-shared.d/link705-ntp.conf; do echo gps > "$root/$f"; done
+# The TCI server's announcement in the same directory, as if set-mode's
+# standby (a fake here) had not taken it away.
+cp "$repo/deploy/avahi-tci.service" "$root/etc/avahi/services/link705-tci.service"
 echo 'pool 2.debian.pool.ntp.org iburst' > "$root/etc/chrony/chrony.conf"
 cp "$root/etc/chrony/chrony.conf" "$tmp/chrony.conf.before"; cp "$root/etc/default/gpsd" "$tmp/gpsd.default.before"
 run RESET
 [ "$rc" -eq 0 ] || fail "gps: exit $rc: $(cat "$tmp/err")"
 [ ! -s "$tmp/err" ] || fail "gps: said on stderr: $(cat "$tmp/err")"
 for f in $gps_paths; do [ ! -e "$root/$f" ] && [ ! -L "$root/$f" ] || fail "gps: $f is left"; done
+[ ! -e "$root/etc/avahi/services/link705-tci.service" ] || fail "reset: the TCI server's announcement (link705-tci.service) is left"
 cmp -s "$root/etc/chrony/chrony.conf" "$tmp/chrony.conf.before" || fail "gps: chrony.conf changed or is gone"
 cmp -s "$root/etc/default/gpsd" "$tmp/gpsd.default.before" || fail "gps: /etc/default/gpsd changed or is gone"
 cmp -s "$root/etc/default/gpsd" "$tmp/fresh-root/etc/default/gpsd" || fail "gps: /etc/default/gpsd is not the image's"

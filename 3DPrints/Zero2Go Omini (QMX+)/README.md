@@ -15,8 +15,15 @@ For a radio wired by serial, audio and PTT cables, see the other build:
 <p align="center">
   <a href="Link705%20Enclosure%20-%20Zero2Go.png"><img src="Link705%20Enclosure%20-%20Zero2Go.png" width="720" alt="A drawing of the three printed parts: a small round button; the shell, with a flat top, a round hole above a slot in its end, and in its long side a domed cable opening, a slot and three raised covers; and below it the cap, a flat plate with a rim, two crossed ribs and screw holes"></a>
   <br>
-  <sub>The button, the shell and the cap. Photos of the finished build will follow.</sub>
+  <sub>The button, the shell and the cap</sub>
 </p>
+
+<table>
+  <tr valign="top">
+    <td align="center" width="50%"><a href="../../docs/screenshots/enclosure/qmx-in-hand.jpg"><img src="../../docs/screenshots/enclosure/qmx-in-hand.jpg" width="390" alt="A QRP Labs QMX+ held on the palm of a hand, its front panel towards the camera and its display lit green on 7.074.00. The black Link705 enclosure is fixed to the radio's left side, and a cable leaves it towards the back"></a><br><sub>A network (and iOS) enabled QMX+, ready for a field day</sub></td>
+    <td align="center" width="50%"><a href="../../docs/screenshots/enclosure/qmx-with-enclosure.jpg"><img src="../../docs/screenshots/enclosure/qmx-with-enclosure.jpg" width="390" alt="A QRP Labs QMX+ seen from behind, with Link705 in its flat black 3D-printed enclosure fixed to the radio's side; the end of the enclosure that faces the camera has the slot for the SD card and the button. A braided USB cable runs from the radio's back panel to the card. A power splitter cable has one plug in the radio's DC socket and the other joined to the card's power lead, and its socket for the power supply lies free in front. The photo's background is cut away"></a><br><sub>From behind: one USB cable to the radio, and a splitter that powers both</sub></td>
+  </tr>
+</table>
 
 ## Bill of materials
 
@@ -72,6 +79,13 @@ play, so it may want a light sanding. Four holes, countersunk from below, at
 the Pi's mounting holes.
 
 ## Putting it together
+
+<table>
+  <tr valign="top">
+    <td align="center" width="62%"><a href="../../docs/screenshots/enclosure/zero2go-on-pi.jpg"><img src="../../docs/screenshots/enclosure/zero2go-on-pi.jpg" width="460" alt="A Zero2Go Omini, Rev2, on a Raspberry Pi Zero 2 W, lifted out of the open shell and resting on its edge: the 40-pin header along the top, the Zero2Go's small button at its left end, a red and a black wire in its two-lever wire terminal, a white battery socket and a USB-C socket; a yellow layer shows between the two boards at their edges. Inside the shell are the four screw posts, and the slot and the round hole in its end"></a><br><sub>Steps 2 and 4: the Zero2Go on the Pi's header, parts up, with the two power wires in its wire terminal, before the shell goes over it</sub></td>
+    <td align="center" width="38%"><a href="../../docs/screenshots/enclosure/zero2go-enclosure-cables.jpg"><img src="../../docs/screenshots/enclosure/zero2go-enclosure-cables.jpg" width="232" alt="The closed black enclosure from above, lying on a carpet. A thin power lead comes out of the domed cable opening in its long side and ends in a barrel socket. Below it, a black elbow adapter is plugged into the slot for the Pi's USB port, and a braided USB cable with a grey metal plug is plugged into the adapter"></a><br><sub>Steps 4 and 8: closed, with the pigtail in the cable opening and the USB cable on its elbow adapter</sub></td>
+  </tr>
+</table>
 
 > [!WARNING]
 > **Short circuit: insulate the Zero2Go before you fit it.** The metal top of

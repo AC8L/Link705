@@ -17,9 +17,9 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/enclosure/tx500mp-with-enclosure.jpg"><img src="docs/screenshots/enclosure/tx500mp-with-enclosure.jpg" width="170" alt="A Lab599 TX-500MP standing upright on 7.074 MHz, with Link705 in its black 3D-printed enclosure fixed to the radio's right side, the dome over the GPS antenna facing out. The photo's background and the enclosure's cables are cut away"></a><a href="docs/screenshots/enclosure/tx500mp-with-enclosure-side.jpg"><img src="docs/screenshots/enclosure/tx500mp-with-enclosure-side.jpg" width="554" alt="The same TX-500MP lying on its side, its three cables plugged in, with the Link705 enclosure on top of it, the dome over the GPS antenna pointing up. The photo's background is cut away"></a>
+  <a href="docs/screenshots/enclosure/tx500mp-with-enclosure.jpg"><img src="docs/screenshots/enclosure/tx500mp-with-enclosure.jpg" width="170" alt="A Lab599 TX-500MP standing upright on 7.074 MHz, with Link705 in its black 3D-printed enclosure fixed to the radio's right side, the dome over the GPS antenna facing out. The photo's background and the enclosure's cables are cut away"></a><a href="docs/screenshots/enclosure/qmx-with-enclosure.jpg"><img src="docs/screenshots/enclosure/qmx-with-enclosure.jpg" width="430" alt="A QRP Labs QMX+ seen from behind, with Link705 in its flat black 3D-printed enclosure fixed to the radio's side; the end of the enclosure that faces the camera has the slot for the SD card and the button. A braided USB cable runs from the radio's back panel to the card. A power splitter cable has one plug in the radio's DC socket and the other joined to the card's power lead, and its socket for the power supply lies free in front. The photo's background is cut away"></a>
   <br>
-  <sub>Link705 on a Lab599 TX-500MP: a Raspberry Pi Zero 2 W, a Digirig Zero hat and a GPS in a <a href="#type-a-digirig-zero-and-gps">3D-printed enclosure</a></sub>
+  <sub>Link705 on a Lab599 TX-500MP (<a href="#type-a-digirig-zero-and-gps">Type A</a>) and on a QRP Labs QMX+ (<a href="#type-b-usb-zero2go-omini-for-the-qmx">Type B</a>), each a Raspberry Pi Zero 2 W in a 3D-printed enclosure</sub>
 </p>
 
 ---
@@ -969,8 +969,19 @@ are in [`3DPrints/Zero2Go Omini (QMX+)/`](3DPrints/Zero2Go%20Omini%20%28QMX+%29/
 <p align="center">
   <a href="3DPrints/Zero2Go%20Omini%20%28QMX+%29/Link705%20Enclosure%20-%20Zero2Go.png"><img src="3DPrints/Zero2Go%20Omini%20%28QMX+%29/Link705%20Enclosure%20-%20Zero2Go.png" width="640" alt="A drawing of the three printed parts: a small round button; the shell, with a flat top, a round hole above a slot in its end, and in its long side a domed cable opening, a slot and three raised covers; and below it the cap, a flat plate with a rim, two crossed ribs and screw holes"></a>
   <br>
-  <sub>The three parts: the button, the shell and the cap. Photos will follow.</sub>
+  <sub>The three parts: the button, the shell and the cap</sub>
 </p>
+
+<table>
+  <tr valign="top">
+    <td align="center"><a href="docs/screenshots/enclosure/zero2go-on-pi.jpg"><img src="docs/screenshots/enclosure/zero2go-on-pi.jpg" width="290" alt="A Zero2Go Omini, Rev2, on a Raspberry Pi Zero 2 W, lifted out of the open shell and resting on its edge: the 40-pin header along the top, the Zero2Go's small button at its left end, a red and a black wire in its two-lever wire terminal, a white battery socket and a USB-C socket; a yellow layer shows between the two boards at their edges. Inside the shell are the four screw posts, and the slot and the round hole in its end"></a><br><sub>What goes inside: the Zero2Go Omini on the Pi, the two power wires in its terminal</sub></td>
+    <td align="center"><a href="docs/screenshots/enclosure/zero2go-enclosure-cables.jpg"><img src="docs/screenshots/enclosure/zero2go-enclosure-cables.jpg" width="148" alt="The closed black enclosure from above, lying on a carpet. A thin power lead comes out of the domed cable opening in its long side and ends in a barrel socket. Below it, a black elbow adapter is plugged into the slot for the Pi's USB port, and a braided USB cable with a grey metal plug is plugged into the adapter"></a><br><sub>Closed: the power lead, and the USB cable on its elbow adapter</sub></td>
+    <td align="center"><a href="docs/screenshots/enclosure/qmx-with-enclosure.jpg"><img src="docs/screenshots/enclosure/qmx-with-enclosure.jpg" width="290" alt="A QRP Labs QMX+ seen from behind, with Link705 in its flat black 3D-printed enclosure fixed to the radio's side; the end of the enclosure that faces the camera has the slot for the SD card and the button. A braided USB cable runs from the radio's back panel to the card. A power splitter cable has one plug in the radio's DC socket and the other joined to the card's power lead, and its socket for the power supply lies free in front. The photo's background is cut away"></a><br><sub>On a QMX+: one USB cable to the radio, and a splitter that powers both</sub></td>
+  </tr>
+  <tr valign="top">
+    <td align="center" colspan="3"><a href="docs/screenshots/enclosure/qmx-in-hand.jpg"><img src="docs/screenshots/enclosure/qmx-in-hand.jpg" width="460" alt="A QRP Labs QMX+ held on the palm of a hand, its front panel towards the camera and its display lit green on 7.074.00. The black Link705 enclosure is fixed to the radio's left side, and a cable leaves it towards the back"></a><br><sub>A network (and iOS) enabled QMX+, ready for a field day</sub></td>
+  </tr>
+</table>
 
 - **The shell** has openings for the power wires, the Pi's USB port (for the
   radio), the button and the SD card.

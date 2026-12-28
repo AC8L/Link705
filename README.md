@@ -48,12 +48,12 @@
   <tr>
     <th>Tailscale</th>
     <th>Varanny</th>
-    <th></th>
+    <th>TCI</th>
   </tr>
   <tr valign="top">
     <td align="center"><a href="docs/screenshots/Tailscale.png"><img src="docs/screenshots/Tailscale.png" width="190" alt="The Tailscale page of a card on 1.1: the installed, the latest and the tested version of Tailscale, and the card's state in its Tailscale network: connected, its name and address (covered), key expiry off, the bridge listening on Tailscale only, the pages answering through Tailscale only"></a></td>
     <td align="center"><a href="docs/screenshots/Varanny.png"><img src="docs/screenshots/Varanny.png" width="190" alt="The Varanny page: the radio served, the modem's name and ports for RadioMail, the addresses of Varanny, rig control and XARA's page, the callsign, the radios detected on the hat's two ports, and the Detect again button"></a></td>
-    <td></td>
+    <td align="center"><a href="docs/screenshots/TCI.png"><img src="docs/screenshots/TCI.png" width="190" alt="The TCI page of a card on 1.5-beta1 with TCIBridge chosen: the choice between the card's own server and TCIBridge (beta), the installed TCIBridge version with Remove, and what is served: TCIBridge, a TX-500MP on the Digirig Zero hat's Radio B, the link to TCIBridge's own page and the address to enter in the program"></a></td>
   </tr>
 </table>
 

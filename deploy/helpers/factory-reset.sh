@@ -41,7 +41,8 @@
 #   4. settings: bridge-password.env (set aside, overwritten), radio-check and the
 #      half-written <file>.XXXXXX leftovers (overwritten) of
 #      qft8-bridge.env, config.json, bridge-password.env, sound-saved,
-#      wifi-mode, tailscale, radio-check, tci.env and varanny.env removed; the
+#      wifi-mode, tailscale, radio-check, tci.env, varanny.env and
+#      tcibridge.json removed; the
 #      found radios (/var/lib/link705/tci-found.json) and the TCI server's
 #      announcement (/etc/avahi/services/link705-tci.service) removed; Varanny's
 #      settings (/etc/link705/varanny.env) replaced by the factory copy (the
@@ -88,6 +89,12 @@
 #      configuration follows the switches. The image's own files (chrony.conf,
 #      /etc/default/gpsd, the masks of Debian's gpsd units) stay. A failure is
 #      counted and the reset goes on.
+#  7b. TCIBridge (beta), the second TCI server of the TCI tab (tcibridge
+#      reset, which does the work): the choice (the TCI unit's drop-in), the
+#      program under /opt/link705-tcibridge, the radio saved from its page
+#      (/etc/link705/tcibridge.json) and its download removed, so that TCI is
+#      the card's own server again. A card with nothing of it is fine (exit
+#      0); a failure is counted and the reset goes on.
 #   8. the SSH login of a card made from the image, as the image ships it
 #      (ssh-login reset, which tells the cards apart: a card set up with the
 #      installer keeps its owner's login and SSH, and that is said): SSH off,
@@ -557,7 +564,7 @@ remove_file "$etc/radio-check" || r=1
 # (Every file of these names is removed or replaced here or later, so an
 # overwritten leftover that is another name of the file itself does no harm.)
 if ! linked_dir "$etc"; then
-  for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env; do
+  for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env tcibridge.json; do
     for f in "$etc/$n".??????; do
       [ -e "$f" ] || [ -L "$f" ] || continue
       remove_file "$f" wipe || r=1
@@ -659,6 +666,15 @@ if systemctl cat chrony >/dev/null 2>&1; then
   systemctl restart chrony >/dev/null 2>&1 || { echo "factory-reset: chrony could not be restarted" >&2; r=1; }
 fi
 step "$r" "GPS and the time server switched off, their files removed" "GPS and the time server were not switched off completely"
+
+# 7b. TCIBridge (beta), the second TCI server of the TCI tab: tcibridge reset
+# removes the choice (the TCI unit's drop-in), the program, the radio saved
+# from its page and its download. The TCI unit is stopped (standby). Its own
+# words go to the output; a failure is counted and the reset goes on.
+tb_said=$("$LINK705_LIB/tcibridge" reset 7>&- 8>&- </dev/null 2>&1)
+tb_rc=$?
+[ -z "$tb_said" ] || { if [ "$tb_rc" -eq 0 ]; then printf '%s\n' "$tb_said"; else printf '%s\n' "$tb_said" >&2; fi; }
+step "$tb_rc" "TCIBridge removed" "TCIBridge was not removed completely"
 
 # 8. the SSH login of a card made from the image, as the image ships it.
 # ssh-login tells the cards apart itself: exit 2 is a card whose login is its

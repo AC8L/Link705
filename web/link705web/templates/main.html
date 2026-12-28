@@ -65,7 +65,9 @@
     <div class="name">TCI Server</div>
     {{ state_line("TCI", shown.tci, "switch it on to use the radio from a TCI program") }}
     <div class="hint">for JTDX, WSJT-X Improved, MSHV and other TCI programs</div>
-    {% if tci.chosen %}
+    {% if tb.chosen %}
+    <div class="hint">TCIBridge (beta){% if tb.page %} · set the radio up on <a href="{{ tb.page }}" target="_blank" rel="noopener">its page</a>{% endif %}{% if tci_shown and tci.address %} · in the program, TCI server {{ tci.address }}{% endif %}</div>
+    {% elif tci.chosen %}
     <div class="hint">{{ tci.name }} · {{ tci.place }}{% if tci.address %} · in the program, TCI server {{ tci.address }}{% endif %}</div>
     {% elif tci_shown %}
     <div class="hint">no radio found · see the <a href="/tci">TCI tab</a></div>

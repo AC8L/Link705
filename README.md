@@ -152,6 +152,19 @@ repository (`deploy/licenses/`):
   source: the build downloads the released program from Varanny's own
   releases and checks it against a sum kept in this repository.
 
+### TCIBridge, by Chris Olson, AC9KH
+
+The second TCI server the card can run (a beta, chosen on the TCI tab) is
+**TCIBridge** by Chris Olson, AC9KH (BSD 3-Clause): a TCI server over Hamlib.
+The card runs a build of his 1.0.6 with a few lines added for the card,
+together with a Hamlib that has the TX-500MP; the source of both is named in
+the download's `SOURCES` file and kept at
+[AC8L/TCIBridge](https://github.com/AC8L/TCIBridge), branch `link705`. Thank
+you, Chris.
+
+> **TCIBridge is not part of this repository or of the Link705 image.** The
+> card downloads it only when you press **Install** on its TCI tab.
+
 ### Inspired by DigiPi
 
 The way the image works is modelled on [**DigiPi**](https://digipi.org) by
@@ -671,6 +684,55 @@ A few things to know:
 - The Digirig Zero hat's Radios A and B share one stereo sound card: Radio A
   is its left channel and Radio B its right. Their tab entries say which.
 
+### TCIBridge (beta)
+
+From 1.5 the **TCI** tab has a first box, **Choose TCI server**, with a
+second TCI server beside the card's own:
+[**TCIBridge**](#tcibridge-by-chris-olson-ac9kh) by Chris Olson, AC9KH. It
+is a beta: on the bench it has served a TX-500MP on the Digirig Zero hat.
+
+1. Switch **TCI Server** on (Main page) and open the **TCI** tab.
+2. Press **Install** in the first box. The card downloads TCIBridge (about
+   3 MB, from `github.com/AC8L/TCIBridge`, so it needs the internet for
+   this) and checks it against a checksum it carries. TCIBridge is not part
+   of the image.
+3. Choose **TCIBridge (beta)** and press **Save**. TCI restarts with it.
+4. Open TCIBridge's own page, `http://<card name>.local:58080` (the tab has
+   the link), choose the radio, its port, its speed and its sound device,
+   and save there. On the Digirig Zero hat the ports are listed as
+   `Digirig_Zero-Radio_A` and `Digirig_Zero-Radio_B`. The first time, the
+   page already holds the radio the card last found, when it is one Hamlib
+   knows. The TX-500MP is in the list as `Lab599 TX-500MP`.
+5. In your program the TCI server is the same as before:
+   `<card name>.local:40001`.
+
+What you set on TCIBridge's page is kept on the card and comes back after a
+restart. **Link705** and **Save** in the same box go back to the card's own
+server; **Remove** deletes TCIBridge and its settings from the card. A
+factory reset removes it too.
+
+How the card runs it:
+
+- **CW is refused**, for every radio, and the radio is returned to receive
+  after 3 minutes of transmitting, when the program that keyed it goes away,
+  and whenever the server stops.
+- **For the TX-500 and TX-500MP** only frequency, mode and transmit are
+  passed to the radio, and it is always keyed over CAT, whatever PTT method
+  the page shows.
+- **RTS and DTR are held off** on the radio's port, but for the one line
+  chosen as PTT on its page (other radios only).
+- **Radio A and Radio B** each get their own side of the hat's sound card.
+- **The Sound page's levels stay** as you set them: TCIBridge does not
+  change them.
+- **Its page and its TCI port answer on every network the card is on,
+  Tailscale included, with no password.** The card's own server takes
+  clients from the card's own networks only. Use TCIBridge on a network you
+  trust.
+- The TCI tab's radio list, its radio choice and **Detect again** belong to
+  the card's own server and are hidden while TCIBridge is chosen.
+- The card installs the one TCIBridge build its own version names. A newer
+  build comes with a card update: the tab then offers **Update**.
+
 ## Winlink with RadioMail: Varanny and XARA
 
 The card can be a Winlink modem for **RadioMail 2**. RadioMail looks for a
@@ -1013,6 +1075,12 @@ not been tried.
 
 ## Status
 
+**1.5-beta1.** A second TCI server to try: [TCIBridge](#tcibridge-beta) by
+Chris Olson, AC9KH, installed and chosen on the TCI tab. A beta: the card's
+own TCI server is unchanged and stays the default, and a card that does not
+install TCIBridge runs as 1.4.1 does. Cards update to a beta only with
+**Betas** switched on on the Update tab.
+
 **1.4.1.** The TCI Server is announced on the network (Bonjour, service type
 `_tci._tcp`) while TCI is switched on, so a program that looks for TCI servers
 finds the card without its address being typed. The server now tells
@@ -1113,8 +1181,9 @@ currently maintained by [NR5P](https://github.com/NR5P/xara)) and unmodified
 binaries of **Varanny** (`MIT`). The image also has the Linux
 **ES8328 driver** (`GPLv2`, with Digirig's patch) and Raspberry Pi OS with
 Debian's packages, among them **Hamlib** (`GPLv2+` / `LGPLv2.1+`). **qFT8**
-(© Luis Quesada Torres, all rights reserved) and **Tailscale**
-(`BSD 3-Clause`) are not included: the card downloads them when you ask for
+(© Luis Quesada Torres, all rights reserved), **Tailscale**
+(`BSD 3-Clause`) and **TCIBridge** (`BSD 3-Clause`, with a Hamlib build of
+its own) are not included: the card downloads them when you ask for
 them. See [`THIRD-PARTY-LICENSES.txt`](deploy/licenses/THIRD-PARTY-LICENSES.txt)
 for license details and corresponding source code links.
 

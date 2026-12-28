@@ -8,6 +8,11 @@
 # held) to find the radio, after the other units are off and before their unit
 # is enabled; varanny first runs varanny-precheck, as tci runs tci-precheck.
 #
+# With TCIBridge (beta) chosen on the TCI tab (the drop-in
+# /etc/systemd/system/link705-tci.service.d/tcibridge.conf is in place), tci
+# runs "tcibridge-run check" in place of tci-precheck and no detection:
+# TCIBridge's radio is set up on its own page. Everything else is the same.
+#
 # tci also announces the TCI server on the network (tci-announce on: Bonjour,
 # _tci._tcp, for programs that browse for a TCI server), and every other mode
 # takes the announcement away (tci-announce off), with the card still open
@@ -48,8 +53,17 @@ esac
 if [ "$mode" = bridge ]; then
   "$LINK705_LIB/bridge-precheck" || { echo "set-mode: the bridge cannot be started; nothing was changed" >&2; exit 1; }
 fi
+# TCIBridge (beta) chosen on the TCI tab: the drop-in that makes the TCI unit
+# start it is in place, a plain file (the helper tcibridge writes it).
+tcibridge_dropin="$LINK705_ROOT/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
+tcibridge=no
+if [ -f "$tcibridge_dropin" ] && [ ! -L "$tcibridge_dropin" ]; then tcibridge=yes; fi
 if [ "$mode" = tci ]; then
-  "$LINK705_LIB/tci-precheck" || { echo "set-mode: the TCI server cannot be started; nothing was changed" >&2; exit 1; }
+  if [ "$tcibridge" = yes ]; then
+    "$LINK705_LIB/tcibridge-run" check || { echo "set-mode: TCIBridge cannot be started; nothing was changed" >&2; exit 1; }
+  else
+    "$LINK705_LIB/tci-precheck" || { echo "set-mode: the TCI server cannot be started; nothing was changed" >&2; exit 1; }
+  fi
 fi
 
 if [ "$mode" = varanny ]; then
@@ -100,11 +114,14 @@ case "$mode" in
     radio_rx set-mode
     # Find the radio with both locks already held; 3 is "no radio", a normal
     # state (the server waits for one), any other exit fails the change.
-    LINK705_RADIO_HELD=1 LINK705_CARD_HELD=1 "$LINK705_LIB/tci-detect"
-    case $? in
-      0|3) ;;
-      *) echo "set-mode: failed: tci-detect" >&2; exit 1 ;;
-    esac
+    # Not for TCIBridge: its radio is set up on its own page.
+    if [ "$tcibridge" = no ]; then
+      LINK705_RADIO_HELD=1 LINK705_CARD_HELD=1 "$LINK705_LIB/tci-detect"
+      case $? in
+        0|3) ;;
+        *) echo "set-mode: failed: tci-detect" >&2; exit 1 ;;
+      esac
+    fi
     step systemctl enable link705-tci
     announce on ;;
   varanny)

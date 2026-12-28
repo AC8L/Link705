@@ -66,6 +66,11 @@ test-sh:
 	bash scripts/tci-save_test.sh
 	bash scripts/tci-announce_test.sh
 	bash scripts/tci-detect_test.sh
+	bash scripts/tcibridge-audio_test.sh
+	bash scripts/tcibridge-ports_test.sh
+	bash scripts/tcibridge-run_test.sh
+	bash scripts/tcibridge-unit_test.sh
+	bash scripts/tcibridge_test.sh
 	bash scripts/varanny-save_test.sh
 	bash scripts/varanny-run_test.sh
 	bash scripts/varanny-launch_test.sh

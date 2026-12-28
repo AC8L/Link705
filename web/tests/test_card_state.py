@@ -150,7 +150,8 @@ def card(tmp_path):
 
 
 TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network",
-       "default_login", "default_login_user", "ssh", "tailscale", "tci", "varanny", "gps", "timeserver", "update"}
+       "default_login", "default_login_user", "ssh", "tailscale", "tci", "tcibridge", "varanny", "gps", "timeserver",
+       "update"}
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
     "modes": {"bridge", "emulator", "tci", "varanny", "bridge_error", "emulator_error", "tci_error",
@@ -2841,3 +2842,156 @@ def test_update_fallback_when_its_part_fails(card):
     check_shape(s)
     assert s["update"]["fetch"] == "" and s["update"]["newer"] is False
     assert s["update"]["installer_card"] is False and s["update"]["latest_age"] is None
+
+
+# TCIBridge (beta): the program the TCI tab installs, and the choice.
+
+TB_EMPTY = {"installed": False, "version": "", "pinned": "", "chosen": False, "fetch": "",
+            "fetch_reason": "", "fetch_bytes": None, "fetch_total": None, "rig": "", "port": "",
+            "present": False}
+TB_V = "1.0.6-link705.1"
+TB_DROPIN = "etc/systemd/system/link705-tci.service.d/tcibridge.conf"
+
+
+def tb_install(card, version=TB_V):
+    home = card.root / "opt/link705-tcibridge" / version
+    for f in ("tci-bridge", "hamlib/bin/rigctl", "hamlib/bin/rigctld"):
+        write(home / f, "x").chmod(0o755)
+    link = card.root / "opt/link705-tcibridge/current"
+    if link.is_symlink():
+        link.unlink()
+    link.symlink_to(version)
+    return home
+
+
+def test_tcibridge_on_a_card_without_it(card):
+    assert card.run()["tcibridge"] == TB_EMPTY
+
+
+def test_tcibridge_installed_needs_its_three_programs(card):
+    home = tb_install(card)
+    t = card.run()["tcibridge"]
+    assert t["installed"] is True and t["version"] == TB_V and t["present"] is True and t["chosen"] is False
+    (home / "hamlib/bin/rigctld").chmod(0o644)
+    assert card.run()["tcibridge"]["installed"] is False
+    (home / "hamlib/bin/rigctld").chmod(0o755)
+    (home / "tci-bridge").unlink()
+    t = card.run()["tcibridge"]
+    assert t["installed"] is False and t["present"] is True
+
+
+def test_tcibridge_version_is_the_name_current_points_at_when_it_is_a_version(card):
+    tb_install(card, "not-a-version")
+    t = card.run()["tcibridge"]
+    assert t["version"] == "" and t["installed"] is True
+    tb_install(card, "1.0.7-link705.12")
+    assert card.run()["tcibridge"]["version"] == "1.0.7-link705.12"
+
+
+def test_tcibridge_pinned_version(card):
+    write(card.root / "usr/local/share/link705/tcibridge.version", TB_V + "\n")
+    assert card.run()["tcibridge"]["pinned"] == TB_V
+    write(card.root / "usr/local/share/link705/tcibridge.version", "1.0.6\n")
+    assert card.run()["tcibridge"]["pinned"] == ""
+
+
+def test_tcibridge_chosen_is_the_drop_in_as_a_plain_file(card):
+    d = write(card.root / TB_DROPIN, "[Service]\n")
+    t = card.run()["tcibridge"]
+    assert t["chosen"] is True and t["present"] is True and t["installed"] is False
+    d.unlink()
+    d.symlink_to("/nonexistent")
+    t = card.run()["tcibridge"]
+    assert t["chosen"] is False and t["present"] is True
+
+
+def test_tcibridge_fetch_status_bytes_and_total(card):
+    card.state("active.link705-tcibridge-fetch.service", "activating")
+    write(card.run_dir / "tcibridge-fetch.status", "downloading\n")
+    write(card.run_dir / "tcibridge-fetch.size", "9000000\n")
+    write(card.root / ("var/lib/link705/staging-tcibridge/link705-tcibridge-%s-arm64.tar.gz" % TB_V), "x" * 1234)
+    t = card.run()["tcibridge"]
+    assert (t["fetch"], t["fetch_bytes"], t["fetch_total"]) == ("downloading", 1234, 9000000)
+    # The unit gone while the status still says downloading: cut short.
+    card.state("active.link705-tcibridge-fetch.service", "inactive")
+    t = card.run()["tcibridge"]
+    assert (t["fetch"], t["fetch_reason"]) == ("failed", "interrupted")
+    write(card.run_dir / "tcibridge-fetch.status", "failed: the download of x failed: is there internet?\n")
+    t = card.run()["tcibridge"]
+    assert (t["fetch"], t["fetch_reason"]) == ("failed", "the download of x failed: is there internet?")
+    write(card.run_dir / "tcibridge-fetch.status", "done\n")
+    assert card.run()["tcibridge"]["fetch"] == "done"
+
+
+TB_CONFIG = {"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "baud_rate": 9600,
+             "serial_port": "/run/link705-tci/ports/Digirig_Zero-Radio_B"}
+
+
+def test_tcibridge_radio_comes_from_the_running_settings_then_the_saved_ones(card):
+    write(card.root / TB_DROPIN, "[Service]\n")
+    write(card.root / "etc/link705/tcibridge.json", json.dumps(TB_CONFIG))
+    t = card.run()["tcibridge"]
+    assert (t["rig"], t["port"]) == ("Lab599 TX-500MP", "/dev/ttySC1")
+    write(card.root / "run/link705-tci/tcibridge/config.json", json.dumps(
+        dict(TB_CONFIG, rig_name="QRP Labs QMX", serial_port="/run/link705-tci/ports/usb-QMX")))
+    t = card.run()["tcibridge"]
+    assert (t["rig"], t["port"]) == ("QRP Labs QMX", "/dev/serial/by-id/usb-QMX")
+    write(card.root / "run/link705-tci/tcibridge/config.json", json.dumps(
+        dict(TB_CONFIG, serial_port="/dev/ttyUSB0")))
+    assert card.run()["tcibridge"]["port"] == "/dev/ttyUSB0"
+
+
+@pytest.mark.parametrize("text", ["not json", "[1]", '{"rig_name": 5, "serial_port": 7}',
+                                  json.dumps({"rig_name": "x" * 101, "serial_port": "relative"}),
+                                  json.dumps({"rig_name": "a\nb", "serial_port": "/dev/tty x"}),
+                                  json.dumps(TB_CONFIG) + " " * 5000])
+def test_tcibridge_settings_that_are_not_his_give_no_radio(card, text):
+    write(card.root / TB_DROPIN, "[Service]\n")
+    write(card.root / "run/link705-tci/tcibridge/config.json", text)
+    t = card.run()["tcibridge"]
+    assert (t["rig"], t["port"]) == ("", "")
+
+
+def test_tcibridge_settings_are_not_read_through_a_link(card):
+    write(card.root / TB_DROPIN, "[Service]\n")
+    real = write(card.root / "elsewhere/config.json", json.dumps(TB_CONFIG))
+    run = card.root / "run/link705-tci/tcibridge"
+    run.mkdir(parents=True)
+    (run / "config.json").symlink_to(real)
+    assert card.run()["tcibridge"]["rig"] == ""
+    (run / "config.json").unlink()
+    run.rmdir()
+    run.symlink_to(real.parent)
+    assert card.run()["tcibridge"]["rig"] == ""
+
+
+def test_with_tcibridge_chosen_the_tci_part_names_only_its_port(card):
+    # The card's own choice in tci.env is not what is served; the GPS page
+    # still has to know which port the radio is on.
+    write(card.root / "etc/link705/tci.env",
+          "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\nCAT_BAUD=115200\nTCI_PIN=auto\n")
+    write(card.root / "etc/link705/tcibridge.json", json.dumps(TB_CONFIG))
+    assert card.run()["tci"]["model"] == "qmx"          # not chosen: the card's own server
+    write(card.root / TB_DROPIN, "[Service]\n")
+    t = card.run()["tci"]
+    assert t == dict(TCI_EMPTY, cat_device="/dev/ttySC1", cat_baud=9600, place="radio B")
+    write(card.root / "etc/link705/tcibridge.json", "{}")
+    assert card.run()["tci"] == TCI_EMPTY
+
+
+def test_tcibridge_fallback_when_its_part_fails(card):
+    code = ("import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('card_state', sys.argv[1])\n"
+            "m = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(m)\n"
+            "def broken():\n"
+            "    raise RuntimeError('broken')\n"
+            "m.tcibridge = broken\n"
+            "m.main()\n")
+    env = {"PATH": "%s:/usr/bin:/bin" % card.fakes, "LINK705_ROOT": str(card.root),
+           "LINK705_RUN": str(card.run_dir), "LINK705_LIB": str(card.lib),
+           "LINK705_SERIAL_DIRS": "%s %s" % (card.by_id, card.by_path)}
+    out = subprocess.run([sys.executable, "-B", "-c", code, str(SCRIPT)], capture_output=True, text=True,
+                         env=env, timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout)["tcibridge"] == TB_EMPTY

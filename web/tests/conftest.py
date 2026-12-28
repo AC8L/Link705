@@ -61,6 +61,11 @@ def default_state():
                     "radio": {"model": "", "cat_device": "", "cat_baud": None, "chosen": False,
                               "pin": "", "how": "", "channel": "", "place": "usb", "found": [],
                               "found_at": None, "notes": []}},
+        # TCIBridge (beta) not installed: card-state's form on a card with
+        # this release's pin.
+        "tcibridge": {"installed": False, "version": "", "pinned": "1.0.6-link705.1",
+                      "chosen": False, "fetch": "", "fetch_reason": "", "fetch_bytes": None,
+                      "fetch_total": None, "rig": "", "port": "", "present": False},
         "bridge": {"name": "TX-500MP", "name_own": "link705", "name_set": True,
                    "has_password": True, "tx_volume": 70},
         "qft8": {"installed": True, "fetch": "done", "fetch_reason": "", "version": "3.39",
@@ -212,6 +217,9 @@ class FakeCard:
 
     def tailscale(self, action):
         return self._call("tailscale", action)
+
+    def tcibridge(self, action):
+        return self._call("tcibridge", action)
 
     def gps(self, action):
         return self._call("gps", action)

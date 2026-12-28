@@ -174,6 +174,36 @@ for u in qft8-bridge link705d link705-tci link705-varanny link705-web link705-ne
 done
 # Tailscale is not removed from the pages: its removal unit is not installed.
 [ ! -e "$root/etc/systemd/system/link705-tailscale-remove.service" ] || fail "table: Tailscale's removal unit is installed"
+# TCIBridge (beta): the stand-ins under the five names his program looks for
+# on PATH, the ALSA file, the drop-in's source and both pins, the five helpers
+# (also in the loop above), its two services and the path unit, the staging
+# folder. A card that has not chosen it gets no drop-in and no program.
+tbin="$lib/tcibridge-bin"
+want "$tbin/rigctld" 755 "$repo/deploy/tcibridge-bin/rigctld.py"
+# The name TCIBridge looks up first for the TX-500MP (model 2060): the filter too.
+want "$tbin/rigctld-tx500mp" 755 "$repo/deploy/tcibridge-bin/rigctld.py"
+want "$tbin/arecord" 755 "$repo/deploy/tcibridge-bin/audio.sh"
+want "$tbin/aplay" 755 "$repo/deploy/tcibridge-bin/audio.sh"
+want "$tbin/amixer" 755 "$repo/deploy/tcibridge-bin/nothing.sh"
+want "$tbin/avahi-publish-service" 755 "$repo/deploy/tcibridge-bin/nothing.sh"
+[ "$(ls "$root/$tbin" | LC_ALL=C sort | tr '\n' ' ')" = "amixer aplay arecord avahi-publish-service rigctld rigctld-tx500mp " ] ||
+  fail "table: tcibridge-bin holds $(ls "$root/$tbin" | tr '\n' ' ')"
+want "$share/tcibridge-asound.conf" 644 "$repo/deploy/tcibridge-asound.conf"
+want "$share/link705-tci-tcibridge.conf" 644 "$repo/deploy/link705-tci-tcibridge.conf"
+want "$share/tcibridge.version" 644 "$repo/deploy/tcibridge.version"
+want "$share/tcibridge.sha256" 644 "$repo/deploy/tcibridge.sha256"
+want "$lib/tcibridge" 755 "$repo/deploy/helpers/tcibridge.sh"
+want "$lib/tcibridge-run" 755 "$repo/deploy/helpers/tcibridge-run.sh"
+want "$lib/tcibridge-ports" 755 "$repo/deploy/helpers/tcibridge-ports.sh"
+want "$lib/tcibridge-config" 755 "$repo/deploy/helpers/tcibridge-config.py"
+want "$lib/tcibridge-unpack" 755 "$repo/deploy/helpers/tcibridge-unpack.py"
+want etc/systemd/system/link705-tcibridge-fetch.service 644 "$repo/deploy/link705-tcibridge-fetch.service"
+want etc/systemd/system/link705-tcibridge-save.service 644 "$repo/deploy/link705-tcibridge-save.service"
+want etc/systemd/system/link705-tcibridge-save.path 644 "$repo/deploy/link705-tcibridge-save.path"
+want var/lib/link705/staging-tcibridge 755
+[ ! -e "$root/etc/systemd/system/link705-tci.service.d" ] || fail "table: a fresh install made the TCI unit a drop-in folder: $(ls "$root/etc/systemd/system/link705-tci.service.d")"
+[ ! -e "$root/opt/link705-tcibridge" ] || fail "table: a fresh install made /opt/link705-tcibridge"
+[ ! -e "$root/etc/link705/tcibridge.json" ] || fail "table: a fresh install made tcibridge.json"
 # The card's default sound levels when a USB sound device appears: the udev
 # rule that starts link705-sound-defaults.service.
 want etc/udev/rules.d/90-link705-sound-defaults.rules 644 "$repo/deploy/link705-sound-defaults.rules"
@@ -298,13 +328,20 @@ up_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update'
 up_rules=$(printf '%s\n' "$rules" | grep -E '/update( |$)')
 up_want=$(for v in check start on off betas-on betas-off; do echo "$up_prefix $v"; done)
 [ "$up_rules" = "$up_want" ] || fail "sudo: the update helper's lines are not exactly its six verbs: $up_rules"
-others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|gps|update)( |$)' | grep -v -x -F "$detect_rule")
+# TCIBridge's helper the same way: the four verbs of the TCI tab, no other
+# (run-install is its unit's, save its path unit's, reset the factory reset's).
+tb_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tcibridge'
+tb_rules=$(printf '%s\n' "$rules" | grep -E '/tcibridge( |$)')
+tb_want=$(for v in start-install remove use-link705 use-tcibridge; do echo "$tb_prefix $v"; done)
+[ "$tb_rules" = "$tb_want" ] || fail "sudo: the tcibridge helper's lines are not exactly its four verbs: $tb_rules"
+printf '%s\n' "$rules" | grep -q -E '/tcibridge-(run|ports|config|unpack)' && fail "sudo: a line names one of TCIBridge's inner helpers"
+others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|gps|update|tcibridge)( |$)' | grep -v -x -F "$detect_rule")
 [ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 12 ] || fail "sudo: not twelve other rules: $others"
 printf '%s\n' "$others" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
   fail "sudo: a line of another form: $(printf '%s\n' "$others" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
 names=$(printf '%s\n' "$others" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
 [ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login tci-save varanny-save wifi " ] || fail "sudo: helpers named: $names"
-for n in $names tailscale tci-detect update; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
+for n in $names tailscale tci-detect update tcibridge; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
 # The real visudo, if the machine has one (the fake is first on PATH).
 real_visudo=$(PATH=${PATH#"$tmp/bin:"} command -v visudo 2>/dev/null || true)
 if [ -n "$real_visudo" ]; then
@@ -313,7 +350,7 @@ if [ -n "$real_visudo" ]; then
 else
   echo "skip - visudo is not on this machine: the sudoers file was not checked with it"
 fi
-ok "the sudo rule: twelve lines of the one form, tci-detect with exactly --again, the update helper with its six verbs, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+ok "the sudo rule: twelve lines of the one form, tci-detect with exactly --again, the tcibridge helper with exactly four verbs, the update helper with its six verbs, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
 
 # --- GPS: the sudo lines (Task 6) ---
 gps_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps'
@@ -496,6 +533,32 @@ install "$r2"
 [ "$(mode "$r2/$saved")" = 644 ] || fail "upgrade: mode $(mode "$r2/$saved")"
 [ "$(grep -c 'sound-saved' "$tmp/out")" = 1 ] && grep -q 'stored before' "$tmp/out" || fail "upgrade: not said in one line: $(cat "$tmp/out")"
 ok "an upgrade (no sound-saved, an asound.state): every card id with a section at a line's start, once each, nothing else; said in one line"
+
+# --- TCIBridge chosen: an update replaces its drop-in and keeps the rest ---
+tb="$tmp/tbroot"
+fresh "$tb"; install "$tb"
+[ "$rc" -eq 0 ] || fail "tcibridge: exit $rc: $(cat "$tmp/err")"
+tbd="$tb/etc/systemd/system/link705-tci.service.d"
+mkdir -p "$tbd" "$tb/opt/link705-tcibridge/1.0.6-link705.1/hamlib/bin"
+echo 'an earlier release wrote this' > "$tbd/tcibridge.conf"; chmod 600 "$tbd/tcibridge.conf"
+echo 'his program' > "$tb/opt/link705-tcibridge/1.0.6-link705.1/tci-bridge"; chmod 755 "$tb/opt/link705-tcibridge/1.0.6-link705.1/tci-bridge"
+ln -s 1.0.6-link705.1 "$tb/opt/link705-tcibridge/current"
+printf '{\n  "rig_model": 2060\n}\n' > "$tb/etc/link705/tcibridge.json"
+kept_before=$(listing "$tb/opt/link705-tcibridge"; shasum -a 256 < "$tb/etc/link705/tcibridge.json")
+install "$tb"
+[ "$rc" -eq 0 ] || fail "tcibridge: second run: exit $rc: $(cat "$tmp/err")"
+cmp -s "$repo/deploy/link705-tci-tcibridge.conf" "$tbd/tcibridge.conf" || fail "tcibridge: a drop-in in place was not replaced by this release's: $(cat "$tbd/tcibridge.conf")"
+[ "$(mode "$tbd/tcibridge.conf")" = 644 ] || fail "tcibridge: the drop-in has mode $(mode "$tbd/tcibridge.conf")"
+[ "$(listing "$tb/opt/link705-tcibridge"; shasum -a 256 < "$tb/etc/link705/tcibridge.json")" = "$kept_before" ] || fail "tcibridge: the program or its saved settings changed"
+[ "$(readlink "$tb/opt/link705-tcibridge/current")" = 1.0.6-link705.1 ] || fail "tcibridge: current no longer names the version"
+before=$(listing "$tb")
+install "$tb"
+[ "$(listing "$tb")" = "$before" ] || fail "tcibridge: a third run changed something"
+# A link there is not the choice (set-mode and the pages agree): left as it is.
+rm -f "$tbd/tcibridge.conf"; echo elsewhere > "$tmp/elsewhere.conf"; ln -s "$tmp/elsewhere.conf" "$tbd/tcibridge.conf"
+install "$tb"
+[ -L "$tbd/tcibridge.conf" ] && [ "$(cat "$tmp/elsewhere.conf")" = elsewhere ] || fail "tcibridge: a drop-in that is a link was replaced or written through"
+ok "TCIBridge chosen: the drop-in in place becomes this release's (644), the program, its current link and its saved settings are untouched, a third run changes nothing; a drop-in that is a link is left alone"
 
 # --- a second run ---
 listing "$root" > "$tmp/list.1"
@@ -976,6 +1039,9 @@ grep -q -E '^systemctl enable( .*)? link705-qft8-(fetch|remove)' "$tmp/calls" &&
 grep -q -x 'systemctl enable link705-update-resume.service' "$tmp/calls" || fail "system: the update's resume at boot is not enabled: $(calls)"
 grep -q -x 'systemctl enable link705-hat-boot.service' "$tmp/calls" || fail "system: the Digirig Zero's boot step is not enabled: $(calls)"
 grep -q -E '^systemctl enable( .*)? link705-update\.service' "$tmp/calls" && fail "system: the update itself is enabled: $(calls)"
+grep -q -E '^systemctl (enable|start|restart)( .*)? link705-tcibridge' "$tmp/calls" && fail "system: a TCIBridge unit is enabled or started: $(calls)"
+[ -f "$sys/etc/systemd/system/link705-tcibridge-save.path" ] || fail "system: TCIBridge's path unit is not installed"
+grep -q -E '^chown root:root .*link705-tcibridge-save\.path' "$tmp/calls" || fail "system: TCIBridge's path unit not given to root: $(grep '^chown' "$tmp/calls")"
 grep -q -x 'systemctl disable link705-qft8-fetch.service' "$tmp/calls" || fail "system: the qFT8 download an earlier install enabled is not disabled: $(calls)"
 grep -q -E '^systemctl start( .*)? link705-qft8-fetch|qft8-fetch (run|start)' "$tmp/calls" && fail "system: a download was started: $(calls)"
 grep -q -E '^systemctl (enable|disable|mask|unmask)( .*)? (qft8-bridge|link705d)(\.service)?( |$)' "$tmp/calls" && fail "system: a mode was enabled or disabled: $(calls)"

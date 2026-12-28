@@ -1,0 +1,10 @@
+[Unit]
+Description=Link-705: watch the settings saved on TCIBridge's own page
+# TCIBridge (beta) writes its settings to config.json in a folder in memory;
+# the card's SD is read-only. When the file changes, link705-tcibridge-save
+# copies it to the card. Wanted only by the TCI unit's TCIBridge drop-in, and
+# stopped with the TCI unit.
+PartOf=link705-tci.service
+
+[Path]
+PathChanged=/run/link705-tci/tcibridge/config.json

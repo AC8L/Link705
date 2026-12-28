@@ -389,8 +389,115 @@ def tci_settings():
     tci-run chose, found or named) when it exists, else /etc/link705/tci.env
     (the Initialize page writes it). Its profile, port, baud, sound channel,
     PIN and how it was found, whether one is chosen (the server does not start
-    without), and what tci-detect found."""
+    without), and what tci-detect found.
+
+    With TCIBridge (beta) chosen on the TCI tab, the card's own server serves
+    nothing: the part is the empty form, with the port and baud rate of
+    TCIBridge's settings (so that the pages know which port a radio is on)
+    and what tci-detect found."""
+    if tcibridge_chosen():
+        settings = tcibridge_settings()
+        device = tcibridge_device(settings.get("serial_port", ""))
+        return dict(TCI_EMPTY, cat_device=device, cat_baud=settings.get("baud_rate"),
+                    place=HAT_PLACES.get(device, "usb"), **tci_found())
     return served_radio("/run/link705-tci/serving")
+
+
+HAT_PLACES = {"/dev/ttySC0": "radio A", "/dev/ttySC1": "radio B"}
+# TCIBridge (beta): the helper tcibridge installs it and writes the drop-in.
+TCIBRIDGE_VERSION_RE = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}-link705\.[0-9]{1,4}")
+TCIBRIDGE_ARCHIVE_RE = re.compile(r"link705-tcibridge-.*-arm64\.tar\.gz")
+TCIBRIDGE_ROOT = "/opt/link705-tcibridge"
+TCIBRIDGE_DROPIN = "/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
+TCIBRIDGE_RUNNING = "/run/link705-tci/tcibridge/config.json"
+TCIBRIDGE_SAVED = "/etc/link705/tcibridge.json"
+TCIBRIDGE_HAT = {"Digirig_Zero-Radio_A": "/dev/ttySC0", "Digirig_Zero-Radio_B": "/dev/ttySC1"}
+
+
+def tcibridge_version(text):
+    return text if isinstance(text, str) and TCIBRIDGE_VERSION_RE.fullmatch(text) else ""
+
+
+def tcibridge_chosen():
+    """The TCI unit starts TCIBridge: its drop-in is there, a plain file."""
+    p = under_root(TCIBRIDGE_DROPIN)
+    return os.path.isfile(p) and not os.path.islink(p)
+
+
+def tcibridge_settings():
+    """What the pages show of TCIBridge's settings: rig_name, serial_port and
+    baud_rate, from the running config.json (in a folder of the user it runs
+    as: no link followed, at most 4096 bytes), else the copy saved on the
+    card. Only values of the shape tcibridge-config accepts; {} without any."""
+    for path in (TCIBRIDGE_RUNNING, TCIBRIDGE_SAVED):
+        full = under_root(path)
+        if os.path.islink(os.path.dirname(full)):
+            continue
+        text = read_small(full, 4096)
+        if text is None:
+            continue
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        out = {}
+        name, port, baud = data.get("rig_name"), data.get("serial_port"), data.get("baud_rate")
+        if isinstance(name, str) and len(name) <= 100 and name.isprintable():
+            out["rig_name"] = name
+        if isinstance(port, str) and re.fullmatch(r"/[!-~]{0,254}", port):
+            out["serial_port"] = port
+        if type(baud) is int and 300 <= baud <= 4000000:
+            out["baud_rate"] = baud
+        return out
+    return {}
+
+
+def tcibridge_device(port):
+    """The device a serial_port of TCIBridge's settings means, as
+    tcibridge-config device gives it: a name in the folder "ports" is the
+    hat's port or the port's stable name."""
+    folder, _, name = port.rpartition("/")
+    if name and folder.rpartition("/")[2] == "ports":
+        return TCIBRIDGE_HAT.get(name, "/dev/serial/by-id/" + name)
+    return port
+
+
+def tcibridge():
+    """TCIBridge (beta) on the card. installed: tci-bridge, rigctl and rigctld
+    under /opt/link705-tcibridge/current are executable files (tcibridge-run
+    check means the same). version: the name current points at, pinned: the
+    one this card's software names. chosen: the TCI unit starts it. fetch,
+    fetch_reason, fetch_bytes, fetch_total: the install's progress, as for
+    qFT8. rig, port: the radio set on its own page. present: something
+    "tcibridge remove" would take away."""
+    home = under_root(TCIBRIDGE_ROOT)
+    current = os.path.join(home, "current")
+    installed = all(os.path.isfile(p) and os.access(p, os.X_OK)
+                    for p in (os.path.join(current, f)
+                              for f in ("tci-bridge", "hamlib/bin/rigctl", "hamlib/bin/rigctld")))
+    try:
+        in_use = tcibridge_version(os.path.basename(os.readlink(current)))
+    except OSError:
+        in_use = ""
+    word, reason = fetch_status("tcibridge-fetch.status", "link705-tcibridge-fetch.service", limit=4096)
+    settings = tcibridge_settings()
+    return {"installed": installed, "version": in_use,
+            "pinned": tcibridge_version(first_line(read_text(
+                under_root("/usr/local/share/link705/tcibridge.version")))),
+            "chosen": tcibridge_chosen(), "fetch": word, "fetch_reason": reason,
+            "fetch_bytes": fetch_bytes("/var/lib/link705/staging-tcibridge", TCIBRIDGE_ARCHIVE_RE),
+            "fetch_total": fetch_total("tcibridge-fetch.size"),
+            "rig": settings.get("rig_name", ""),
+            "port": tcibridge_device(settings.get("serial_port", "")),
+            "present": any(os.path.lexists(under_root(p))
+                           for p in (TCIBRIDGE_ROOT, TCIBRIDGE_DROPIN, TCIBRIDGE_SAVED))}
+
+
+NO_TCIBRIDGE = {"installed": False, "version": "", "pinned": "", "chosen": False, "fetch": "",
+                "fetch_reason": "", "fetch_bytes": None, "fetch_total": None, "rig": "", "port": "",
+                "present": False}
 
 
 def served_radio(serving):
@@ -1623,6 +1730,7 @@ def main():
                                     "ap_default_password": False, "saved": [], "nearby": [],
                                     "mdns": None}),
     }
+    state["tcibridge"] = safely(tcibridge, dict(NO_TCIBRIDGE))
     state["update"] = safely(update, dict(NO_UPDATE))
     state["tailscale"] = safely(tailscale, dict(NO_TAILSCALE))
     state["gps"] = safely(gps, dict(NO_GPS, sources=[], radio_ports=[]), config, tci)

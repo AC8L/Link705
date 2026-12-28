@@ -97,6 +97,11 @@ bad=$(cd "$tmp" && {
 } | sort -u)
 [ -z "$bad" ] || die "refused, nothing copied: these must not be published:
 $bad"
+# TCIBridge's checksum of all zeros stands for a release that is not published
+# yet: a card with it can install nothing from its TCI tab.
+if grep -q -E '^0{64}([[:space:]]|$)' "$tmp/deploy/tcibridge.sha256" 2>/dev/null; then
+  die "refused, nothing copied: deploy/tcibridge.sha256 still holds the placeholder (all zeros): publish the TCIBridge release for the card and put its file's SHA-256 there"
+fi
 
 excl=()
 for p in $PUBLIC_OWN; do excl+=(--exclude "/$p"); done

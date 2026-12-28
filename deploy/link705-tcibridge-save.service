@@ -1,0 +1,9 @@
+[Unit]
+Description=Link-705: keep TCIBridge's settings on the card
+# Started by link705-tcibridge-save.path when TCIBridge's config.json changes.
+# As root, because the card must be made writable for a moment; the file is
+# read as untrusted input (tcibridge save, tcibridge-config check).
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/link705/tcibridge save

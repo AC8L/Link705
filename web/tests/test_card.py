@@ -266,6 +266,27 @@ def test_tailscale_has_no_removal_and_start_remove_is_refused_before_sudo(lib, t
     assert not seen.exists()
 
 
+def test_tcibridge_runs_its_four_verbs_and_refuses_the_rest_before_sudo(lib, tmp_path):
+    from link705web.card import TCIBRIDGE_VERBS
+    assert TCIBRIDGE_VERBS == ("start-install", "remove", "use-link705", "use-tcibridge")
+    seen = tmp_path / "sudo-ran"
+    fake_sudo = helper(tmp_path, "fake-sudo", 'shift 2; printf "%%s\\n" "$*" >> "%s"\n' % seen)
+    helper(lib, "tcibridge", "exit 0\n")
+    card = Card(helper_dir=str(lib), sudo=(str(fake_sudo), "-n"))
+    for verb in ("run-install", "save", "reset", "", "remove; reboot"):
+        assert card.tcibridge(verb).ok is False
+    assert not seen.exists()
+    for verb in TCIBRIDGE_VERBS:
+        assert card.tcibridge(verb).ok is True
+    assert seen.read_text().split() == list(TCIBRIDGE_VERBS)
+
+
+def test_tcibridge_that_takes_too_long_is_left_to_finish(lib, card):
+    helper(lib, "tcibridge", "sleep 2\n")
+    card.DETECT_TIMEOUT = 0.2
+    assert card.tcibridge("use-tcibridge") == Result(False, "", "timed out")
+
+
 def test_tci_detect_runs_detect_again_and_no_radio_found_is_not_a_failure(lib, card, tmp_path):
     out = tmp_path / "args"
     helper(lib, "tci-detect", 'for a in "$@"; do printf "%%s|" "$a"; done > "%s"\nexit 3\n' % out)

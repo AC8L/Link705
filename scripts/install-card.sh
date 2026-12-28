@@ -93,7 +93,13 @@ AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 # finishes an update that was cut short, and does nothing otherwise.
 # link705-hat-boot is enabled: at boot it finds a Digirig Zero hat whose
 # EEPROM is blank and puts Digirig's overlay line in config.txt (hat-boot).
-UNITS="qft8-bridge link705d link705-tci link705-varanny link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot link705-gpsd link705-gps-i2c@ link705-gps-hotplug@"
+# TCIBridge (beta), the second TCI server of the TCI tab: its install unit
+# (link705-tcibridge-fetch, started by the tab) and the unit that keeps the
+# settings made on its page (link705-tcibridge-save, started by PATH_UNITS'
+# link705-tcibridge-save.path, which the TCI unit's drop-in wants). None is
+# enabled here, and the drop-in is put in place only by the tab's choice.
+UNITS="qft8-bridge link705d link705-tci link705-varanny link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot link705-gpsd link705-gps-i2c@ link705-gps-hotplug@ link705-tcibridge-fetch link705-tcibridge-save"
+PATH_UNITS="link705-tcibridge-save"
 OLD_UNITS="link705-tailscale-remove"
 ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults link705-update-resume link705-hat-boot"
 
@@ -144,7 +150,7 @@ fi
 run=${LINK705_RUN:-$R/run/link705}
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-for f in VERSION bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/helpers/hat-lib.sh deploy/digirig-zero-mixer-off.conf deploy/helpers/tailscale.sh deploy/helpers/tailscale-bind.sh deploy/helpers/tailscale-watch.sh deploy/tailscale.version deploy/tailscale.sha256 deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
+for f in VERSION deploy/tcibridge-bin/rigctld.py deploy/tcibridge-bin/audio.sh deploy/tcibridge-bin/nothing.sh deploy/tcibridge-asound.conf deploy/link705-tci-tcibridge.conf deploy/tcibridge.version deploy/tcibridge.sha256 deploy/link705-tcibridge-save.path bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/helpers/hat-lib.sh deploy/digirig-zero-mixer-off.conf deploy/helpers/tailscale.sh deploy/helpers/tailscale-bind.sh deploy/helpers/tailscale-watch.sh deploy/tailscale.version deploy/tailscale.sha256 deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
   tci/link705tci/__main__.py deploy/link705-tci.service deploy/tci.env.example \
   deploy/link705-varanny.service deploy/varanny.env.example deploy/varanny-asound.conf deploy/licenses/xara-LICENSE deploy/licenses/varanny-LICENSE deploy/licenses/THIRD-PARTY-LICENSES.txt \
   scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
@@ -301,6 +307,16 @@ files_part() {
       *) die "deploy/helpers/$b is neither .sh nor .py" ;;
     esac
   done
+  # TCIBridge's stand-ins, under the names his program looks for on PATH
+  # (tcibridge-run puts this folder first): the filter in front of rigctld,
+  # the hat's one side for arecord and aplay, and nothing for amixer (the
+  # Sound page's levels stay) and avahi-publish-service (the card announces).
+  dir "$lib/tcibridge-bin" 755
+  # rigctld-tx500mp: the name TCIBridge looks up first for the TX-500MP
+  # (model 2060); found anywhere else it would run without the filter.
+  for name in rigctld rigctld-tx500mp; do put "$src/deploy/tcibridge-bin/rigctld.py" "$lib/tcibridge-bin/$name" 755; done
+  for name in arecord aplay; do put "$src/deploy/tcibridge-bin/audio.sh" "$lib/tcibridge-bin/$name" 755; done
+  for name in amixer avahi-publish-service; do put "$src/deploy/tcibridge-bin/nothing.sh" "$lib/tcibridge-bin/$name" 755; done
   put "$src/deploy/qft8-bridge-run.sh" "$lib/qft8-bridge-run" 755
   put "$src/deploy/bridge-name-default.sh" "$lib/bridge-name-default" 755
   put "$src/deploy/mdns-name.sh" "$lib/mdns-name" 755
@@ -319,7 +335,7 @@ files_part() {
   # stay on the card as the factory copies, which factory-reset puts back;
   # with them the pinned versions and checksums, the read-only lists and
   # Varanny's ALSA file.
-  for name in qft8.sha256 qft8.version tailscale.sha256 tailscale.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json tci.env.example varanny.env.example varanny-asound.conf; do
+  for name in qft8.sha256 qft8.version tailscale.sha256 tailscale.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json tci.env.example varanny.env.example varanny-asound.conf tcibridge.sha256 tcibridge.version tcibridge-asound.conf link705-tci-tcibridge.conf; do
     put "$src/deploy/$name" "$share/$name" 644
   done
   # The licences of XARA and Varanny, and of the libraries built into the
@@ -354,6 +370,16 @@ files_part() {
   done
 
   for name in $UNITS; do put "$src/deploy/$name.service" "$R/etc/systemd/system/$name.service" 644; done
+  for name in $PATH_UNITS; do put "$src/deploy/$name.path" "$R/etc/systemd/system/$name.path" 644; done
+  # A card that chose TCIBridge runs the TCI unit through a drop-in, a copy
+  # of the source in share: it becomes this release's, so a change to it
+  # reaches that card. A card that did not choose it gets none; a link there
+  # is not the choice and is left as it is. The program (/opt/link705-tcibridge)
+  # and its saved settings are the card's own and are not touched.
+  tcibridge_dropin="$R/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
+  if [ -f "$tcibridge_dropin" ] && [ ! -L "$tcibridge_dropin" ]; then
+    put "$src/deploy/link705-tci-tcibridge.conf" "$tcibridge_dropin" 644
+  fi
   for name in $OLD_UNITS; do
     f="$R/etc/systemd/system/$name.service"
     if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; echo "removed $f"; fi
@@ -392,6 +418,7 @@ files_part() {
   dir "$R/var/lib/link705" 755
   dir "$R/var/lib/link705/staging" 755
   dir "$R/var/lib/link705/staging-update" 755
+  dir "$R/var/lib/link705/staging-tcibridge" 755
   echo "files: $updated installed or updated, $kept already up to date"
 
   # The settings: made once and then kept. bridge-env-update also adds the
@@ -723,6 +750,7 @@ system_part() {
   chown -R root:root "$lib" "$share" "$R/opt/link705" "$R/var/lib/link705"
   chown root:root "$R/usr/local/sbin/remount" "$sudo_rule" "$tmpfiles"
   for u in $UNITS; do chown root:root "$R/etc/systemd/system/$u.service"; done
+  for u in $PATH_UNITS; do chown root:root "$R/etc/systemd/system/$u.path"; done
   chown root:root "$udev_rule" "$gps_udev_rule" "$gpsd_udev_override"
   chown root:root "$R/etc/link705" "$settings" "$tci_env" "$varanny_env"
   chmod 644 "$tci_env" "$varanny_env"

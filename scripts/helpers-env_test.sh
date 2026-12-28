@@ -125,6 +125,18 @@ bare 0 "$repo/deploy/bridge-name-default.sh"
 grep -q -x 'link705' "$tmp/out" || fail "bridge-name-default with no LINK705_* set printed: $(cat "$tmp/out")"
 ok "bridge-levels, bridge-radio and bridge-name-default with no LINK705_* set: no unbound variable"
 
+# TCIBridge's helpers: the pages' one refuses an unknown verb, the launcher's
+# check finds no program under this machine's /opt (a read, nothing written),
+# and the ports helper refuses a call without its folder.
+: > "$tmp/calls"
+bare 2 "$helpers/tcibridge.sh"
+bare 2 "$helpers/tcibridge.sh" bogus
+bare 1 "$helpers/tcibridge-run.sh" check
+grep -q -F "TCIBridge is not installed" "$tmp/err" || fail "tcibridge-run check: message: $(cat "$tmp/err")"
+bare 2 "$helpers/tcibridge-ports.sh"
+grep -q -E '^(mount|systemctl|flock)' "$tmp/calls" && fail "a TCIBridge helper's refusal did something: $(tr '\n' '|' < "$tmp/calls")"
+ok "tcibridge (no verb, an unknown one), tcibridge-run check (not installed) and tcibridge-ports (no folder) with no LINK705_* set: no unbound variable, nothing done"
+
 # --- read ---
 # The names card-lib.sh gives a default to.
 lib_defaults=$(sed -n 's/^: "\${\(LINK705_[A-Z_]*\):=.*/\1/p' "$helpers/card-lib.sh")

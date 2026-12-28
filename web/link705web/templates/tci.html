@@ -1,10 +1,55 @@
 {% extends "base.html" %}
+{% block refresh %}{% if tb.busy %}<meta http-equiv="refresh" content="3; url=/tci">{% endif %}{% endblock %}
 {% block content %}
 {% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
 
+{# Which server TCI runs: the card's own, or TCIBridge (beta), which is
+   installed from here. While it is being installed nothing can be changed. #}
 <div class="box first">
+  <h2>Choose TCI server</h2>
+  <form method="post" action="/tci/server">
+    <fieldset class="picks">
+      <label class="pick"><input type="radio" name="server" value="link705"{{ " checked" if not tb.chosen }}{{ " disabled" if tb.busy }}><span>Link705: the card's own server</span></label>
+      <label class="pick"><input type="radio" name="server" value="tcibridge"{{ " checked" if tb.chosen }}{{ " disabled" if tb.busy or not tb.installed }}><span>TCIBridge (beta), by Chris Olson AC9KH</span></label>
+    </fieldset>
+    {% if not tb.busy and (tb.installed or tb.chosen) %}
+    <p class="note">Save restarts the TCI server: a program using TCI is cut off for a few seconds.</p>
+    <div><button class="btn">Save</button></div>
+    {% endif %}
+  </form>
+  {% if tb.busy %}
+  <p class="notice wait">{{ tb.busy_line }}</p>
+  {# The bar: how far the download is, or with no value (drawn as busy). #}
+  <div class="progress">{% if tb.bar.value is not none %}<progress max="{{ tb.bar.max }}" value="{{ tb.bar.value }}"></progress>{% else %}<progress></progress>{% endif %}{% if tb.bar.text %}<span>{{ tb.bar.text }}</span>{% endif %}</div>
+  {% else %}
+  {% if tb.failure %}<p class="notice error">{{ tb.failure }}</p>{% endif %}
+  {% if tb.installed %}
+  <form method="post" action="/tci/tcibridge/remove"><p class="hint">TCIBridge {{ tb.version or "(version unknown)" }} is installed. <button class="link">Remove</button></p></form>
+  {% if tb.outdated %}
+  <form method="post" action="/tci/tcibridge/install"><button class="btn">Update to {{ tb.pinned }}</button></form>
+  {% endif %}
+  {% else %}
+  <p class="hint">TCIBridge is not installed.</p>
+  <form method="post" action="/tci/tcibridge/install"><button class="btn">Install</button></form>
+  <p class="note">About 3 MB, from github.com/AC8L/TCIBridge: the card needs the internet for it.</p>
+  {% if tb.present %}
+  <form method="post" action="/tci/tcibridge/remove"><p class="hint">Something of it is still on the card. <button class="link">Remove</button></p></form>
+  {% endif %}
+  {% endif %}
+  {% endif %}
+</div>
+
+<div class="box">
   <h2>TCI Server</h2>
-  {% if tci.chosen %}
+  {% if tb.chosen and not tb.installed %}
+  <p class="notice error">{{ tb_not_installed }}</p>
+  {% elif tb.chosen %}
+  <div class="kv"><span>Serving</span><span>TCIBridge</span></div>
+  <div class="kv"><span>Radio</span><span>{{ tb.radio or "no radio set yet" }}</span></div>
+  {% if tb.page %}<div class="kv"><span>Set the radio up</span><span><a href="{{ tb.page }}" target="_blank" rel="noopener">{{ tb.page }}</a></span></div>{% endif %}
+  {% if tci.address %}<div class="kv"><span>In the program</span><span>TCI server {{ tci.address }}</span></div>{% endif %}
+  <p class="note">With TCIBridge the radio, its port and its sound device are set on its own page, and the card's radio detection is not used. Radio A and Radio B are in its port list as Digirig_Zero-Radio_A and Digirig_Zero-Radio_B.</p>
+  {% elif tci.chosen %}
   <div class="kv"><span>Serving</span><span>{{ tci.name }} · {{ tci.place }}{% if tci.how %} · {{ tci.how }}{% endif %}</span></div>
   {% if tci.address %}<div class="kv"><span>In the program</span><span>TCI server {{ tci.address }}</span></div>{% endif %}
   {% else %}
@@ -13,6 +58,9 @@
   {% endif %}
 </div>
 
+{# The radio list, the radio choice and Detect again are the card's own
+   server's: with TCIBridge the radio is set on its page. #}
+{% if not tb.chosen %}
 <div class="box">
   <h2>Detected radios</h2>
   {% if tci.found %}
@@ -50,4 +98,5 @@
   <div><button class="btn">Detect again</button></div>
   <p class="note">Asks every radio port which radio is on it. A program using TCI is cut off for a few seconds. Opening a port can key a radio for a moment: use a dummy load the first time.</p>
 </form>
+{% endif %}
 {% endblock %}

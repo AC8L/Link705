@@ -51,7 +51,7 @@ h2 { margin: 0 0 4px; font-size: 12px; font-weight: 700; text-transform: upperca
 .state .more { font-weight: 400; }
 .hint { font-size: 12px; color: #51647a; }
 /* A row's text lines may break anywhere, so a long word (a full Tailscale name) never widens the table. */
-.state, .hint { overflow-wrap: anywhere; }
+.state, .hint, .note { overflow-wrap: anywhere; }
 .reason, .text, .notice { white-space: pre-wrap; overflow-wrap: anywhere; }
 .reason { font: 12px/1.35 ui-monospace, Menlo, monospace; color: #a01010; margin-top: 4px; }
 

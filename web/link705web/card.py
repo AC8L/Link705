@@ -25,6 +25,12 @@ TAILSCALE_VERBS = ("on", "off", "connect", "check", "start-install")
 GPS_VERBS = ("on", "off", "timeserver-on", "timeserver-off")
 
 
+# The verbs of the tcibridge helper the pages may run (the sudoers file lists
+# the same four). "run-install" is its unit's, "save" its path unit's and
+# "reset" the factory reset's: no page runs them.
+TCIBRIDGE_VERBS = ("start-install", "remove", "use-link705", "use-tcibridge")
+
+
 class Result(NamedTuple):
     ok: bool
     out: str
@@ -237,6 +243,15 @@ class Card:
         if action not in TAILSCALE_VERBS:
             return Result(False, "", "tailscale: that is not something the pages may ask for")
         return self._run("tailscale", action)
+
+    def tcibridge(self, action: str) -> Result:
+        """One of TCIBRIDGE_VERBS; start-install returns at once (the work
+        runs as a unit and the TCI tab shows it); the others stop the TCI
+        server and start it again, as set-mode tci does. Anything else is
+        refused here, before a helper is run."""
+        if action not in TCIBRIDGE_VERBS:
+            return Result(False, "", "tcibridge: that is not something the pages may ask for")
+        return self._run("tcibridge", action, timeout=self.DETECT_TIMEOUT)
 
     def gps(self, action: str) -> Result:
         """One of GPS_VERBS; anything else is refused here, before a helper

@@ -52,6 +52,9 @@ Not included; downloaded by the card only when its owner asks
 
   qFT8, (c) Luis Quesada Torres, all rights reserved: https://qft8.com
   Tailscale, BSD-3-Clause: https://github.com/tailscale/tailscale
+  TCIBridge, (c) Chris Olson, BSD-3-Clause, built with Hamlib (the programs
+    GPL-2.0-or-later, the library LGPL-2.1-or-later); the source of both is
+    named in the download's SOURCES file: https://github.com/AC8L/TCIBridge
 
 
 Notices of the libraries built into the card's programs

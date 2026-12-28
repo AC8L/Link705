@@ -132,6 +132,17 @@ echo "tailscale \$* card=\$(cat $tmp/opts)" >> "$tmp/calls"
 [ -e "$tmp/ts-fails" ] && { echo "tailscale: reset: SSH's lock could not be removed" >&2; exit 1; }
 exit 0
 EOT
+# tcibridge notes its call with whether the card was writable then, and then
+# is the real helper (so the reset's file-by-file comparison with a fresh
+# install covers what it removes); it fails (exit 1, the helper's words)
+# without doing anything when $tmp/tb-fails exists.
+cp "$repo/deploy/helpers/tcibridge.sh" "$tmp/lib/tcibridge-real"
+cat > "$tmp/lib/tcibridge" <<EOT
+#!/bin/sh
+echo "tcibridge \$* card=\$(cat $tmp/opts)" >> "$tmp/calls"
+[ -e "$tmp/tb-fails" ] && { echo "tcibridge: could not remove /opt/link705-tcibridge" >&2; exit 1; }
+exec bash "$tmp/lib/tcibridge-real" "\$@"
+EOT
 chmod 0755 "$tmp/bin/"* "$tmp/lib/"*
 export QFT8_STRAY_WAIT=1
 export PATH="$tmp/bin:$PATH"
@@ -261,6 +272,17 @@ dirty() {
   printf 'network:\n  version: 2\n  wifis:\n    wlan0: {}\n' > "$netplan/50-cloud-init.yaml"
   # Half-written settings, left by a power cut in write_atomic or write_secret.
   echo "QFT8_BRIDGE_PASSWORD=my-own-pass-1" > "$root/etc/link705/bridge-password.env.Ab12Cd"
+  # TCIBridge chosen, installed (a version and one half unpacked), its radio
+  # saved with a half-written copy, a download in the staging, its status.
+  mkdir -p "$root/etc/systemd/system/link705-tci.service.d" "$root/opt/link705-tcibridge/1.0.6-link705.1/hamlib/bin" \
+    "$root/opt/link705-tcibridge/1.0.6-link705.2.new" "$root/var/lib/link705/staging-tcibridge"
+  cp "$repo/deploy/link705-tci-tcibridge.conf" "$root/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
+  for v in tci-bridge hamlib/bin/rigctl hamlib/bin/rigctld; do echo p > "$root/opt/link705-tcibridge/1.0.6-link705.1/$v"; chmod 0755 "$root/opt/link705-tcibridge/1.0.6-link705.1/$v"; done
+  ln -s 1.0.6-link705.1 "$root/opt/link705-tcibridge/current"
+  echo half > "$root/opt/link705-tcibridge/1.0.6-link705.2.new/tci-bridge"
+  printf '{\n  "rig_model": 2060,\n  "serial_port": "/run/link705-tci/ports/Digirig_Zero-Radio_B"\n}\n' > "$root/etc/link705/tcibridge.json"
+  echo '{"rig_model": 2' > "$root/etc/link705/tcibridge.json.Tb12Cd"
+  echo part > "$root/var/lib/link705/staging-tcibridge/link705-tcibridge-1.0.6-link705.1-arm64.tar.gz"
   echo "QFT8_TX_VOLUME=10" > "$root/etc/link705/qft8-bridge.env.Xy34Zz"; echo '{"x": 1}' > "$root/etc/link705/config.json.Qq11Ww"
   for n in sound-saved wifi-mode tailscale radio-check tci.env; do echo "left $n" > "$root/etc/link705/$n.Lf01Ov"; done
   # Passwords in the saved networks, and a ~ copy and a leftover of one.
@@ -319,7 +341,7 @@ first_boot_files() { grep -v -E '^\./var/lib/cloud/(instances/[^/]+|data)/.* [0-
 reset_run() {
   /bin/rm -rf "$tmp/run" "$tmp/fetch-busy" "$tmp/radio-busy" "$tmp/ro-fails" "$tmp/setmode-fails" "$tmp/setmode-keeps-bridge" \
     "$tmp/boot-opts" "$tmp/boot-rw-fails" "$tmp/rm-fails" "$tmp/radio-busy-later" "$tmp/radio-n" "$tmp/stray" "$tmp/stray-survives-term" "$tmp/stray-survives-kill" \
-    "$tmp/update-active" "$tmp/varanny-active" "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/units-absent" "$tmp/stop-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
+    "$tmp/update-active" "$tmp/varanny-active" "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/tb-fails" "$tmp/units-absent" "$tmp/stop-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; echo active > "$tmp/active"
 }
 # update_run_files: what an update leaves in the run directory (made after reset_run, which empties it).
@@ -371,7 +393,7 @@ missing=$(LC_ALL=C comm -23 "$tmp/fresh-reset" "$tmp/after" | tr '\n' '|')
 ok "a used card after the reset is, file by file (contents, modes, links), the card a fresh install makes on the same system, but for the new machine id and cloud-init's files of the first boot (their directories kept); qFT8's home is the skeleton's files again and /opt/qft8 is gone; the wired netplan file, the keys, and everything beside the places emptied are kept"
 
 links_wiped reset
-for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env; do
+for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env tcibridge.json; do
   ls "$root/etc/link705" | grep -q -E "^$(printf '%s' "$n" | sed 's/\./\\./g')\.[A-Za-z0-9]{6}\$" && fail "reset: a leftover of $n is left: $(ls "$root/etc/link705")"
 done
 ok "every file that held a secret (the bridge passwords and their leftover, every file of qFT8's own directory at any depth, the saved networks with their ~ copy and leftover, the netplan files with wifis:, Imager's seed, every file of cloud-init's first boot) was overwritten in place before it was removed: a second name made beforehand holds only zeros"
@@ -479,6 +501,23 @@ grep -q -x 'tailscale reset card=rw' "$tmp/calls" || fail "tailscale: not 'reset
 grep -q -x "factory-reset: Tailscale switched off, signed out and removed; SSH is no longer tied to it" "$tmp/out" || fail "tailscale: no line for the step: $(cat "$tmp/out")"
 ok "Tailscale: tailscale reset once, with the card open, before ssh-login reset; the step's line said"
 
+# TCIBridge (beta): the choice, the program, its saved radio and its download
+# go, a step of its own with the card open, after standby (the TCI unit is
+# stopped) and before the SSH login step. The comparison with a fresh install
+# above has already found none of its files.
+[ "$(grep -c '^tcibridge' "$tmp/calls")" -eq 1 ] || fail "tcibridge: not called once: $(calls)"
+grep -q -x 'tcibridge reset card=rw' "$tmp/calls" || fail "tcibridge: not 'reset' with the card open: $(grep '^tcibridge' "$tmp/calls")"
+[ "$(line_of '^tcibridge')" -gt "$(line_of '^set-mode standby')" ] || fail "tcibridge: before standby: $(calls)"
+[ "$(line_of '^tcibridge')" -lt "$(line_of '^ssh-login')" ] || fail "tcibridge: not before ssh-login: $(calls)"
+grep -q -x "factory-reset: TCIBridge removed" "$tmp/out" || fail "tcibridge: no line for the step: $(cat "$tmp/out")"
+for f in etc/systemd/system/link705-tci.service.d opt/link705-tcibridge etc/link705/tcibridge.json etc/link705/tcibridge.json.Tb12Cd \
+  var/lib/link705/staging-tcibridge/link705-tcibridge-1.0.6-link705.1-arm64.tar.gz; do
+  [ ! -e "$root/$f" ] && [ ! -L "$root/$f" ] || fail "tcibridge: $f is left"
+done
+[ -d "$root/var/lib/link705/staging-tcibridge" ] || fail "tcibridge: the staging folder itself is gone"
+grep -q -x 'systemctl daemon-reload' "$tmp/calls" || fail "tcibridge: systemd was not told that the drop-in went: $(calls)"
+ok "TCIBridge: tcibridge reset once, with the card open, after standby and before ssh-login reset; the drop-in and its folder, the program, the saved radio with its half-written copy and the download are gone, the staging folder stays; the step's line said"
+
 # The SSH login of a card made from the image: off again, a step of its own
 # with the card open, before the Wi-Fi step.
 [ "$(grep -c '^ssh-login' "$tmp/calls")" -eq 1 ] || fail "ssh-login: not called once: $(calls)"
@@ -542,6 +581,17 @@ grep -q -x "factory-reset: failed: Tailscale was not removed completely" "$tmp/e
 [ "$(tail -n 1 "$tmp/calls")" = "systemd-run --on-active=2 --collect systemctl reboot" ] || fail "tailscale fails: no restart: $(calls)"
 [ "$(cat "$tmp/opts")" = ro ] || fail "tailscale fails: card left writable"
 ok "tailscale reset that fails: counted, its words and the step's said, the SSH and Wi-Fi steps still done, the card closed and restarted"
+
+fresh_card; dirty; reset_run; : > "$tmp/tb-fails"
+run RESET
+[ "$rc" -eq 1 ] || fail "tcibridge fails: exit $rc"
+grep -q -x "tcibridge: could not remove /opt/link705-tcibridge" "$tmp/err" || fail "tcibridge fails: the helper's words are not shown: $(cat "$tmp/err")"
+grep -q -x "factory-reset: failed: TCIBridge was not removed completely" "$tmp/err" || fail "tcibridge fails: not said: $(cat "$tmp/err")"
+[ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "tcibridge fails: last line: $(tail -n 1 "$tmp/err")"
+[ "$(line_of '^ssh-login')" -gt "$(line_of '^tcibridge')" ] || fail "tcibridge fails: ssh-login did not follow: $(calls)"
+[ ! -e "$conns/preconfigured.nmconnection" ] && grep -q -x 'psk=abcdefgh' "$ap" || fail "tcibridge fails: the Wi-Fi step was not done"
+[ "$(cat "$tmp/opts")" = ro ] || fail "tcibridge fails: card left writable"
+ok "tcibridge reset that fails: counted, its words and the step's said, the SSH and Wi-Fi steps still done, the card closed and restarted"
 
 # GPS and the time server: both switches on, all their files there and their
 # units enabled; after the reset none of it is, as on a fresh install. The

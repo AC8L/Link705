@@ -117,6 +117,34 @@ run set-mode tci || fail "announce fails, tci: exit $?"
 grep -q -x 'systemctl restart link705-tci' "$tmp/calls" || fail "announce fails, tci: TCI not started: $(calls)"
 ok "the TCI server is announced once TCI is enabled and the announcement is taken away by bridge, emulator, varanny and standby, with the card open; a failure is said and the mode change goes on"
 
+# TCIBridge chosen on the TCI tab (the drop-in is in place): its own check in
+# place of the card's precheck, and no detection: its radio is set on its page.
+dropin="$tmp/root/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
+printf '#!/bin/sh\necho "tcibridge-run $*" >> "%s/calls"\nif [ -e "%s/tcibridge-check-fails" ]; then echo "tcibridge-run: TCIBridge is not installed: install it on the TCI tab, or choose Link705 there" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tcibridge-run"
+chmod 0755 "$tmp/lib/tcibridge-run"
+reset; mkdir -p "$(dirname "$dropin")"; : > "$dropin"
+run set-mode tci || fail "tci, TCIBridge chosen: exit $?: $(cat "$tmp/err")"
+want='flock -n 8|tcibridge-run check|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl stop link705-tci|systemctl enable link705-tci|tci-announce on card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
+[ "$(calls)" = "$want" ] || fail "tci, TCIBridge chosen: calls were: $(calls)"
+ok "tci with TCIBridge chosen: its own check, no precheck of the card's server and no detection; the rest as ever"
+
+reset; mkdir -p "$(dirname "$dropin")"; : > "$dropin"; : > "$tmp/tcibridge-check-fails"
+run set-mode tci; rc=$?
+[ "$rc" -eq 1 ] || fail "tci, TCIBridge chosen but not installed: exit $rc"
+grep -q 'TCIBridge is not installed' "$tmp/err" || fail "tci, TCIBridge not installed: its message is not on stderr: $(cat "$tmp/err")"
+grep -q -x 'set-mode: TCIBridge cannot be started; nothing was changed' "$tmp/err" || fail "tci, TCIBridge not installed: $(cat "$tmp/err")"
+grep -q -E '^(systemctl|mount)' "$tmp/calls" && fail "tci, TCIBridge not installed: changed things: $(calls)"
+rm -rf "$tmp/root/etc/systemd" "$tmp/tcibridge-check-fails"
+ok "tci with TCIBridge chosen but not installed: exit 1, said, nothing changed"
+
+# A link in the drop-in's place is not the choice.
+reset; mkdir -p "$(dirname "$dropin")"; ln -s /nonexistent "$dropin"
+run set-mode tci || fail "tci, a link for the drop-in: exit $?"
+grep -q '^tcibridge-run' "$tmp/calls" && fail "tci, a link for the drop-in: taken for the choice: $(calls)"
+grep -q '^tci-detect' "$tmp/calls" || fail "tci, a link for the drop-in: no detection: $(calls)"
+rm -rf "$tmp/root/etc/systemd"
+ok "tci without the drop-in (or with a link in its place) is the card's own server, as before"
+
 reset; : > "$tmp/tci-precheck-fails"
 run set-mode tci; rc=$?
 [ "$rc" -eq 1 ] || fail "tci precheck refusal: exit $rc"

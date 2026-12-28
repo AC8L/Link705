@@ -1075,6 +1075,14 @@ not been tried.
 
 ## Status
 
+**1.5-beta3.** Two faults of the card's own TCI server are fixed. Both had
+one cause: what the server read from the radio just before a program's
+command was told to the program, just after it, as a change on the radio. A
+program that keyed the radio could be told at once that the radio was
+receiving, and RadioMail then sent no audio for that transmission (about one
+in thirty). And a receive filter asked for together with a new mode could be
+chosen from the filters of the mode just left (1.5-beta2 only).
+
 **1.5-beta2.** The card's own TCI server answers TCI's `rx_filter_band`: a
 program can read the radio's receive filter and ask for one, and is told the
 filter the radio then uses. For the TX-500MP, with its four receive filters

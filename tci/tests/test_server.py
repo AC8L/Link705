@@ -8,6 +8,7 @@ import asyncio
 import os
 import re
 import struct
+import threading
 import time
 
 import pytest
@@ -40,8 +41,9 @@ class FakeCapture:
 
 
 class FakePlayback:
-    def __init__(self, radio=None, stop_delay=0.0):
+    def __init__(self, radio=None, stop_delay=0.0, start_delay=0.0):
         self.stop_delay = stop_delay
+        self.start_delay = start_delay
         self.samples = []
         self.running = False
         self.failed = False
@@ -49,6 +51,7 @@ class FakePlayback:
         self.keyed_at_stop = None
 
     async def start(self):
+        await asyncio.sleep(self.start_delay)   # aplay being started
         self.running = True
 
     async def write(self, samples):
@@ -163,9 +166,10 @@ def bench():
         radio = kw.pop("radio", None) or FakeTX500MP(mode=6)
         playbacks = []
         stop_delay = kw.pop("stop_delay", 0.0)
+        start_delay = kw.pop("start_delay", 0.0)
 
         def new_playback():
-            p = FakePlayback(radio, stop_delay)
+            p = FakePlayback(radio, stop_delay, start_delay)
             playbacks.append(p)
             return p
         settings = Settings(host="127.0.0.1", port=0, program="esdr",
@@ -942,3 +946,72 @@ def test_a_back_end_without_filters_answers_nothing_about_them(bench):
         await c.close()
         await b.server.close()
     run(go())
+
+
+# A status read that a command of the program has overtaken. The radio is
+# read every `poll` seconds and a read takes a while. What a read brought
+# that was taken before a command was carried out is not a change on the
+# radio, and the program is not told it (2026-12-28, RadioMail on a TX-500MP:
+# "key refused" for one call in thirty, and a receive filter chosen from the
+# filters of the mode just left).
+
+def hold_status(b):
+    """The radio's next status read is taken at once and handed over only
+    when release is set: a read that was under way when a command came."""
+    taken, release = threading.Event(), threading.Event()
+    status = b.server.cat.status
+
+    def held():
+        st = status()
+        taken.set()
+        release.wait(5)
+        return st
+    b.server.cat.status = held
+    return taken, release
+
+
+def test_a_status_read_under_way_does_not_undo_a_frequency_the_client_set(bench):
+    async def body(b, c):
+        taken, release = hold_status(b)
+        assert await asyncio.to_thread(taken.wait, 2)
+        n = len(c.texts)
+        c.text("vfo:0,0,14074000;")
+        await asyncio.sleep(0.1)             # the command is in and waits for the port
+        release.set()
+        await c.until_text("vfo:0,0,14074000;")
+        with pytest.raises(asyncio.TimeoutError):
+            await c.until_text("vfo:0,0,7074000;", timeout=0.4)
+        assert "vfo:0,0,7074000;" not in c.texts[n:]
+        assert b.radio.freq == 14074000
+    with_client(bench, body)
+
+
+def test_a_filter_asked_with_a_new_mode_is_chosen_from_that_mode_s_filters(bench):
+    async def body(b, c):
+        taken, release = hold_status(b)
+        assert await asyncio.to_thread(taken.wait, 2)
+        n = len(c.texts)
+        c.text("modulation:0,usb;")
+        c.text("rx_filter_band:0,1100,1900;")
+        await asyncio.sleep(0.1)
+        release.set()
+        await c.until_text(lambda line: line.startswith("rx_filter_band") and line != "rx_filter_band:0,270,3260;")
+        assert c.texts[-1] == "rx_filter_band:0,350,2400;"       # USB's, not DIG's 270 to 2250
+        assert b.radio.mode == 2 and b.radio.fl == "30"
+        assert "modulation:0,digu;" not in c.texts[n:]
+    with_client(bench, body)
+
+
+def test_a_status_read_while_the_transmit_audio_starts_does_not_say_receive(bench):
+    async def body(b, c):
+        n = len(c.texts)
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        with pytest.raises(asyncio.TimeoutError):
+            await c.until_text("trx:0,false;", timeout=0.3)
+        assert "trx:0,false;" not in c.texts[n:]
+        assert b.radio.tx
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;")
+        assert await until_unkeyed(b.radio)
+    with_client(bench, body, start_delay=0.3, poll=0.05, silence=5.0)

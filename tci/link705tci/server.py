@@ -8,7 +8,8 @@ Session:
 - the client's text commands go through Protocol; its actions are run on the
   radio; what changed is sent back;
 - the radio is read every `poll` seconds while not transmitting, and changes
-  made on the radio are sent to the client;
+  made on the radio are sent to the client; a read that a command of the
+  client has overtaken is dropped;
 - with audio started, receive audio from the capture (arecord) goes out in
   the client's format and block size, except while transmitting;
 - while transmitting, TX_CHRONO frames ask the client for audio at the
@@ -287,6 +288,8 @@ class Session:
         self.unkeying = False    # the radio still keyed while the audio plays out
         self._unkey_task = None
         self._unkey_asked = None    # when the client's trx:0,false came in
+        self._commands = 0          # the client's commands taken so far
+        self._acting = 0            # those not yet carried out
         self.capture = None
         self.playback = None
         self.rx_task = None
@@ -380,22 +383,29 @@ class Session:
 
     async def on_text(self, text):
         received = self.server.clock()
-        reply = self.proto.handle(text)
-        for why in reply.refused:
-            log.warning("%s: refused: %s", self.peer, why)
-        fixes, after = [], []
-        for action in reply.actions:
-            if isinstance(action, Unkey):
-                # Echoed first: JTDX waits only 1 s for it, and the play-out
-                # of the audio in hand can take longer.
-                after.append(action)
-                self._unkey_asked = received
-                continue
-            fixes += await self._act(action)
-        await self.send_lines(reply.to_all + reply.to_me + fixes)
-        for action in after:
-            await self._act(action)
-        await self._follow_audio_setting()
+        # Protocol takes the command as done at once; the radio follows. Until
+        # it has, a status read says what the radio did before the command.
+        self._commands += 1
+        self._acting += 1
+        try:
+            reply = self.proto.handle(text)
+            for why in reply.refused:
+                log.warning("%s: refused: %s", self.peer, why)
+            fixes, after = [], []
+            for action in reply.actions:
+                if isinstance(action, Unkey):
+                    # Echoed first: JTDX waits only 1 s for it, and the play-out
+                    # of the audio in hand can take longer.
+                    after.append(action)
+                    self._unkey_asked = received
+                    continue
+                fixes += await self._act(action)
+            await self.send_lines(reply.to_all + reply.to_me + fixes)
+            for action in after:
+                await self._act(action)
+            await self._follow_audio_setting()
+        finally:
+            self._acting -= 1
 
     async def _act(self, action):
         """Runs one action on the radio; returns lines that correct what was said if it failed."""
@@ -573,11 +583,23 @@ class Session:
 
     # What the radio does by itself.
 
+    def _overtaken(self, seen):
+        """True when a read of the radio begun at command count `seen` is no
+        longer what the client should be told: the radio is keyed or being
+        unkeyed, or a command of the client came in or is still being carried
+        out. Such a read was taken before the command reached the radio, and
+        told as a change it would undo what Protocol holds: a key answered
+        with trx:0,false (RadioMail's "key refused"), the mode just left
+        (and a receive filter chosen from its filters), the old frequency.
+        """
+        return bool(self.keyed or self.unkeying or self._acting or self._commands != seen)
+
     async def _poll_loop(self):
         failing = False
         while True:
             await asyncio.sleep(self.server.settings.poll)
-            if self.keyed or self.unkeying:
+            seen = self._commands
+            if self._overtaken(seen):
                 continue
             try:
                 st = await self.server.radio(self.server.cat.status)
@@ -589,12 +611,14 @@ class Session:
             if failing:
                 log.info("%s: the radio answers again", self.peer)
             failing = False
-            if self.keyed or self.unkeying:
+            if self._overtaken(seen):
                 continue
             mode = self.proto.radio_mode(st.mode)
             lines = self.proto.radio_frequency(st.freq) + mode + self.proto.radio_trx(st.tx)
             if mode:
-                lines += self.proto.radio_filter(await self.server.filter_band(self.proto.mode))
+                band = await self.server.filter_band(self.proto.mode)
+                if not self._overtaken(seen):
+                    lines += self.proto.radio_filter(band)
             await self.send_lines(lines)
 
     # Receive audio.

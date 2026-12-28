@@ -3,13 +3,15 @@
 Protocol does no I/O. handle() takes one text message from the client and
 returns a Reply: the lines to send to every client (to_all), the lines for
 this client only (to_me), and the radio actions to take (SetFrequency,
-SetMode, Key, Unkey). The server runs the actions; when the radio does
+SetMode, Key, Unkey, SetFilter, ReadFilter). The server runs the actions; when the radio does
 something else, it calls radio_frequency(), radio_mode() or radio_trx() and
 sends what they return.
 
 What the card's radios cannot do is answered with the current state, never
 acted on: one transceiver with one channel, no split, no second receiver, no
-IF offset, no TUNE, no DRIVE. CW in any form is refused: the TX-500MP
+IF offset, no TUNE, no DRIVE. The receive filter (rx_filter_band) is the
+radio's to say: a read and a set are actions, and the server words the answer
+with filter_is() once the radio has been asked. CW in any form is refused: the TX-500MP
 transmits continuously in CW and CW-R (docs/bench-results.md).
 """
 from dataclasses import dataclass, field
@@ -36,6 +38,17 @@ class Key:
 
 @dataclass(frozen=True)
 class Unkey:
+    pass
+
+
+@dataclass(frozen=True)
+class SetFilter:
+    low: int
+    high: int
+
+
+@dataclass(frozen=True)
+class ReadFilter:
     pass
 
 
@@ -108,7 +121,7 @@ def _limit(v, lo, hi):
 
 
 class Protocol:
-    def __init__(self, *, program, device, vfo_limits, modes, freq, mode):
+    def __init__(self, *, program, device, vfo_limits, modes, freq, mode, rx_filter=None):
         self.program = program
         self.device = device
         self.vfo_limits = vfo_limits
@@ -116,6 +129,7 @@ class Protocol:
         self.freq = freq
         self.mode = mode.lower()
         self.trx = False
+        self.rx_filter = rx_filter      # (low, high) in Hz, or None: not known
         self.audio = Audio()
 
     # What is sent on connect.
@@ -123,6 +137,7 @@ class Protocol:
     def greeting(self):
         lo, hi = self.vfo_limits
         c = format_command
+        filt = self._filter_lines()
         return [
             c("protocol", self.program, VERSION),
             c("device", self.device),
@@ -136,6 +151,7 @@ class Protocol:
             c("if", 0, 0, 0),
             c("vfo", 0, 0, self.freq),
             c("modulation", 0, self.mode),
+            *filt,
             c("trx", 0, self.trx),
             c("tune", 0, False),
             c("tx_enable", 0, True),
@@ -210,6 +226,14 @@ class Protocol:
         self.trx = on
         return Reply(to_all=[format_command("trx", 0, on)], actions=[Key() if on else Unkey()])
 
+    def _cmd_rx_filter_band(self, args):
+        if (_int(args[0]) if args else 0) != 0:
+            return Reply()
+        low, high = (_int(args[1]), _int(args[2])) if len(args) >= 3 else (None, None)
+        if low is None or high is None or low >= high:
+            return Reply(actions=[ReadFilter()])
+        return Reply(actions=[SetFilter(low, high)])
+
     def _cmd_tune(self, args):
         return Reply(to_me=[format_command("tune", 0, False)])
 
@@ -283,6 +307,20 @@ class Protocol:
             return []
         self.mode = mode
         return [format_command("modulation", 0, mode)]
+
+    def _filter_lines(self):
+        return [format_command("rx_filter_band", 0, *self.rx_filter)] if self.rx_filter else []
+
+    def filter_is(self, band):
+        """The answer to a read or a set of the receive filter: the band the
+        radio has in use, or nothing when it is not known."""
+        self.rx_filter = band
+        return self._filter_lines()
+
+    def radio_filter(self, band):
+        if band == self.rx_filter:
+            return []
+        return self.filter_is(band)
 
     def radio_trx(self, on):
         if on == self.trx:

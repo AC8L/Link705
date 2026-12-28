@@ -2,7 +2,7 @@
 
 It has the two methods the driver uses (write and read, as pyserial's Serial
 has them: read returns b"" when nothing comes). It answers the TS-2000
-commands the bench saw: ID; FA; MD; IF; PT; and the sets FAn; MDn; TX; RX;.
+commands the bench saw: ID; FA; MD; IF; PT; FL; and the sets FAn; MDn; FLnn; TX; RX;.
 In TS-2000 protocol (ID019) the radio answers MD2 in DIG, as it did on
 2026-12-17; with lab599=True it says ID505 and reads DIG back as 6 (not
 measured: the radio stays in TS-2000 mode). Every write is kept in writes.
@@ -14,6 +14,7 @@ class FakeTX500MP:
         self.freq = freq
         self.mode = mode
         self.tx = False
+        self.fl = "00"          # receive filter 0 to 3, transmit filter 0 or 1
         self.lab599 = lab599
         self.silent = silent
         self.rejects = set(rejects)
@@ -56,6 +57,10 @@ class FakeTX500MP:
             self.mode = int(cmd[2:])
         elif cmd == "IF":
             self._say(f"IF{self.freq:011d}     +000000000{int(self.tx)}{shown}0000000;")
+        elif cmd == "FL":
+            self._say(f"FL{self.fl};")
+        elif cmd.startswith("FL"):
+            self.fl = cmd[2:]
         elif cmd == "PT":
             self._say(f"PT{int(self.tx)};")
         elif cmd == "TX":

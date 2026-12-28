@@ -13,6 +13,12 @@ bench (docs/bench-results.md):
   radio transmits continuously in those modes. This is checked at the port,
   as internal/cat does.
 
+- FL; answers FLab;: a the receive filter (0 to 3), b the transmit filter
+  (0 or 1); FLab; sets them (Lab599's CAT document, page 3; it works in
+  TS-2000 protocol too). The filters are chosen by number only. What each
+  passes was measured (docs/bench-results.md, 2026-12-28) and differs by
+  mode: FILTERS has the modes that were measured, DIG and USB.
+
 The port is anything with write(bytes) and read(n) that returns b"" when
 nothing comes in its read timeout (pyserial's Serial). Opening it, with DTR
 and RTS held low, is the caller's job.
@@ -23,9 +29,23 @@ from .catbase import CatError, ModeBlocked, Status  # noqa: F401 (part of this m
 
 TS2000_DIGITS = {"lsb": 1, "usb": 2, "nfm": 4, "am": 5, "digu": 6}
 _NAMES = {1: "lsb", 2: "usb", 3: "cw", 4: "nfm", 5: "am", 6: "digu", 7: "cwr"}
+# What each receive filter passes, in Hz of audio, 6 dB down, by filter number.
+FILTERS = {
+    "digu": ((220, 3200), (270, 2250), (350, 1500), (530, 980)),
+    "usb": ((270, 3260), (320, 3010), (320, 2710), (350, 2400)),
+}
 _BLOCKED = {"MD3", "MD7"}
 _MAX_REPLY = 256
 _DRAIN_MAX = 1024
+
+
+def choose_filter(bands, low, high):
+    """The number of the narrowest filter that holds low to high; the widest
+    when none does."""
+    def width(i):
+        return bands[i][1] - bands[i][0]
+    holding = [i for i, (lo, hi) in enumerate(bands) if lo <= low and high <= hi]
+    return min(holding, key=width) if holding else max(range(len(bands)), key=width)
 
 
 class Lab599:
@@ -106,6 +126,37 @@ class Lab599:
         else:
             mode = _NAMES.get(digit, f"mode{digit}")
         return Status(freq=int(r[2:13]), tx=r[28] == "1", mode=mode)
+
+    # The receive filter.
+
+    def _filters(self):
+        """The receive filter's number and the transmit filter's digit."""
+        r = self.query("FL;")
+        if len(r) != 5 or not r.startswith("FL") or r[2] not in "0123" or r[3] not in "01":
+            raise CatError(f"FL; answered {r!r}")
+        return int(r[2]), r[3]
+
+    def filter_band(self, mode):
+        """(low, high) in Hz that the receive filter in use passes in this
+        mode; None for a mode whose filters were not measured."""
+        bands = FILTERS.get(mode.lower())
+        return None if bands is None else bands[self._filters()[0]]
+
+    def set_filter_band(self, mode, low, high):
+        """Selects the narrowest receive filter that holds low to high (the
+        widest when none does) and returns what it passes; None, with nothing
+        set, for a mode whose filters were not measured."""
+        bands = FILTERS.get(mode.lower())
+        if bands is None:
+            return None
+        want = choose_filter(bands, low, high)
+        now, tx = self._filters()
+        if now != want:
+            self.send(f"FL{want}{tx};")
+            now, _ = self._filters()
+            if now != want:
+                raise CatError(f"set receive filter {want} but the radio answered {now}")
+        return bands[want]
 
     def key(self):
         self.send("TX;")

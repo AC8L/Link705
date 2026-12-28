@@ -6,6 +6,7 @@ A small client here speaks WebSocket as a TCI client does.
 """
 import asyncio
 import os
+import re
 import struct
 import time
 
@@ -167,7 +168,7 @@ def bench():
             p = FakePlayback(radio, stop_delay)
             playbacks.append(p)
             return p
-        settings = Settings(host="127.0.0.1", port=0, program="Link705",
+        settings = Settings(host="127.0.0.1", port=0, program="esdr",
                             device="Lab599 TX-500MP", vfo_limits=(100000, 56000000),
                             silence=kw.pop("silence", 0.3), max_tx=kw.pop("max_tx", 30.0),
                             poll=kw.pop("poll", 0.1), tx_lead=kw.pop("tx_lead", 0.0),
@@ -200,7 +201,7 @@ def test_a_client_gets_the_greeting_ending_in_ready_and_start(bench):
         assert c.status.startswith("HTTP/1.1 101")
         await c.until_text("ready;")
         await c.until_text("start;")
-        assert "protocol:Link705,2.1;" in c.texts
+        assert "protocol:esdr,2.1;" in c.texts
         assert "vfo:0,0,7074000;" in c.texts and "modulation:0,digu;" in c.texts
         await c.close()
         await b.server.close()
@@ -574,11 +575,11 @@ def test_a_safety_unkey_unkeys_the_radio_before_the_audio_stops(bench):
     run(go())
 
 
-def unkey_line_after(bench, caplog, sent):
+def unkey_line_after(bench, caplog, sent, stop_delay=0.0):
     """The server's line for one transmission in which the client sent `sent`
     (lists of stereo float samples, one per audio frame)."""
     async def go():
-        b = bench(silence=5.0)
+        b = bench(silence=5.0, stop_delay=stop_delay)
         await b.server.start()
         c = await Client.connect(b.port)
         await c.until_text("start;")
@@ -614,6 +615,32 @@ def test_the_level_of_silence_and_of_no_audio_at_all(bench, caplog):
     assert unkey_line_after(bench, caplog, [[0.0, 0.0] * 1024]).endswith("1024 samples, silence")
     caplog.clear()
     assert unkey_line_after(bench, caplog, []).endswith("0 samples, no level")
+
+
+def test_the_unkey_line_says_how_long_after_the_request_the_radio_was_unkeyed(bench, caplog):
+    """A program that ends a transmission is answered at once; the radio stays
+    keyed while the sound card plays out what it holds (0.4 s here). The line
+    gives that time, from the client's trx:0,false to the radio's RX."""
+    line = unkey_line_after(bench, caplog, [[0.5, 0.0] * 1024], stop_delay=0.4)
+    m = re.search(r"after \d+\.\d s, (\d+\.\d\d) s after the request: ", line)
+    assert m, line
+    assert 0.4 <= float(m.group(1)) < 0.9
+
+
+def test_a_safety_unkey_has_no_request_to_count_from(bench, caplog):
+    async def go():
+        b = bench(silence=0.3)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,false;", timeout=3)
+        await c.close()
+        await b.server.close()
+    caplog.set_level("INFO")
+    run(go())
+    line = next(r.getMessage() for r in caplog.records if "unkeyed" in r.getMessage())
+    assert "after the request" not in line and re.search(r"after \d+\.\d s: ", line), line
 
 
 def test_the_unkey_line_counts_what_the_transmission_carried(bench, caplog):
@@ -813,3 +840,105 @@ def test_card_networks_from_the_kernels_tables():
 def test_an_address_on_the_cards_own_links_is_local(ip, ok):
     from link705tci.server import card_networks, is_local_address
     assert is_local_address(ip, card_networks(ROUTE, IF_INET6)) is ok
+
+
+# The receive filter (rx_filter_band): RadioMail asks for a band before a
+# session and puts the former one back after it. The TX-500MP has four
+# filters; the answer is always the band of the one in use.
+
+def with_client(bench, body, **kw):
+    """Runs body(b, c) with a client connected to a started server."""
+    async def go():
+        b = bench(**kw)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        await body(b, c)
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_the_greeting_gives_the_receive_filter_in_use(bench):
+    async def body(b, c):
+        assert "rx_filter_band:0,220,3200;" in c.texts
+    with_client(bench, body)
+
+
+def test_a_set_selects_a_filter_and_answers_with_its_band(bench, caplog):
+    async def body(b, c):
+        c.text("rx_filter_band:0,800,2200;")
+        await c.until_text("rx_filter_band:0,270,2250;")
+        assert b.radio.fl == "10"
+    caplog.set_level("INFO")
+    with_client(bench, body)
+    assert any("800 to 2200 Hz asked, 270 to 2250 Hz in use" in r.getMessage()
+               for r in caplog.records)
+
+
+def test_a_read_asks_the_radio_each_time(bench):
+    async def body(b, c):
+        b.radio.fl = "20"                    # changed on the radio's own panel
+        c.text("rx_filter_band:0;")
+        await c.until_text("rx_filter_band:0,350,1500;")
+    with_client(bench, body)
+
+
+def test_a_change_of_mode_by_the_client_is_followed_by_that_mode_s_band(bench):
+    async def body(b, c):
+        c.text("modulation:0,usb;")
+        await c.until_text("modulation:0,usb;")
+        await c.until_text("rx_filter_band:0,270,3260;")
+    with_client(bench, body)
+
+
+def test_a_change_of_mode_on_the_radio_is_followed_by_that_mode_s_band(bench):
+    async def body(b, c):
+        b.radio.mode = 1
+        await c.until_text("modulation:0,lsb;")      # no band is known for LSB
+        b.radio.mode = 2
+        await c.until_text("modulation:0,usb;")
+        await c.until_text("rx_filter_band:0,270,3260;")
+        assert "rx_filter_band:0,220,3200;" in c.texts and len(
+            [t for t in c.texts if t.startswith("rx_filter_band")]) == 2
+    with_client(bench, body)
+
+
+def test_a_radio_that_does_not_answer_fl_is_served_without_a_filter(bench):
+    async def body(b, c):
+        assert not any(t.startswith("rx_filter_band") for t in c.texts)
+        c.text("rx_filter_band:0,800,2200;")
+        c.text("rx_filter_band:0;")
+        c.text("trx:0;")
+        await c.until_text("trx:0,false;")           # still served
+        assert not any(t.startswith("rx_filter_band") for t in c.texts)
+    with_client(bench, body, radio=FakeTX500MP(mode=6, rejects={"FL"}))
+
+
+class WithoutFilter:
+    """A CAT back end with no receive filter of its own (Hamlib's)."""
+    def __init__(self, cat):
+        self._cat = cat
+
+    def __getattr__(self, name):
+        if name in ("filter_band", "set_filter_band"):
+            raise AttributeError(name)
+        return getattr(self._cat, name)
+
+
+def test_a_back_end_without_filters_answers_nothing_about_them(bench):
+    async def go():
+        b = bench()
+        b.server.cat = WithoutFilter(b.server.cat)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("rx_filter_band:0,800,2200;")
+        c.text("rx_filter_band:0;")
+        c.text("trx:0;")
+        await c.until_text("trx:0,false;")
+        assert not any(t.startswith("rx_filter_band") for t in c.texts)
+        assert b.radio.fl == "00"
+        await c.close()
+        await b.server.close()
+    run(go())

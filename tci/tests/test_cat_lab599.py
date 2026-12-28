@@ -143,3 +143,65 @@ def test_the_fake_answers_IF_as_the_radio_did_on_the_bench():
     r = FakeTX500MP(freq=7074000, mode=2)
     r.write(b"IF;")
     assert r.read(64) == b"IF00007074000     +000000000020000000;"
+
+
+# The receive filter (FL), for TCI's rx_filter_band. The radio has four
+# receive filters chosen by number; their widths were measured on the bench
+# (docs/bench-results.md, 2026-12-28) and differ between DIG and USB.
+
+def test_the_band_of_the_filter_in_use_by_mode():
+    radio = FakeTX500MP(mode=6)
+    d = drv(radio)
+    assert d.filter_band("digu") == (220, 3200)
+    radio.fl = "21"
+    assert d.filter_band("digu") == (350, 1500)
+    assert d.filter_band("usb") == (320, 2710)
+
+
+def test_a_mode_whose_filters_were_not_measured_has_no_band():
+    radio = FakeTX500MP()
+    d = drv(radio)
+    assert d.filter_band("lsb") is None
+    assert d.set_filter_band("am", 200, 2800) is None
+    assert not any(w.startswith("FL") and w != "FL;" for w in radio.writes)
+
+
+@pytest.mark.parametrize("asked, number, band", [
+    ((200, 2800), 0, (220, 3200)),     # wider than any at the low end: the widest
+    ((800, 2200), 1, (270, 2250)),     # the narrowest that holds it
+    ((1100, 1900), 1, (270, 2250)),
+    ((400, 1400), 2, (350, 1500)),
+    ((600, 900), 3, (530, 980)),
+    ((270, 2250), 1, (270, 2250)),     # a filter's own band selects that filter again
+    ((100, 5000), 0, (220, 3200)),
+])
+def test_a_set_selects_the_narrowest_filter_that_holds_the_band(asked, number, band):
+    radio = FakeTX500MP(mode=6)
+    radio.fl = "31"
+    assert drv(radio).set_filter_band("digu", *asked) == band
+    assert radio.fl == f"{number}1"          # the transmit filter is left as it was
+
+
+def test_a_set_writes_nothing_when_the_filter_is_in_use_already():
+    radio = FakeTX500MP(mode=6)
+    radio.fl = "10"
+    assert drv(radio).set_filter_band("digu", 800, 2200) == (270, 2250)
+    assert not any(w.startswith("FL") and w != "FL;" for w in radio.writes)
+
+
+def test_a_filter_the_radio_does_not_take_is_an_error():
+    class Stuck(FakeTX500MP):
+        def _do(self, cmd):
+            if cmd.startswith("FL") and cmd != "FL":
+                return
+            super()._do(cmd)
+    with pytest.raises(CatError):
+        drv(Stuck(mode=6)).set_filter_band("digu", 800, 2200)
+
+
+def test_an_fl_answer_that_is_not_understood_is_an_error():
+    class Odd(FakeTX500MP):
+        def _do(self, cmd):
+            self._say("FL9;") if cmd == "FL" else super()._do(cmd)
+    with pytest.raises(CatError):
+        drv(Odd()).filter_band("usb")

@@ -8,14 +8,14 @@ for those echoes (vfo, modulation, trx, audio_start, start).
 import pytest
 
 from link705tci import frames
-from link705tci.protocol import (Key, Protocol, SetFrequency, SetMode, Unkey, format_command,
-                                 parse)
+from link705tci.protocol import (Key, Protocol, ReadFilter, SetFilter, SetFrequency, SetMode,
+                                 Unkey, format_command, parse)
 
 MODES = ("am", "lsb", "usb", "nfm", "digu")
 
 
 def proto(**kw):
-    args = dict(program="Link705", device="Lab599 TX-500MP", vfo_limits=(100000, 56000000),
+    args = dict(program="esdr", device="Lab599 TX-500MP", vfo_limits=(100000, 56000000),
                 modes=MODES, freq=7074000, mode="digu")
     args.update(kw)
     return Protocol(**args)
@@ -41,7 +41,7 @@ def test_format_is_lower_case_with_booleans_as_words():
 
 def test_greeting_starts_with_protocol_and_ends_with_ready_then_start():
     g = proto().greeting()
-    assert g[0] == "protocol:Link705,2.1;"
+    assert g[0] == "protocol:esdr,2.1;"
     assert g[-2:] == ["ready;", "start;"]
 
 
@@ -251,3 +251,50 @@ def test_radio_state_change_is_told_to_everyone():
     assert p.radio_trx(False) == []           # no change, nothing said
     p.handle("trx:0,true;")
     assert p.radio_trx(False) == ["trx:0,false;"]
+
+
+# The receive filter (rx_filter_band). The radio is asked each time, so the
+# protocol answers nothing itself: it names the action and words the answer.
+
+def test_the_greeting_gives_the_receive_filter_when_it_is_known():
+    g = proto(rx_filter=(220, 3200)).greeting()
+    assert "rx_filter_band:0,220,3200;" in g[: g.index("ready;")]
+    assert not any(line.startswith("rx_filter_band") for line in proto().greeting())
+
+
+def test_a_read_of_the_receive_filter_asks_the_radio():
+    r = proto(rx_filter=(220, 3200)).handle("rx_filter_band:0;")
+    assert r.actions == [ReadFilter()] and not r.to_me and not r.to_all
+
+
+def test_a_set_of_the_receive_filter_is_an_action_with_the_band_asked_for():
+    r = proto().handle("RX_FILTER_BAND:0,800,2200;")
+    assert r.actions == [SetFilter(800, 2200)] and not r.to_me and not r.to_all
+
+
+@pytest.mark.parametrize("text", ["rx_filter_band:0,2200,800;", "rx_filter_band:0,a,b;",
+                                  "rx_filter_band:0,800;", "rx_filter_band;"])
+def test_a_set_that_is_not_a_band_is_answered_as_a_read(text):
+    assert proto().handle(text).actions == [ReadFilter()]
+
+
+def test_the_receive_filter_of_another_receiver_is_not_answered():
+    r = proto(rx_filter=(220, 3200)).handle("rx_filter_band:1,800,2200;")
+    assert not r.actions and not r.to_me and not r.to_all
+
+
+def test_the_answer_to_a_read_or_a_set_is_the_band_in_use():
+    p = proto()
+    assert p.filter_is((270, 2250)) == ["rx_filter_band:0,270,2250;"]
+    assert "rx_filter_band:0,270,2250;" in p.greeting()
+    assert p.filter_is((270, 2250)) == ["rx_filter_band:0,270,2250;"]   # said again when asked again
+    assert p.filter_is(None) == []                                        # a mode with no known band
+    assert not any(line.startswith("rx_filter_band") for line in p.greeting())
+
+
+def test_a_filter_the_radio_changed_is_told_once():
+    p = proto(rx_filter=(220, 3200))
+    assert p.radio_filter((220, 3200)) == []
+    assert p.radio_filter((270, 2250)) == ["rx_filter_band:0,270,2250;"]
+    assert p.radio_filter((270, 2250)) == []
+    assert p.radio_filter(None) == []

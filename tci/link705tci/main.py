@@ -65,7 +65,11 @@ class Config:
     max_tx: float
     silence: float
     tx_buffer_ms: int
-    program: str = "Link705"
+    # The name in the greeting's protocol line (Sardar, 2026-12-28): esdr, the
+    # name ExpertSDR gave there in TCI's first versions and TCIBridge gives, not
+    # a name of the card's own. Which card it is, the device line says. JTDX
+    # speaks its ExpertSDR3 dialect only to the exact name ExpertSDR3.
+    program: str = "esdr"
     vfo_limits: tuple = (100000, 56000000)
     hamlib_digu: object = "PKTUSB"   # a Hamlib mode name, or None: not offered
     hamlib_digl: object = "PKTLSB"

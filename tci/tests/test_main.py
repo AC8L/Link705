@@ -15,7 +15,7 @@ def env(**kw):
 
 def test_defaults():
     c = main.config(env())
-    assert (c.port, c.bind, c.max_tx, c.silence, c.program) == (40001, "", 180.0, 1.0, "Link705")
+    assert (c.port, c.bind, c.max_tx, c.silence, c.program) == (40001, "", 180.0, 1.0, "esdr")
     assert c.vfo_limits == (100000, 56000000)
     assert c.tx_buffer_ms == 300
 

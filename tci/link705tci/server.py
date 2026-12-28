@@ -32,7 +32,7 @@ from dataclasses import dataclass
 
 from . import frames, wsproto
 from .catbase import CatError
-from .protocol import Key, Protocol, SetFrequency, SetMode, Unkey
+from .protocol import Key, Protocol, ReadFilter, SetFilter, SetFrequency, SetMode, Unkey
 from .safety import Watchdog
 
 log = logging.getLogger("link705-tci")
@@ -162,6 +162,20 @@ class Server:
         if self._srv is not None:
             await self._srv.wait_closed()
 
+    async def filter_band(self, mode):
+        """What the radio's receive filter passes in this mode, (low, high) in
+        Hz, for TCI's rx_filter_band. None when it is not known: a back end
+        with no filters of its own, a mode with none, a radio that does not
+        answer."""
+        read = getattr(self.cat, "filter_band", None)
+        if read is None:
+            return None
+        try:
+            return await self.radio(read, mode)
+        except CatError as e:
+            log.warning("the receive filter was not read: %s", e)
+            return None
+
     async def _accept(self, reader, writer):
         peer = writer.get_extra_info("peername")
         try:
@@ -214,7 +228,8 @@ class Server:
                 # The card's name at this moment: it can change while the server runs.
                 device = await asyncio.to_thread(device)
             proto = Protocol(program=s.program, device=device, vfo_limits=s.vfo_limits,
-                             modes=self.cat.modes, freq=st.freq, mode=st.mode)
+                             modes=self.cat.modes, freq=st.freq, mode=st.mode,
+                             rx_filter=await self.filter_band(st.mode))
             proto.trx = st.tx
             session = self._session = Session(self, reader, writer, proto, peer)
             log.info("%s: connected", peer)
@@ -271,6 +286,7 @@ class Session:
         self.keyed = False
         self.unkeying = False    # the radio still keyed while the audio plays out
         self._unkey_task = None
+        self._unkey_asked = None    # when the client's trx:0,false came in
         self.capture = None
         self.playback = None
         self.rx_task = None
@@ -363,6 +379,7 @@ class Session:
     # Commands.
 
     async def on_text(self, text):
+        received = self.server.clock()
         reply = self.proto.handle(text)
         for why in reply.refused:
             log.warning("%s: refused: %s", self.peer, why)
@@ -372,6 +389,7 @@ class Session:
                 # Echoed first: JTDX waits only 1 s for it, and the play-out
                 # of the audio in hand can take longer.
                 after.append(action)
+                self._unkey_asked = received
                 continue
             fixes += await self._act(action)
         await self.send_lines(reply.to_all + reply.to_me + fixes)
@@ -386,6 +404,19 @@ class Session:
                 await self.server.radio(self.server.cat.set_frequency, action.hz)
             elif isinstance(action, SetMode):
                 await self.server.radio(self.server.cat.set_mode, action.mode)
+                # Each mode has filters of its own.
+                return self.proto.radio_filter(await self.server.filter_band(self.proto.mode))
+            elif isinstance(action, SetFilter):
+                choose = getattr(self.server.cat, "set_filter_band", None)
+                if choose is None:
+                    return []
+                band = await self.server.radio(choose, self.proto.mode, action.low, action.high)
+                if band is not None:
+                    log.info("%s: receive filter: %d to %d Hz asked, %d to %d Hz in use",
+                             self.peer, action.low, action.high, *band)
+                return self.proto.filter_is(band)
+            elif isinstance(action, ReadFilter):
+                return self.proto.filter_is(await self.server.filter_band(self.proto.mode))
             elif isinstance(action, Key):
                 await self.key()
             elif isinstance(action, Unkey):
@@ -421,6 +452,7 @@ class Session:
         self.tx_peak = self.tx_squares = 0.0
         self.tx_full = 0
         self.keyed_at = self.server.clock()
+        self._unkey_asked = None
         self.chrono_task = asyncio.ensure_future(self._chrono_loop())
         log.info("%s: keyed", self.peer)
 
@@ -443,6 +475,8 @@ class Session:
         self.keyed = False
         self.unkeying = True
         self.watchdog.unkeyed()
+        asked, self._unkey_asked = self._unkey_asked, None
+        took = ""
         if self.chrono_task:
             self.chrono_task.cancel()
             self.chrono_task = None
@@ -458,6 +492,8 @@ class Session:
                 for attempt in (1, 2):
                     try:
                         await asyncio.shield(self.server.radio(self.server.cat.unkey))
+                        if asked is not None:
+                            took = f", {self.server.clock() - asked:.2f} s after the request"
                         break
                     except CatError as e:
                         log.error("%s: unkey attempt %d failed: %s", self.peer, attempt, e)
@@ -467,8 +503,9 @@ class Session:
             finally:
                 self.rx_count = 0
                 self.unkeying = False
-        log.info("%s: unkeyed (%s) after %.1f s: %d chrono, %d audio frames, %d samples, %s",
+        log.info("%s: unkeyed (%s) after %.1f s%s: %d chrono, %d audio frames, %d samples, %s",
                  self.peer, why, self.server.clock() - (self.keyed_at or self.server.clock()),
+                 took,
                  self.chrono_count, self.tx_frames, self.tx_samples,
                  level_text(self.tx_samples, self.tx_peak, self.tx_squares, self.tx_full))
 
@@ -554,8 +591,11 @@ class Session:
             failing = False
             if self.keyed or self.unkeying:
                 continue
-            await self.send_lines(self.proto.radio_frequency(st.freq) +
-                                  self.proto.radio_mode(st.mode) + self.proto.radio_trx(st.tx))
+            mode = self.proto.radio_mode(st.mode)
+            lines = self.proto.radio_frequency(st.freq) + mode + self.proto.radio_trx(st.tx)
+            if mode:
+                lines += self.proto.radio_filter(await self.server.filter_band(self.proto.mode))
+            await self.send_lines(lines)
 
     # Receive audio.
 

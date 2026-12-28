@@ -1075,6 +1075,13 @@ not been tried.
 
 ## Status
 
+**1.5-beta2.** The card's own TCI server answers TCI's `rx_filter_band`: a
+program can read the radio's receive filter and ask for one, and is told the
+filter the radio then uses. For the TX-500MP, with its four receive filters
+as measured. The server's first line to a program is now `protocol:esdr,2.1`
+(`Link705,2.1` before). Its log says how long after a program ended a
+transmission the radio went back to receive.
+
 **1.5-beta1.** A second TCI server to try: [TCIBridge](#tcibridge-beta) by
 Chris Olson, AC9KH, installed and chosen on the TCI tab. A beta: the card's
 own TCI server is unchanged and stays the default, and a card that does not

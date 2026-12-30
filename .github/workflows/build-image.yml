@@ -2,7 +2,8 @@
 #
 #   pull request to main   tests, then the image, attached to the run (7 days)
 #   push to main (merge)   with a new VERSION: the same, then a GitHub release
-#                          with the image and the install packages
+#                          with the image, and the install packages when they
+#                          were built
 #   run by hand            tests and the image, with a Wi-Fi country of choice
 #
 # What builds nothing (the first job, "What changed", decides; the jobs after
@@ -11,7 +12,7 @@
 #   a pull request that is documentation only (README.md, LICENSE, docs/,
 #     3DPrints/: scripts/docs-only.sh has the list): no image, and of the tests
 #     only those that read documentation (make test-docs, in the job "Shell
-#     tests"): scripts/bridge-name_test.sh (the card's name in the guides),
+#     tests (docs)"): scripts/bridge-name_test.sh (the card's name in the guides),
 #     scripts/image-metadata_test.sh (the pictures' metadata) and
 #     packaging/common/stage_test.sh (the design of the install packages). The
 #     other tests do not read those files and no card gets them;
@@ -20,8 +21,11 @@
 #     to release; the pull request's run already tested the merged result.
 # When the job cannot tell, everything runs.
 #
-# The shell tests (make test-sh, the packages' own included) are a job beside
-# the other tests, and the image and the packages wait for both.
+# The shell tests (make test-sh) run beside the other tests, in parts side by
+# side: three parts for the card, each about six minutes, and the install
+# packages' own tests only when the packages are built. The image and the
+# packages wait for all of them and for the other tests. The job "Shell tests"
+# after them says in one name whether every part passed.
 #
 # Where the jobs run: in AC8L/Link705 on all of the above. In a private
 # repository (a fork or a working tree kept apart) on pull requests and runs by
@@ -31,19 +35,23 @@
 # whose pages show <VERSION>+<commit> at their foot, kept 2 days as the run's
 # artifact link705-image-<commit>. Nothing about the public build changes.
 #
-# The install packages (packages.yml) are built and tested beside the image, in
-# AC8L/Link705 whenever the image is; in a private repository only in a run by
-# hand with "packages" on, since a Mac's minutes cost more there.
+# The install packages (packages.yml) are built and tested beside the image
+# only when asked for, in AC8L/Link705 as in a private repository: while the
+# repository variable BUILD_PACKAGES is true, or in a run by hand with
+# "packages" on. Without that the job "Packages" is skipped and a release holds
+# the card's files alone. The variable is set in neither repository since
+# 2026-12-29: the betas come out faster with the image alone.
 #
 # "Release files" waits for the image and the packages and puts together what a
 # release holds (packaging/release/release-files.sh has the rules). It runs
-# wherever both were built, on pull requests too, so everything but the
+# wherever the image was built, on pull requests too, so everything but the
 # publishing is tried before a merge. "Release" checks the sums and publishes.
 #
-# When a package job fails, or a package that can be built is missing, there is
-# no release. The repository variable RELEASE_WITHOUT_PACKAGES set to true lets
-# one go out all the same, with the packages that are there; a missing one is
-# said in the run's summary. Nothing else is let through by it.
+# When the packages were built and a package job fails, or a package that can
+# be built is missing, there is no release. The repository variable
+# RELEASE_WITHOUT_PACKAGES set to true lets one go out all the same, with the
+# packages that are there; a missing one is said in the run's summary. Nothing
+# else is let through by it.
 #
 # The image is built natively on an arm64 runner: image/build-image.sh
 # downloads the pinned Raspberry Pi OS Lite (64-bit) image, checks its SHA-256
@@ -51,8 +59,8 @@
 # card needs: the image, the update file (link705-<VERSION>-update.tar.gz, which
 # a card on 1.3 or later installs from its Update page) and SHA256SUMS; the
 # SHA-256 of the image and of the update file are also in the release notes.
-# After them come the install packages and the source of their GPL and LGPL
-# parts, each with its line in SHA256SUMS. install.sh needs no release: it
+# After them come the install packages, when they were built, and the source of
+# their GPL and LGPL parts, each with its line in SHA256SUMS. install.sh needs no release: it
 # builds from the git repository. The stock Raspberry Pi OS image is only kept
 # in the workflow's cache. Every action is named by its commit and Go is the
 # version go.mod's toolchain line names (docs/development.md, "What is pinned").
@@ -165,26 +173,45 @@ jobs:
         run: python -m pytest -q station/tests
 
   test-sh:
-    name: Shell tests
+    name: Shell tests (${{ matrix.part }})
     needs: changes
     # As the job "Tests", and also for documentation only.
     if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.docs == 'true') && (github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name != 'push')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The parts of make test-sh, side by side. Documentation only: the
+        # tests that read documentation, alone. The install packages' own tests
+        # only when the packages are built (the condition of the job "Packages").
+        part: ${{ fromJSON(needs.changes.outputs.docs == 'true' && '["docs"]' || ((vars.BUILD_PACKAGES == 'true' || (github.event_name == 'workflow_dispatch' && inputs.packages)) && '["network", "card", "services", "packages"]' || '["network", "card", "services"]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # All of them, unless "What changed" said that it is documentation only.
       - name: Shell tests
-        if: needs.changes.outputs.docs != 'true'
-        run: make test-sh
-      - name: Tests that read documentation
-        if: needs.changes.outputs.docs == 'true'
-        run: make test-docs
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "$PART" = docs ]; then make test-docs; else make "test-sh-$PART"; fi
+
+  # One name for all the parts, for a required check: "Shell tests".
+  test-sh-done:
+    name: Shell tests
+    needs: test-sh
+    if: ${{ !cancelled() && needs.test-sh.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          PARTS: ${{ needs.test-sh.result }}
+        run: |
+          [ "$PARTS" = success ] || { echo "the shell tests ended with: $PARTS" >&2; exit 1; }
 
   packages:
     name: Packages
     needs: [test, test-sh]
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-sh.result == 'success' && (github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name == 'workflow_dispatch' && inputs.packages)) }}
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-sh.result == 'success' && (vars.BUILD_PACKAGES == 'true' || (github.event_name == 'workflow_dispatch' && inputs.packages)) }}
     uses: ./.github/workflows/packages.yml
 
   image:
@@ -277,7 +304,7 @@ jobs:
   files:
     name: Release files
     needs: [image, packages]
-    if: ${{ !cancelled() && needs.image.result == 'success' && (needs.packages.result == 'success' || vars.RELEASE_WITHOUT_PACKAGES == 'true') }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && (needs.packages.result == 'success' || needs.packages.result == 'skipped' || vars.RELEASE_WITHOUT_PACKAGES == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -301,10 +328,12 @@ jobs:
       - name: Put the release together
         env:
           ALLOW_MISSING: ${{ vars.RELEASE_WITHOUT_PACKAGES }}
+          PACKAGES: ${{ needs.packages.result }}
         run: |
           version=$(tr -d '[:space:]' < VERSION)
           missing=()
-          if [ "$ALLOW_MISSING" = true ]; then missing=(--allow-missing); fi
+          # No package is asked for when none was built (the job "Packages" skipped).
+          if [ "$ALLOW_MISSING" = true ] || [ "$PACKAGES" = skipped ]; then missing=(--allow-missing); fi
           made=$(bash packaging/release/release-files.sh --version "$version" --image from-jobs/image \
             --packages from-jobs/packages --sources from-jobs/sources --out release-files "${missing[@]}")
           echo "$made"

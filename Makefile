@@ -62,8 +62,65 @@ test-docs:
 	bash scripts/image-metadata_test.sh
 	bash packaging/common/stage_test.sh
 
-test-sh:
-	for t in packaging/*/*_test.sh; do bash $$t || exit 1; done
+test-sh: test-sh-packages test-sh-network test-sh-card test-sh-services
+
+# make test-sh in four parts. On GitHub the three parts of the card run side
+# by side, each about six minutes, and the fourth only when the install
+# packages are built (the workflow's job "Shell tests"). The parts are cut for
+# their length, not for their subject: a new test goes into the shortest, and
+# scripts/build-workflow_test.sh sees that each test is in exactly one part.
+.PHONY: test-sh-packages test-sh-network test-sh-card test-sh-services
+
+# The install packages' own tests. packaging/common and packaging/release are
+# not among them: the card's builds and every release use those scripts.
+test-sh-packages:
+	for t in packaging/appimage/*_test.sh packaging/deb/*_test.sh; do bash $$t || exit 1; done
+
+test-sh-network:
+	for t in packaging/common/*_test.sh packaging/release/*_test.sh; do bash $$t || exit 1; done
+	bash scripts/tailscale-bind_test.sh
+	bash scripts/bridge-password_test.sh
+	bash scripts/tailscale_test.sh
+	bash scripts/tailscaled-unit_test.sh
+	bash scripts/wifi_test.sh
+	bash scripts/net-choose_test.sh
+	bash scripts/bridge-name_test.sh
+	bash scripts/ssh-login_test.sh
+	bash scripts/pins_test.sh
+	bash scripts/pinned-go_test.sh
+	bash scripts/docker-build_test.sh
+	bash scripts/build-image_test.sh
+	bash scripts/build-workflow_test.sh
+	bash scripts/packages-workflow_test.sh
+	bash scripts/docs-only_test.sh
+	bash scripts/image-metadata_test.sh
+	bash scripts/licenses_test.sh
+
+test-sh-card:
+	bash scripts/hat-lib_test.sh
+	bash scripts/sound-defaults-unit_test.sh
+	bash scripts/card-lib_test.sh
+	bash scripts/card-lock_linux_test.sh
+	bash scripts/readonly-fstab_test.sh
+	bash scripts/set-mode_test.sh
+	bash scripts/gps-boot_test.sh
+	bash scripts/hat-boot-unit_test.sh
+	bash scripts/gps-devices_test.sh
+	bash scripts/gps-switch_test.sh
+	bash scripts/gps-run_test.sh
+	bash scripts/gps-unit_test.sh
+	bash scripts/gps-chrony_test.sh
+	bash scripts/update_test.sh
+	bash scripts/tailscale-watch_test.sh
+	bash scripts/factory-reset_test.sh
+	bash scripts/under-clean_test.sh
+	bash scripts/radio-save_test.sh
+	bash scripts/radio_test.sh
+	bash scripts/find-ports_test.sh
+	bash scripts/helpers-env_test.sh
+	bash scripts/sound_test.sh
+
+test-sh-services:
 	bash scripts/stage-card_test.sh
 	bash scripts/make-update-file_test.sh
 	bash scripts/build-xara_test.sh
@@ -73,17 +130,11 @@ test-sh:
 	bash scripts/sync-public_test.sh
 	bash scripts/install-qft8_test.sh
 	bash scripts/qft8-bridge-run_test.sh
-	bash scripts/hat-lib_test.sh
 	bash scripts/bridge-env-update_test.sh
 	bash scripts/bridge-precheck_test.sh
 	bash scripts/qft8-bridge-unit_test.sh
 	bash scripts/bridge-radio_test.sh
 	bash scripts/bridge-levels_test.sh
-	bash scripts/sound-defaults-unit_test.sh
-	bash scripts/card-lib_test.sh
-	bash scripts/card-lock_linux_test.sh
-	bash scripts/readonly-fstab_test.sh
-	bash scripts/set-mode_test.sh
 	bash scripts/tci-run_test.sh
 	bash scripts/tci-unit_test.sh
 	bash scripts/tci-announce_test.sh
@@ -96,43 +147,10 @@ test-sh:
 	bash scripts/varanny-run_test.sh
 	bash scripts/varanny-launch_test.sh
 	bash scripts/varanny-unit_test.sh
-	bash scripts/gps-boot_test.sh
-	bash scripts/hat-boot-unit_test.sh
-	bash scripts/gps-devices_test.sh
-	bash scripts/gps-switch_test.sh
-	bash scripts/gps-run_test.sh
-	bash scripts/gps-unit_test.sh
-	bash scripts/gps-chrony_test.sh
-	bash scripts/tailscale-bind_test.sh
-	bash scripts/bridge-password_test.sh
 	bash scripts/qft8-fetch_test.sh
-	bash scripts/update_test.sh
-	bash scripts/tailscale_test.sh
-	bash scripts/tailscaled-unit_test.sh
-	bash scripts/tailscale-watch_test.sh
-	bash scripts/factory-reset_test.sh
-	bash scripts/under-clean_test.sh
 	bash scripts/bridge-once_test.sh
-	bash scripts/radio-save_test.sh
-	bash scripts/radio_test.sh
-	bash scripts/find-ports_test.sh
-	bash scripts/wifi_test.sh
-	bash scripts/net-choose_test.sh
 	bash scripts/install-card_test.sh
-	bash scripts/helpers-env_test.sh
-	bash scripts/sound_test.sh
-	bash scripts/bridge-name_test.sh
-	bash scripts/ssh-login_test.sh
 	bash scripts/mdns-name_test.sh
-	bash scripts/pins_test.sh
-	bash scripts/pinned-go_test.sh
-	bash scripts/docker-build_test.sh
-	bash scripts/build-image_test.sh
-	bash scripts/build-workflow_test.sh
-	bash scripts/packages-workflow_test.sh
-	bash scripts/docs-only_test.sh
-	bash scripts/image-metadata_test.sh
-	bash scripts/licenses_test.sh
 
 # The shell tests on Linux, in the Debian image of the builds, where flock is
 # real (this Mac has none, so card-lock_linux_test.sh skips here). The repository is

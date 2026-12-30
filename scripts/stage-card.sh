@@ -3,7 +3,9 @@
 #
 # Makes the directory that scripts/install-card.sh installs from: DEST gets
 # bin/ (every file of BIN_DIR), deploy/, web/link705web/, tci/link705tci/,
-# VERSION and the four scripts install-card.sh needs. SRC is the repository.
+# VERSION and the four scripts install-card.sh needs, and hamlib/ (the five
+# files of hamlib-arm64 beside BIN_DIR) if that folder is there. SRC is the
+# repository.
 # VERSION is VERSION_TEXT if given, else SRC/VERSION. Python caches are left
 # out.
 #
@@ -29,6 +31,14 @@ fi
 
 mkdir -p "$dest/bin" "$dest/web" "$dest/tci" "$dest/scripts"
 cp -a "$bin"/. "$dest/bin/"
+# Sardar's Hamlib (build-hamlib.sh) is beside BIN_DIR, not in it: its programs
+# do not go to /usr/local/bin. make build and install.sh put it
+# there.
+hamlib=$(dirname "$bin")/hamlib-arm64
+if [ -d "$hamlib" ]; then
+  mkdir "$dest/hamlib"
+  for f in rigctl rigctld models.txt COPYING COPYING.LIB; do cp -a "$hamlib/$f" "$dest/hamlib/$f"; done
+fi
 cp -a "$src/deploy" "$dest/deploy"
 cp -a "$src/web/link705web" "$dest/web/link705web"
 cp -a "$src/tci/link705tci" "$dest/tci/link705tci"

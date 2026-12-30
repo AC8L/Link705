@@ -1,5 +1,8 @@
 #!/usr/bin/python3 -I
 """card-state [--clear-failed]: everything the web pages show, as one JSON object.
+card-state --rig-status: the part rig_status alone, {"rig_status": {...}}, for
+the Radio tab's status line, which is read again every two seconds: it reads a
+few small files, asks TCIBridge's page when TCIBridge runs, and runs nothing.
 
 Run as root before a page is drawn. It reads files and asks systemctl, nmcli,
 findmnt, journalctl and hostname; it lists directories and reads symbolic
@@ -341,8 +344,9 @@ def bridge_settings():
     return values
 
 
-TCI_EMPTY = {"model": "", "cat_device": "", "cat_baud": None, "chosen": False, "pin": "",
-             "how": "", "channel": "", "place": "usb", "found": [], "found_at": None, "notes": []}
+TCI_EMPTY = {"name": "", "cat_device": "", "cat_baud": None, "chosen": False, "place": "usb"}
+RADIO_FILE = "/etc/link705/radio.json"
+NO_RADIO_TAB = {"saved": {}, "ports": [], "sounds": [], "problem": ""}
 
 
 VARANNY_EMPTY = {"call": "", "modem": "link705 HF", "port": 8273, "vara_port": 8300,
@@ -361,46 +365,34 @@ def env_values(path, text=None):
     return values
 
 
-def tci_found():
-    """What tci-detect found, from /var/lib/link705/tci-found.json: the list
-    (entries with the six text fields only), when, and its notes. A file that
-    is missing or broken gives nothing."""
-    text = read_small(under_root("/var/lib/link705/tci-found.json"), 1 << 20)
-    try:
-        data = json.loads(text) if text else {}
-    except ValueError:
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
-    keys = ("port", "place", "label", "profile", "how", "detail")
-    found = []
-    for item in data.get("found") if isinstance(data.get("found"), list) else []:
-        if isinstance(item, dict) and all(isinstance(item.get(k), str) for k in keys):
-            found.append({k: item[k] for k in keys})
-    at = data.get("at")
-    notes = data.get("notes")
-    return {"found": found,
-            "found_at": at if isinstance(at, int) and not isinstance(at, bool) else None,
-            "notes": [n for n in notes if isinstance(n, str)] if isinstance(notes, list) else []}
+def radio_tab():
+    """What the Radio tab shows, as radio-config choices prints it: saved (the
+    card's saved radio, or {}), the ports and the sound cards there are, and
+    problem (why the saved radio cannot be served). The port chosen on the GPS
+    tab is left out, as "radio save" leaves it out."""
+    argv = [os.path.join(LIB, "radio-config"), "choices", under_root(RADIO_FILE), "--root", ROOT,
+            "--ports-dir", TCIBRIDGE_PORTS]
+    gps_name = gps_port().rpartition("/")[2]
+    if gps_name:
+        argv += ["--skip", "/dev/serial/by-id/" + gps_name]
+    data = json.loads(run(*argv) or "null")
+    if not isinstance(data, dict) or any(type(data.get(k)) is not type(v) for k, v in NO_RADIO_TAB.items()):
+        return dict(NO_RADIO_TAB)
+    return {k: data[k] for k in NO_RADIO_TAB}
 
 
-def tci_settings():
-    """The radio the TCI server serves: from /run/link705-tci/serving (what
-    tci-run chose, found or named) when it exists, else /etc/link705/tci.env
-    (the Initialize page writes it). Its profile, port, baud, sound channel,
-    PIN and how it was found, whether one is chosen (the server does not start
-    without), and what tci-detect found.
+def tci_settings(tab):
+    """The radio the TCI server serves, as served_radio gives it.
 
     With TCIBridge (beta) chosen on the TCI tab, the card's own server serves
     nothing: the part is the empty form, with the port and baud rate of
-    TCIBridge's settings (so that the pages know which port a radio is on)
-    and what tci-detect found."""
+    TCIBridge's settings (so that the pages know which port a radio is on)."""
     if tcibridge_chosen():
         settings = tcibridge_settings()
         device = tcibridge_device(settings.get("serial_port", ""))
         return dict(TCI_EMPTY, cat_device=device, cat_baud=settings.get("baud_rate"),
-                    place=HAT_PLACES.get(device, "usb"), **tci_found())
-    return served_radio("/run/link705-tci/serving")
+                    place=HAT_PLACES.get(device, "usb"))
+    return served_radio("/run/link705-tci/serving", tab)
 
 
 HAT_PLACES = {"/dev/ttySC0": "radio A", "/dev/ttySC1": "radio B"}
@@ -410,8 +402,14 @@ TCIBRIDGE_ARCHIVE_RE = re.compile(r"link705-tcibridge-.*-arm64\.tar\.gz")
 TCIBRIDGE_ROOT = "/opt/link705-tcibridge"
 TCIBRIDGE_DROPIN = "/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
 TCIBRIDGE_RUNNING = "/run/link705-tci/tcibridge/config.json"
-TCIBRIDGE_SAVED = "/etc/link705/tcibridge.json"
 TCIBRIDGE_HAT = {"Digirig_Zero-Radio_A": "/dev/ttySC0", "Digirig_Zero-Radio_B": "/dev/ttySC1"}
+# The folder TCIBridge lists the card's ports in (tcibridge-run fills it), and
+# the port of its own page on this card (LINK705_TCIBRIDGE_PORT for the tests).
+TCIBRIDGE_PORTS = "/run/link705-tci/ports"
+try:
+    TCIBRIDGE_WEB_PORT = int(os.environ.get("LINK705_TCIBRIDGE_PORT", "58080"))
+except ValueError:
+    TCIBRIDGE_WEB_PORT = 58080
 
 
 def tcibridge_version(text):
@@ -427,36 +425,31 @@ def tcibridge_chosen():
 def tcibridge_settings():
     """What the pages show of TCIBridge's settings: rig_name, serial_port and
     baud_rate, from the running config.json (in a folder of the user it runs
-    as: no link followed, at most 4096 bytes), else the copy saved on the
-    card. Only values of the shape tcibridge-config accepts; {} without any."""
-    for path in (TCIBRIDGE_RUNNING, TCIBRIDGE_SAVED):
-        full = under_root(path)
-        if os.path.islink(os.path.dirname(full)):
-            continue
-        text = read_small(full, 4096)
-        if text is None:
-            continue
-        try:
-            data = json.loads(text)
-        except ValueError:
-            return {}
-        if not isinstance(data, dict):
-            return {}
-        out = {}
-        name, port, baud = data.get("rig_name"), data.get("serial_port"), data.get("baud_rate")
-        if isinstance(name, str) and len(name) <= 100 and name.isprintable():
-            out["rig_name"] = name
-        if isinstance(port, str) and re.fullmatch(r"/[!-~]{0,254}", port):
-            out["serial_port"] = port
-        if type(baud) is int and 300 <= baud <= 4000000:
-            out["baud_rate"] = baud
-        return out
-    return {}
+    as: no link followed, at most 4096 bytes). Only values of the shape
+    radio-config accepts; {} without any."""
+    full = under_root(TCIBRIDGE_RUNNING)
+    if os.path.islink(os.path.dirname(full)):
+        return {}
+    try:
+        data = json.loads(read_small(full, 4096) or "null")
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    name, port, baud = data.get("rig_name"), data.get("serial_port"), data.get("baud_rate")
+    if isinstance(name, str) and len(name) <= 100 and name.isprintable():
+        out["rig_name"] = name
+    if isinstance(port, str) and re.fullmatch(r"/[!-~]{0,254}", port):
+        out["serial_port"] = port
+    if type(baud) is int and 300 <= baud <= 4000000:
+        out["baud_rate"] = baud
+    return out
 
 
 def tcibridge_device(port):
     """The device a serial_port of TCIBridge's settings means, as
-    tcibridge-config device gives it: a name in the folder "ports" is the
+    radio-config device gives it: a name in the folder "ports" is the
     hat's port or the port's stable name."""
     folder, _, name = port.rpartition("/")
     if name and folder.rpartition("/")[2] == "ports":
@@ -465,18 +458,19 @@ def tcibridge_device(port):
 
 
 def tcibridge():
-    """TCIBridge (beta) on the card. installed: tci-bridge, rigctl and rigctld
-    under /opt/link705-tcibridge/current are executable files (tcibridge-run
-    check means the same). version: the name current points at, pinned: the
-    one this card's software names. chosen: the TCI unit starts it. fetch,
+    """TCIBridge (beta) on the card. installed: tci-bridge under
+    /opt/link705-tcibridge/current and the card's own Hamlib (rigctl and
+    rigctld) are executable files (tcibridge-run check means the same).
+    version: the name current points at, pinned: the one this card's software
+    names. chosen: the TCI unit starts it. fetch,
     fetch_reason, fetch_bytes, fetch_total: the install's progress, as for
     qFT8. rig, port: the radio set on its own page. present: something
     "tcibridge remove" would take away."""
     home = under_root(TCIBRIDGE_ROOT)
     current = os.path.join(home, "current")
     installed = all(os.path.isfile(p) and os.access(p, os.X_OK)
-                    for p in (os.path.join(current, f)
-                              for f in ("tci-bridge", "hamlib/bin/rigctl", "hamlib/bin/rigctld")))
+                    for p in (os.path.join(current, "tci-bridge"),
+                              os.path.join(LIB, "hamlib/rigctl"), os.path.join(LIB, "hamlib/rigctld")))
     try:
         in_use = tcibridge_version(os.path.basename(os.readlink(current)))
     except OSError:
@@ -492,7 +486,7 @@ def tcibridge():
             "rig": settings.get("rig_name", ""),
             "port": tcibridge_device(settings.get("serial_port", "")),
             "present": any(os.path.lexists(under_root(p))
-                           for p in (TCIBRIDGE_ROOT, TCIBRIDGE_DROPIN, TCIBRIDGE_SAVED))}
+                           for p in (TCIBRIDGE_ROOT, TCIBRIDGE_DROPIN))}
 
 
 NO_TCIBRIDGE = {"installed": False, "version": "", "pinned": "", "chosen": False, "fetch": "",
@@ -500,26 +494,91 @@ NO_TCIBRIDGE = {"installed": False, "version": "", "pinned": "", "chosen": False
                 "present": False}
 
 
-def served_radio(serving):
+# The Radio tab's "Rig Status". The program that holds a radio's CAT port (the
+# TCI server, Varanny's rig control) keeps one word, connected or
+# disconnected, in the file rig-status beside its launcher's serving file
+# while it runs; TCIBridge says its own words on its own page.
+RIG_STATUS_DIRS = (("tci", "/run/link705-tci"), ("varanny", "/run/link705-varanny"))
+NO_RIG_STATUS = {"text": "", "word": "", "name": "", "service": ""}
+
+
+def tcibridge_running():
+    """TCIBridge runs: the TCI unit starts it and its settings are in the
+    unit's run folder."""
+    full = under_root(TCIBRIDGE_RUNNING)
+    return tcibridge_chosen() and not os.path.islink(os.path.dirname(full)) and os.path.isfile(full)
+
+
+def tcibridge_status():
+    """What TCIBridge's page says after "Rig Status: ", asked of the page on
+    this card itself (/api/status): at most a second, at most 8192 bytes, a
+    printable line of at most 200 characters. "" without such an answer."""
+    data = b""
+    try:
+        with socket.create_connection(("127.0.0.1", TCIBRIDGE_WEB_PORT), timeout=1) as s:
+            s.settimeout(1)
+            s.sendall(b"GET /api/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+            while len(data) <= 8192:
+                more = s.recv(8193 - len(data))
+                if not more:
+                    break
+                data += more
+    except OSError:
+        pass                    # what came before a time-out is read as it is
+    head, sep, body = data.partition(b"\r\n\r\n")
+    if not sep or len(data) > 8192 or not re.match(rb"HTTP/1\.[01] 200[ \r]", head):
+        return ""
+    try:
+        status = json.loads(body.decode("utf-8")).get("status")
+    except (ValueError, AttributeError):
+        return ""
+    if not isinstance(status, str) or not 0 < len(status) <= 200 or not status.isprintable():
+        return ""
+    return status
+
+
+def rig_status():
+    """text: TCIBridge's own words when it runs and answers. Else word: what
+    the program holding the radio last recorded, connected or disconnected,
+    or "" (none runs, or it has recorded nothing yet); name: the radio's name
+    in the serving file; service: tci or varanny, the one that serves a radio
+    or has a word (tci while TCIBridge runs), else ""."""
+    if tcibridge_running():
+        return dict(NO_RIG_STATUS, text=tcibridge_status(), service="tci")
+    for service, folder in RIG_STATUS_DIRS:
+        values = env_values("", read_small(under_root(folder + "/serving"), 4096) or "")
+        word = (read_small(under_root(folder + "/rig-status"), 64) or "").strip()
+        word = word if word in ("connected", "disconnected") else ""
+        if word or (values.get("CAT_DRIVER", "") in ("lab599", "hamlib") and values.get("CAT_DEVICE")):
+            name = "".join(c for c in values.get("TCI_DEVICE_NAME", "") if c.isprintable())[:100]
+            return {"text": "", "word": word, "name": name, "service": service}
+    return dict(NO_RIG_STATUS)
+
+
+def served_radio(serving, tab):
     """The radio part of the report, from a serving file (tci-run's or
-    varanny-run's, the same keys) when it exists, else /etc/link705/tci.env."""
+    varanny-run's, the same keys): the radio's name, port and baud rate, where
+    it is, and whether one is served. Before that file is written (just
+    switched on or saved) it is the saved radio of tab (radio_tab), when that
+    can be served and its port is there."""
     # /run/link705-tci belongs to the user the server runs as: its file is
     # read with read_small (no link followed, nothing waited for, bounded). A
     # serving file that exists but cannot be read so, or names no radio (TCI is
-    # waiting for one), means no radio: only a missing file falls back to tci.env.
+    # waiting for one), means no radio.
     serving_path = under_root(serving)
     if os.path.lexists(serving_path):
         values = env_values("", read_small(serving_path, 4096) or "")
+        name, device = values.get("TCI_DEVICE_NAME", ""), values.get("CAT_DEVICE", "")
+        baud = plain_int(values.get("CAT_BAUD", ""))
+        chosen = values.get("CAT_DRIVER", "") in ("lab599", "hamlib") and bool(device)
+    elif tab["saved"] and not tab["problem"] and os.path.exists(under_root(tab["saved"].get("serial_port", ""))):
+        saved = tab["saved"]
+        name = saved.get("rig_name") or "Hamlib model %s" % saved.get("rig_model")
+        device, baud, chosen = saved.get("serial_port", ""), saved.get("baud_rate"), True
     else:
-        values = env_values("/etc/link705/tci.env")
-    device = values.get("CAT_DEVICE", "")
-    return {"model": values.get("TCI_RADIO", ""), "cat_device": device,
-            "cat_baud": plain_int(values.get("CAT_BAUD", "")),
-            "chosen": values.get("CAT_DRIVER", "") in ("lab599", "hamlib") and bool(device),
-            "pin": values.get("TCI_PIN", ""), "how": values.get("TCI_FOUND_HOW", ""),
-            "channel": values.get("TCI_AUDIO_CHANNEL", ""),
-            "place": {"/dev/ttySC0": "radio A", "/dev/ttySC1": "radio B"}.get(device, "usb"),
-            **tci_found()}
+        return dict(TCI_EMPTY)
+    return {"name": name, "cat_device": device, "cat_baud": baud, "chosen": chosen,
+            "place": HAT_PLACES.get(device, "usb")}
 
 
 # A call sign: 3 to 7 letters and digits with at least one of each, an
@@ -536,7 +595,7 @@ def port_number(word, default):
     return n if n is not None and 1 <= n <= 65535 else default
 
 
-def varanny():
+def varanny(tab):
     """call: VARANNY_CALL of /etc/link705/varanny.env when it is a call sign,
     else "". modem: the name RadioMail finds, "<card name> HF" (the bridge's
     name in effect; link705 when that is not 1 to 32 of A-Za-z0-9-). port,
@@ -558,7 +617,7 @@ def varanny():
                              and os.path.isfile(under_root("/usr/local/bin/" + n))
                              for n in ("varanny", "xara")),
             "waiting": waiting if waiting in ("callsign", "radio") else "",
-            "radio": served_radio("/run/link705-varanny/serving")}
+            "radio": served_radio("/run/link705-varanny/serving", tab)}
 
 
 def radio(config, models):
@@ -627,7 +686,7 @@ def device_of(path):
     return real[len(ROOT):] if ROOT and real.startswith(ROOT + "/") else real
 
 
-def ports(config, tci=None):
+def ports(config, tci=None, tab=NO_RADIO_TAB):
     result = []
     seen = set()
     for index, directory in enumerate(SERIAL_DIRS):
@@ -646,7 +705,7 @@ def ports(config, tci=None):
     listed = {p["path"] for p in result}
     # The radios' saved ports, also while unplugged. Not config.json's old
     # gps_device: the GPS port is in gps.env since 1.3, and is no radio's.
-    saved = [config.get("cat_device"), (tci or {}).get("cat_device")]
+    saved = [config.get("cat_device"), (tci or {}).get("cat_device"), tab["saved"].get("serial_port")]
     for v in saved:
         if not (isinstance(v, str) and v) or v in listed:
             continue
@@ -1635,13 +1694,15 @@ def gps_sources():
     return sources
 
 
-def radio_ports(config, tci):
-    """Every radio's saved port (config.json, tci.env, the bridge's settings),
-    as saved and as the device it leads to. The GPS tab offers none of them;
+def radio_ports(config, tci, tab):
+    """Every radio's saved port (config.json, the Radio tab's, the bridge's
+    settings) and the port the TCI server is on, as saved and as the device it
+    leads to. The GPS tab offers none of them;
     `gps port` refuses them too."""
     out = []
     bridge_port = bridge_settings().get("QFT8_CAT_DEVICE", "").strip().strip("'\"")
-    for v in (config.get("cat_device"), (tci or {}).get("cat_device"), bridge_port):
+    for v in (config.get("cat_device"), (tci or {}).get("cat_device"),
+              tab["saved"].get("serial_port"), bridge_port):
         if isinstance(v, str) and v:
             for x in (v, device_of(v)):
                 if x not in out:
@@ -1649,10 +1710,10 @@ def radio_ports(config, tci):
     return out
 
 
-def gps(config=None, tci=None):
+def gps(config=None, tci=None, tab=NO_RADIO_TAB):
     out = dict(NO_GPS)
     out["sources"] = []
-    out["radio_ports"] = safely(radio_ports, [], config or {}, tci or {})
+    out["radio_ports"] = safely(radio_ports, [], config or {}, tci or {}, tab)
     out["boot_ready"] = boot_ready()
     out["port"] = gps_port()
     if first_line(read_small(under_root("/etc/link705/gps"), 64)) != "on":
@@ -1700,10 +1761,14 @@ def safely(fn, empty, *args):
 
 
 def main():
+    if sys.argv[1:] == ["--rig-status"]:
+        print(json.dumps({"rig_status": safely(rig_status, dict(NO_RIG_STATUS))}))
+        return
     clear = "--clear-failed" in sys.argv[1:]
     config = safely(load_config, {})
     models = safely(load_models, [])
-    tci = safely(tci_settings, TCI_EMPTY)
+    tab = safely(radio_tab, dict(NO_RADIO_TAB))
+    tci = safely(tci_settings, TCI_EMPTY, tab)
     own = safely(own_bridge_name, "link705")
     state = {
         "card": safely(card_state, "rw"),
@@ -1711,12 +1776,13 @@ def main():
         "radio": safely(radio, {"model": "", "cat_device": "", "cat_baud": 9600,
                                 "gps_device": "", "check": ""}, config, models),
         "models": models,
-        "ports": safely(ports, [], config, tci),
+        "ports": safely(ports, [], config, tci, tab),
         "modes": safely(modes, {"bridge": "inactive", "emulator": "inactive", "tci": "inactive",
                                 "varanny": "inactive", "bridge_error": "", "emulator_error": "",
                                 "tci_error": "", "varanny_error": ""}, clear),
         "tci": tci,
-        "varanny": safely(varanny, dict(VARANNY_EMPTY)),
+        "radio_tab": tab,
+        "varanny": safely(varanny, dict(VARANNY_EMPTY), tab),
         "bridge": safely(bridge, {"name": own, "name_own": own, "name_set": False,
                                   "has_password": False, "tx_volume": None}),
         "qft8": safely(qft8, {"installed": False, "fetch": "", "fetch_reason": "", "version": "",
@@ -1731,9 +1797,10 @@ def main():
                                     "mdns": None}),
     }
     state["tcibridge"] = safely(tcibridge, dict(NO_TCIBRIDGE))
+    state["rig_status"] = safely(rig_status, dict(NO_RIG_STATUS))
     state["update"] = safely(update, dict(NO_UPDATE))
     state["tailscale"] = safely(tailscale, dict(NO_TAILSCALE))
-    state["gps"] = safely(gps, dict(NO_GPS, sources=[], radio_ports=[]), config, tci)
+    state["gps"] = safely(gps, dict(NO_GPS, sources=[], radio_ports=[]), config, tci, tab)
     state["timeserver"] = safely(timeserver, {"switch": False, "tracking": dict(NO_TRACKING)})
     login_user = safely(default_login, None)
     state["default_login"] = login_user is not None

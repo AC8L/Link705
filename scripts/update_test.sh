@@ -269,8 +269,8 @@ case "\$1" in
   is-active) cat "$tmp/active.\$2" 2>/dev/null || echo inactive ;;
   is-enabled) cat "$tmp/enabled.\$2" 2>/dev/null || echo disabled ;;
   start) $seen ;;
-  enable) { : >&7; } 2>/dev/null && echo "systemctl given fd 7" >> "$tmp/calls"
-          { : >&8; } 2>/dev/null && echo "systemctl given fd 8" >> "$tmp/calls"
+  enable) ( : >&7 ) 2>/dev/null && echo "systemctl given fd 7" >> "$tmp/calls"
+          ( : >&8 ) 2>/dev/null && echo "systemctl given fd 8" >> "$tmp/calls"
           echo enabled > "$tmp/enabled.\$2" ;;
 esac
 exit 0
@@ -358,8 +358,9 @@ exit 0
 EOT
 chmod 0644 "$tmp/stage-proto/scripts/install-card.sh"
 mkdir -p "$tmp/stage-proto/deploy/helpers"; echo helper > "$tmp/stage-proto/deploy/helpers/x.sh"
-# Varanny's programs, without which make-update-file.sh makes no release.
+# Varanny's programs and Hamlib, without which make-update-file.sh makes no release.
 mkdir -p "$tmp/stage-proto/bin"; for p in xara varanny; do printf '#!/bin/sh\n' > "$tmp/stage-proto/bin/$p"; done
+mkdir -p "$tmp/stage-proto/hamlib"; for p in rigctl rigctld models.txt; do echo "$p" > "$tmp/stage-proto/hamlib/$p"; done
 
 # update_file <version in the file> <raspios> <kernels> [<name>]: $tmp/srv
 # gets <name>-update.tar.gz (link705-1.4 when not given: the name for the
@@ -507,6 +508,64 @@ upd start; rc=$?
 [ $rc -eq 2 ] && grep -q -F "the card is up to date" "$tmp/err" || fail "older beta: exit $rc: $(cat "$tmp/err")"
 update_file 1.4 2026-10-06 "$k1 $k2"
 ok "a beta: a card on 1.3-beta1 installs 1.3-beta2 from its own tag and file name; a card on 1.3-beta2 is up to date with 1.3-beta1"
+
+# A release with the install packages: nine files and a list of eight lines.
+# long_release: $tmp/srv has such a release 1.4. Its SHA256SUMS is made by
+# packaging/release/release-files.sh, in a made-up repository where every kind
+# of package is ready.
+long_release() {
+  local t="$tmp/packages-repo" jobs="$tmp/from-jobs" c=0123456789abcdef0123456789abcdef01234567 kept k f
+  kept="$jobs/sources/link705-package-sources-linux-arm64"
+  update_file 1.4 2026-10-06 "$k1 $k2"
+  mkdir -p "$t/packaging/release" "$t/deploy" "$jobs/packages" "$kept/hamlib" "$kept/appimage" "$kept/mac"
+  for f in "$repo"/packaging/release/release-*.sh; do
+    case "$f" in *_test.sh) ;; *) cp "$f" "$t/packaging/release/" ;; esac
+  done
+  [ -f "$t/packaging/release/release-files.sh" ] || fail "packaging/release/release-files.sh is missing"
+  for k in deb appimage mac; do
+    mkdir -p "$t/packaging/$k"
+    echo "exit 9" > "$t/packaging/$k/build.sh"
+  done
+  echo "COMMIT=$c" > "$t/deploy/hamlib.source"
+  echo "Hamlib" > "$kept/hamlib/hamlib-$c.tar"
+  echo "a source" > "$kept/appimage/a.tar"
+  echo "a source" > "$kept/mac/a.tar"
+  for f in linux-arm64.deb linux-amd64.deb linux-aarch64.AppImage linux-x86_64.AppImage macos-arm64.pkg; do
+    echo "$f" > "$jobs/packages/link705-1.4-$f"
+  done
+  echo "an image" > "$tmp/srv/link705-1.4.img.xz"
+  (cd "$tmp/srv" && "$real_sha" link705-1.4.img.xz link705-1.4-update.tar.gz > SHA256SUMS)
+  # The archive of the sources names the repository's commit.
+  git init -q "$t" && git -C "$t" -c user.name=x -c user.email=x@example.invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -q --allow-empty -m x || fail "no commit could be made"
+  SOURCE_DATE_EPOCH=1700000000 bash "$t/packaging/release/release-files.sh" --version 1.4 --image "$tmp/srv" \
+    --packages "$jobs/packages" --sources "$jobs/sources" --out "$tmp/release-files" > /dev/null || fail "release-files.sh failed"
+  cp "$tmp/release-files/SHA256SUMS" "$tmp/srv/SHA256SUMS"
+}
+long_release
+[ "$(wc -l < "$tmp/srv/SHA256SUMS" | tr -d ' ')" -eq 8 ] || fail "long list: not eight lines"
+card; upd run; rc=$?
+[ $rc -eq 0 ] || fail "long list: exit $rc: $(cat "$tmp/err") $(cat "$status")"
+grep -q '^install-card' "$tmp/calls" || fail "long list: install-card did not run"
+[ "$(cat "$status")" = restarting ] || fail "long list: status $(cat "$status")"
+ok "run: a release with the packages: the card finds its own line among eight and installs"
+
+nine=(SHA256SUMS $(awk '{print $2}' "$tmp/srv/SHA256SUMS"))
+grep -v -F ' link705-1.4-update.tar.gz' "$tmp/release-files/SHA256SUMS" > "$tmp/srv/SHA256SUMS"
+[ "$(wc -l < "$tmp/srv/SHA256SUMS" | tr -d ' ')" -eq 7 ] || fail "no own line: not seven lines"
+card; upd run; rc=$?
+[ $rc -eq 1 ] || fail "no own line: exit $rc"
+grep -q -F "SHA256SUMS has no line for link705-1.4-update.tar.gz" "$status" || fail "no own line: status $(cat "$status")"
+grep -q -E '^(set-mode|install-card|power)' "$tmp/calls" && fail "no own line: $(calls)"
+closed && staging_empty || fail "no own line: the card is open or staging is left"
+ok "run: the same list without the update file's line: refused, \"SHA256SUMS has no line for link705-1.4-update.tar.gz\""
+
+[ ${#nine[@]} -eq 9 ] || fail "nine files: there are ${#nine[@]}"
+card; release v1.4-build.22 notes "${nine[@]}"
+check || fail "nine files: exit $?: $(cat "$tmp/err")"
+[ "$(cat "$latest")" = $'1.4\nv1.4-build.22\nfile' ] || fail "nine files: $(cat "$latest")"
+update_file 1.4 2026-10-06 "$k1 $k2"
+ok "check: nine files on the release: version, tag, file"
 
 card
 upd run

@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # varanny-run [rx]: Varanny's launcher, run by link705-varanny.service as the
 # user link705 with the settings of /etc/link705/tci.env and
-# /etc/link705/varanny.env in its environment.
+# /etc/link705/varanny.env in its environment. The radio is the saved one
+# (/etc/link705/radio.json); radio keys in the environment are not used.
 #
 # varanny-run     Run Varanny for the radio found. Each pass the settings
 #                 are read afresh from $VARANNY_ENV_FILE (their VARANNY_,
 #                 VARA_ and XARA_ keys, as KEY=VALUE lines, never run), so a
-#                 callsign saved needs no restart to be seen, and the radio is
-#                 found without opening any port, as tci-run finds it
-#                 (link705tci.detect keep). Every pass writes the detector's
+#                 callsign saved needs no restart to be seen, and the saved
+#                 radio is looked up without opening any port, as tci-run does
+#                 it (radio-config env). Every pass writes the
 #                 answer to serving in the run directory
 #                 (/run/link705-varanny), waiting or not: its KEY=VALUE lines
-#                 when it found a radio, else (exit 3) the record tci-run
-#                 writes for no radio (every radio key empty, TCI_PIN kept),
+#                 when there is a radio, else (none saved, one that cannot be
+#                 served, its port not there) the record tci-run
+#                 writes for no radio (every radio key empty),
 #                 so serving never names a radio that is not there. While
 #                 there is no callsign or no radio, Varanny is not started:
 #                 the file waiting there holds one word, callsign or radio
@@ -44,22 +46,33 @@
 #                 TimeoutStopSec=30). Varanny ending by itself is followed by
 #                 the same stop, for what it left behind. Exit: 143, 130 or
 #                 129 after TERM, INT or HUP (also while waiting); 1 when the
-#                 detector failed or a file could not be written; else
+#                 saved radio could not be looked up or a file could not be
+#                 written; else
 #                 Varanny's own exit, for systemd to start it all again.
+#                 The rig control says in the run directory's file rig-status
+#                 (TCI_RIG_STATUS in Varanny's environment) whether the radio
+#                 answers. varanny-cat removes it when the rig control has
+#                 ended; it is removed here too at the start, before waiting
+#                 for a callsign or a radio, and at every exit.
 #                 The card's name is QFT8_BRIDGE_NAME of the bridge's
 #                 settings (its last line, raw text), else what
 #                 bridge-name-default prints; link705 when that is not 1 to
 #                 32 letters, digits or -.
+#                 LINK705_NAME, when set (a computer, never a card), is the
+#                 name, by the same rule, and Varanny is started with the
+#                 system's own host name, without as_host: a computer answers
+#                 for its own name only.
 # varanny-run rx  Return the radio served to receive, once: tci-run rx with
 #                 TCI_SERVING the run directory's serving file (with no such
-#                 file, the radio of the environment). Its exit is tci-run's.
+#                 file, the saved radio). Its exit is tci-run's. The file
+#                 rig-status is left as it is.
 #
 # VARANNY_BIN (/usr/local/bin/varanny), VARANNY_RUN_DIR, VARANNY_ENV_FILE,
 # VARANNY_STOP_SECONDS,
 # VARANNY_BRIDGE_ENV (/etc/link705/qft8-bridge.env), LINK705_LIB
-# (/usr/local/lib/link705, where tci-run and tci-lib.sh are) and tci-run's own
-# TCI_ENV_FILE, TCI_RADIOS, TCI_PYTHON and TCI_PYDIR override the paths
-# (tests). The detector's call, the record of no radio, the reading of
+# (/usr/local/lib/link705, where tci-run, tci-lib.sh and radio-config are) and
+# tci-run's own LINK705_RADIO_FILE and TCI_RADIOS override the paths
+# (tests). The saved radio's lookup, the record of no radio, the reading of
 # KEY=VALUE lines and the nap are tci-lib.sh's, shared with tci-run, so the
 # serving file is written as tci-run writes it.
 set -u
@@ -68,9 +81,7 @@ run_dir=${VARANNY_RUN_DIR:-/run/link705-varanny}
 settings=${VARANNY_ENV_FILE:-/etc/link705/varanny.env}
 bridge_env=${VARANNY_BRIDGE_ENV:-/etc/link705/qft8-bridge.env}
 lib=${LINK705_LIB:-/usr/local/lib/link705}
-python=${TCI_PYTHON:-/usr/bin/python3}
-pydir=${TCI_PYDIR:-/usr/local/lib/link705/tci}
-envfile=${TCI_ENV_FILE:-/etc/link705/tci.env}
+radio_file=${LINK705_RADIO_FILE:-/etc/link705/radio.json}
 radios=${TCI_RADIOS:-/usr/local/share/link705/radios}
 wait_s=${VARANNY_WAIT_SECONDS:-2}
 stop_s=${VARANNY_STOP_SECONDS:-15}
@@ -81,6 +92,13 @@ case "${1:-} $#" in
   *) echo "usage: varanny-run [rx]" >&2; exit 2 ;;
 esac
 . "$lib/tci-lib.sh" || { echo "varanny-run: cannot read $lib/tci-lib.sh" >&2; exit 1; }
+# What the environment says of a radio (left in tci.env) is not one.
+unset $TCI_RADIO_KEYS
+
+export TCI_RIG_STATUS="$run_dir/rig-status"
+# drop_rig_status: no rig control runs, so nobody knows whether the radio answers.
+drop_rig_status() { rm -f "$TCI_RIG_STATUS" 2>/dev/null; }
+trap drop_rig_status EXIT
 
 # read_settings: the settings file's keys, afresh; the defaults for those
 # missing or empty. A file that cannot be read leaves the environment's.
@@ -100,8 +118,12 @@ read_settings() {
 # card_name: the name the modem goes by, before " HF".
 card_name() {
   local n
-  n=$(sed -n 's/^QFT8_BRIDGE_NAME=//p' "$bridge_env" 2>/dev/null | tail -n 1)
-  [ -n "$n" ] || n=$("$lib/bridge-name-default" 2>/dev/null)
+  if [ -n "${LINK705_NAME+set}" ]; then
+    n=${LINK705_NAME:-}
+  else
+    n=$(sed -n 's/^QFT8_BRIDGE_NAME=//p' "$bridge_env" 2>/dev/null | tail -n 1)
+    [ -n "$n" ] || n=$("$lib/bridge-name-default" 2>/dev/null)
+  fi
   if [[ "$n" =~ ^[A-Za-z0-9-]{1,32}$ ]]; then echo "$n"; else echo link705; fi
 }
 
@@ -178,38 +200,39 @@ wait_varanny() {
 }
 
 while :; do
+  drop_rig_status
   said=""
   while :; do
     [ -z "$stopping" ] || exit "$stopping"
     read_settings
-    # The radio (exit 0, lines in $tci_kept), none (3), or a failure (1, also
-    # when the detector was killed with this script: a stop).
-    tci_keep "$python" "$pydir" "$envfile" "$radios"; krc=$?
+    # The radio (exit 0, lines in $tci_kept), none or its port not there (3,
+    # why in $tci_why), or a failure (also when radio-config was killed with
+    # this script: a stop).
+    tci_radio_there "$lib" "$radio_file" "$radios"; krc=$?
     [ -z "$stopping" ] || exit "$stopping"
     case "$krc" in
       0|3) ;;
-      *) echo "varanny-run: the detector failed (exit $krc)" >&2; exit 1 ;;
+      *) echo "varanny-run: the saved radio could not be looked up (exit $krc): $tci_why" >&2; exit 1 ;;
     esac
-    # The detector's answer of this pass is on record, waiting or not: the
+    # The answer of this pass is on record, waiting or not: the
     # pages show the radio while only the callsign is missing, and after an
     # unplug the old radio's record is replaced by none (as tci-run writes it).
     if [ "$krc" -eq 0 ]; then
       put serving "$tci_kept" || exit 1
     else
-      put serving "$(tci_no_radio_record "${TCI_PIN:-}")"$'\n' || exit 1
+      put serving "$(tci_no_radio_record)"$'\n' || exit 1
     fi
     if [ -z "$VARANNY_CALL" ]; then why=callsign
     elif [ "$krc" -eq 3 ]; then why=radio
     else break
     fi
     put waiting "$why"$'\n' || exit 1
-    if [ "$said" != "$why" ]; then
-      case "$why" in
-        callsign) echo "varanny-run: no callsign: waiting for one (the Varanny tab)" >&2 ;;
-        radio) echo "varanny-run: no radio: waiting for one" >&2 ;;
-      esac
-      said=$why
-    fi
+    case "$why" in
+      callsign) note="no callsign: waiting for one (the Varanny tab)" ;;
+      radio) note="no radio: waiting for one ($tci_why)" ;;
+    esac
+    [ "$said" = "$note" ] || echo "varanny-run: $note" >&2
+    said=$note
     tci_nap "$wait_s"
   done
 
@@ -230,7 +253,11 @@ while :; do
   # setsid makes the new group in that same process, without a fork, and
   # $! is Varanny's pid and the group's id.
   # Python takes Varanny's place in that process the same way (as_host).
-  setsid python3 -I -c "$as_host" "$card" "$varanny" -config "$run_dir/varanny.json" &
+  if [ -n "${LINK705_NAME+set}" ]; then
+    setsid "$varanny" -config "$run_dir/varanny.json" &
+  else
+    setsid python3 -I -c "$as_host" "$card" "$varanny" -config "$run_dir/varanny.json" &
+  fi
   pid=$!
   # A stop that came while Varanny was being started found no $pid to stop.
   if [ -n "$stopping" ]; then stop_varanny; exit "$stopping"; fi

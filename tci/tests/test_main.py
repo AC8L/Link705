@@ -3,7 +3,9 @@ import subprocess
 
 import pytest
 
+from fake_rigctld import FakeRigctld
 from link705tci import main
+from link705tci.catbase import CatError
 
 
 def env(**kw):
@@ -98,6 +100,37 @@ def test_clients_are_told_link705_when_avahi_does_not_answer(error):
     assert card_device(ask) == "link705"
 
 
+def not_asked():
+    raise AssertionError("avahi was asked")
+
+
+def test_link705_name_takes_the_place_of_avahis_answer(monkeypatch):
+    from link705tci.main import card_device
+    monkeypatch.setenv("LINK705_NAME", "Shack-Pi")
+    assert card_device(not_asked) == "link705-shack-pi"
+    monkeypatch.setenv("LINK705_NAME", "Link705")
+    assert card_device(not_asked) == "link705"
+
+
+@pytest.mark.parametrize("name", ["", "a b", "x" * 64, "x;trx:0,true", "shack\n"])
+def test_link705_name_that_is_no_name_is_plain_link705(monkeypatch, name):
+    from link705tci.main import card_device
+    monkeypatch.setenv("LINK705_NAME", name)
+    assert card_device(not_asked) == "link705"
+
+
+def test_without_link705_name_avahi_is_asked_as_before(monkeypatch):
+    from link705tci.main import card_device
+    monkeypatch.delenv("LINK705_NAME", raising=False)
+    asked = []
+
+    def ask():
+        asked.append(True)
+        return 's "tx500mp"\n'
+    assert card_device(ask) == "link705-tx500mp"
+    assert asked == [True]
+
+
 def test_a_trial_name_takes_the_place_of_the_cards_name():
     """TCI_DEVICE_AS, given to the unit by hand: RadioMail 2.1.0 (13) lists only a
     server that says device:OpenX6X00."""
@@ -111,3 +144,84 @@ def test_a_trial_name_takes_the_place_of_the_cards_name():
 def test_a_trial_name_that_would_break_a_tci_line_is_refused(bad):
     with pytest.raises(main.ConfigError):
         main.config(env(TCI_DEVICE_AS=bad))
+
+
+# The PTT method
+
+def test_the_ptt_method_defaults_to_cat():
+    assert main.config(env()).ptt == "RIG"
+    assert main.config(env(CAT_PTT="")).ptt == "RIG"
+
+
+@pytest.mark.parametrize("ptt", ["RIG", "RTS", "DTR", "NONE"])
+def test_the_ptt_methods(ptt):
+    assert main.config(env(CAT_DRIVER="hamlib", HAMLIB_MODEL="3073", CAT_PTT=ptt)).ptt == ptt
+
+
+@pytest.mark.parametrize("bad", ["CAT", "rts", "VOX"])
+def test_an_unknown_ptt_method_is_refused(bad):
+    with pytest.raises(main.ConfigError):
+        main.config(env(CAT_PTT=bad))
+
+
+@pytest.mark.parametrize("ptt,used", [("RIG", True), ("RTS", True), ("DTR", True), ("NONE", False)])
+def test_the_link_leaves_ptt_alone_only_with_no_method(monkeypatch, ptt, used):
+    r = FakeRigctld()
+    monkeypatch.setattr(main.socket, "create_connection", lambda *a, **kw: r)
+    cat = main.make_cat(main.config(env(CAT_DRIVER="hamlib", HAMLIB_MODEL="3073", CAT_PTT=ptt)))
+    cat.key()
+    cat.unkey()
+    assert [x for x in r.sent if "ptt" in x] == (["+\\set_ptt 1", "+\\set_ptt 0"] if used else [])
+
+
+@pytest.mark.parametrize("model", ["2050", "2060"])
+def test_a_lab599_radio_through_hamlib_is_keyed_by_cat_whatever_is_set(model):
+    c = main.config(env(CAT_DRIVER="hamlib", HAMLIB_MODEL=model, CAT_PTT="NONE"))
+    assert c.ptt == "RIG"
+
+
+# Whether the radio answers, on record from the start
+
+class StartCat:
+    def __init__(self, unkey_fails):
+        self.unkey_fails = unkey_fails
+
+    def identify(self):
+        return "019"
+
+    def unkey(self):
+        if self.unkey_fails:
+            raise CatError("no answer")
+
+
+@pytest.mark.parametrize("driver", ["lab599", "hamlib"])
+@pytest.mark.parametrize("fails,word", [(False, "connected\n"), (True, "disconnected\n")])
+def test_the_start_up_exchange_is_noted_and_the_server_gets_the_record(
+        monkeypatch, tmp_path, driver, fails, word):
+    path = tmp_path / "rig-status"
+    for k, v in env(CAT_DRIVER=driver, TCI_RIG_STATUS=str(path)).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(main, "make_cat", lambda c: StartCat(fails))
+    seen = []
+
+    async def serve(c, cat, log, rig_status):
+        seen.append(path.read_text())
+        rig_status.note(fails)
+        seen.append(path.read_text())
+    monkeypatch.setattr(main, "serve", serve)
+    assert main.main() == 0
+    assert seen[0] == word and seen[1] != word
+
+
+def test_without_the_variable_nothing_is_written(monkeypatch, tmp_path):
+    for k, v in env().items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("TCI_RIG_STATUS", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(main, "make_cat", lambda c: StartCat(False))
+
+    async def serve(c, cat, log, rig_status):
+        rig_status.note(False)
+    monkeypatch.setattr(main, "serve", serve)
+    assert main.main() == 0
+    assert list(tmp_path.iterdir()) == []

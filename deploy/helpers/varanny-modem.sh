@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # varanny-modem: the modem's command, run by Varanny (on a client's "start")
-# with the environment varanny-run gave Varanny: the radio's keys of
-# /etc/link705/tci.env as found and the settings of /etc/link705/varanny.env.
+# with the environment varanny-run gave Varanny: the saved radio's keys (from
+# radio-config env) and the settings of /etc/link705/varanny.env.
 # Its argument (Varanny's Args, "hf") is ignored.
 #
 # It waits for the rig control (varanny-cat, which Varanny starts first) to
 # take a connection on 127.0.0.1:VARANNY_RIG_PORT, 50 tries of 0.2 s, and then
 # runs XARA as its child:
-#   xara --call VARANNY_CALL --hf XARA_HF_BANDWIDTH --audio alsa
+#   xara --call VARANNY_CALL --hf XARA_HF_BANDWIDTH --audio XARA_AUDIO
 #        --capture DEV --playback DEV --radio
 #        --ptt rigctld:127.0.0.1:VARANNY_RIG_PORT --addr 0.0.0.0
 #        --port VARA_PORT --kiss-port off
@@ -15,6 +15,7 @@
 # then the drive (below), --registered unless
 # XARA_REGISTERED is no, and --hf-keying-dir /etc/link705/xara/keying-hf when
 # that directory exists (the owner's VARA tables, put there by hand).
+# XARA_AUDIO is the sound system, alsa (also when not set) or coreaudio.
 # XARA's own web page (--ui-port, 8085 when not set) is to look at only: the
 # waterfall, the levels, the link. It is never given --ui-control, with which
 # the page can key the radio: the card's pages have no login.
@@ -32,7 +33,8 @@
 # DEV is the radio's sound device TCI_AUDIO_DEVICE; for a radio on one side
 # of the Digirig Zero hat (TCI_AUDIO_CHANNEL left or right) it is
 # link705_radio_a or link705_radio_b, defined in the card's own ALSA file,
-# which XARA alone is given through ALSA_CONFIG_PATH.
+# which XARA alone is given through ALSA_CONFIG_PATH. That file is
+# varanny-asound.conf in LINK705_SHARE (/usr/local/share/link705).
 # TERM, INT or HUP (Varanny stopping the modem) is passed on to XARA as TERM,
 # and XARA is waited for. Once XARA has ended, for any reason (a stop, a
 # crash, the kernel killing it for memory), the rig control is told to
@@ -42,24 +44,31 @@
 # keyed goes away; this is the second way back to receive when XARA dies
 # while keyed.
 # Exit 1 with one line when VARANNY_CALL, TCI_AUDIO_DEVICE or CAT_DRIVER is
-# empty, when the drive is not a plain number of dB (-30, 4, 2.5) or is above
-# what the profile allows, or when the rig control never answers (XARA not
-# started, no T 0);
+# empty, when XARA_AUDIO is another word, when the drive is not a plain number
+# of dB (-30, 4, 2.5) or is above what the profile allows, or when the rig
+# control never answers (XARA not started, no T 0);
 # 143, 130 or 129 after TERM, INT or HUP; else XARA's own exit.
 #
 # XARA_BIN (/usr/local/bin/xara), VARANNY_KEYING_DIR, VARANNY_RIG_TRIES and
 # TCI_RADIOS override the program, the directory, the tries and the profiles'
-# directory (tests).
+# directory (tests). LINK705_SHARE and XARA_AUDIO, above, are for a computer
+# and not set on a card.
 set -u
 xara=${XARA_BIN:-/usr/local/bin/xara}
 radios=${TCI_RADIOS:-/usr/local/share/link705/radios}
 keying=${VARANNY_KEYING_DIR:-/etc/link705/xara/keying-hf}
 tries=${VARANNY_RIG_TRIES:-50}
 rig_port=${VARANNY_RIG_PORT:-4532}
+share=${LINK705_SHARE:-/usr/local/share/link705}
+audio=${XARA_AUDIO:-alsa}
 
 [ -n "${VARANNY_CALL:-}" ] || { echo "varanny-modem: no callsign: enter it on the Varanny tab" >&2; exit 1; }
-[ -n "${TCI_AUDIO_DEVICE:-}" ] || { echo "varanny-modem: no radio sound device: press Detect again on the Varanny tab" >&2; exit 1; }
-[ -n "${CAT_DRIVER:-}" ] || { echo "varanny-modem: no radio: press Detect again on the Varanny tab" >&2; exit 1; }
+[ -n "${TCI_AUDIO_DEVICE:-}" ] || { echo "varanny-modem: no radio sound device: press Detect on the Radio tab" >&2; exit 1; }
+[ -n "${CAT_DRIVER:-}" ] || { echo "varanny-modem: no radio: press Detect on the Radio tab" >&2; exit 1; }
+case "$audio" in
+  alsa|coreaudio) ;;
+  *) echo "varanny-modem: the sound system (XARA_AUDIO) is not alsa or coreaudio: $audio; XARA not started" >&2; exit 1 ;;
+esac
 
 # profile_get KEY: KEY's value in the radio's profile, or nothing. The file
 # is read as text, never run; the value is everything after the first =.
@@ -104,7 +113,7 @@ case "${TCI_AUDIO_CHANNEL:-}" in
   *) dev=$TCI_AUDIO_DEVICE ;;
 esac
 if [ "$dev" != "$TCI_AUDIO_DEVICE" ]; then
-  export ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:/usr/local/share/link705/varanny-asound.conf
+  export ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:$share/varanny-asound.conf
 fi
 
 up=no
@@ -117,7 +126,7 @@ if [ "$up" != yes ]; then
   exit 1
 fi
 
-args=(--call "$VARANNY_CALL" --hf "${XARA_HF_BANDWIDTH:-2300}" --audio alsa
+args=(--call "$VARANNY_CALL" --hf "${XARA_HF_BANDWIDTH:-2300}" --audio "$audio"
   --capture "$dev" --playback "$dev" --radio --ptt "rigctld:127.0.0.1:$rig_port"
   --addr 0.0.0.0 --port "${VARA_PORT:-8300}" --kiss-port off
   --ui-addr 0.0.0.0 --ui-port "${XARA_UI_PORT:-8085}")

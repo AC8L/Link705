@@ -59,7 +59,7 @@ def test_the_one_time_address_shows_the_answer_once(client, card):
 @pytest.mark.parametrize("path,data,page", [
     ("/sound/tx-level", {"level": "loud"}, "/sound"),
     ("/gps/port", {"port": ""}, "/gps"),
-    ("/tci/choose", {"choice": "nonsense"}, "/tci"),
+    ("/radio/save", {"model": "nonsense"}, "/radio"),
 ])
 def test_a_used_address_leads_to_the_forms_own_page(client, card, path, data, page):
     gps_on(card)

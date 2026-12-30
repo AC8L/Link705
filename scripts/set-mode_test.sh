@@ -29,12 +29,12 @@ printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$tmp/bin/timeout"
 printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$tmp/bin/runuser"
 printf '#!/bin/sh\necho "bridge-radio $* $QFT8_RX_COMMAND" >> "%s/calls"\n' "$tmp" > "$tmp/lib/bridge-radio"
 printf '#!/bin/sh\necho "tci-precheck" >> "%s/calls"\nif [ -e "%s/tci-precheck-fails" ]; then echo "tci-precheck: no radio chosen for TCI" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tci-precheck"
-# tci-detect logs with the two held variables; exit code from $tmp/detect-rc (default 0).
-printf '#!/bin/sh\necho "tci-detect radio=$LINK705_RADIO_HELD card=$LINK705_CARD_HELD" >> "%s/calls"\nexit $(cat "%s/detect-rc" 2>/dev/null || echo 0)\n' "$tmp" "$tmp" > "$tmp/lib/tci-detect"
+# radio logs its arguments and the two held variables; exit code from $tmp/detect-rc (default 0).
+printf '#!/bin/sh\necho "radio $* radio=$LINK705_RADIO_HELD card=$LINK705_CARD_HELD" >> "%s/calls"\nexit $(cat "%s/detect-rc" 2>/dev/null || echo 0)\n' "$tmp" "$tmp" > "$tmp/lib/radio"
 # tci-announce logs with the held variable; it fails when $tmp/announce-fails exists.
 printf '#!/bin/sh\necho "tci-announce $1 card=$LINK705_CARD_HELD" >> "%s/calls"\nif [ -e "%s/announce-fails" ]; then echo "tci-announce: could not write the file" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tci-announce"
 printf '#!/bin/sh\necho "varanny-precheck" >> "%s/calls"\nif [ -e "%s/varanny-precheck-fails" ]; then echo "varanny-precheck: Varanny is not installed" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/varanny-precheck"
-chmod 0755 "$tmp/bin/"* "$tmp/lib/varanny-precheck" "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio" "$tmp/lib/tci-precheck" "$tmp/lib/tci-detect" "$tmp/lib/tci-announce"
+chmod 0755 "$tmp/bin/"* "$tmp/lib/varanny-precheck" "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio" "$tmp/lib/tci-precheck" "$tmp/lib/radio" "$tmp/lib/tci-announce"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$tmp/root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
 reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/tci-precheck-fails" "$tmp/varanny-precheck-fails" "$tmp/detect-rc" "$tmp/announce-fails" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
 calls() { tr '\n' '|' < "$tmp/calls"; }
@@ -60,7 +60,7 @@ ok "standby: all four off with the card open, then closed"
 
 reset
 run set-mode tci || fail "tci: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|tci-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl stop link705-tci|tci-detect radio=1 card=1|systemctl enable link705-tci|tci-announce on card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
+want='flock -n 8|tci-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl stop link705-tci|radio detect --if-none radio=1 card=1|systemctl enable link705-tci|tci-announce on card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
 [ "$(calls)" = "$want" ] || fail "tci: calls were: $(calls)"
 ok "tci: radio lock, its precheck, card open only for the bridge, link705d and Varanny off, detection with both locks held, TCI enabled, then closed, then TCI started"
 
@@ -68,7 +68,7 @@ ok "tci: radio lock, its precheck, card open only for the bridge, link705d and V
 reset
 run set-mode tci || fail "tci, stop before detect: exit $?: $(cat "$tmp/err")"
 stop=$(grep -n -x 'systemctl stop link705-tci' "$tmp/calls" | cut -d: -f1)
-det=$(grep -n '^tci-detect' "$tmp/calls" | cut -d: -f1)
+det=$(grep -n '^radio detect' "$tmp/calls" | cut -d: -f1)
 [ -n "$stop" ] && [ -n "$det" ] && [ "$stop" -lt "$det" ] || fail "tci, stop before detect: calls were: $(calls)"
 ok "tci: link705-tci is stopped before detection runs"
 
@@ -118,15 +118,22 @@ grep -q -x 'systemctl restart link705-tci' "$tmp/calls" || fail "announce fails,
 ok "the TCI server is announced once TCI is enabled and the announcement is taken away by bridge, emulator, varanny and standby, with the card open; a failure is said and the mode change goes on"
 
 # TCIBridge chosen on the TCI tab (the drop-in is in place): its own check in
-# place of the card's precheck, and no detection: its radio is set on its page.
+# place of the card's precheck; the radio is the card's saved one, looked for as ever.
 dropin="$tmp/root/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
 printf '#!/bin/sh\necho "tcibridge-run $*" >> "%s/calls"\nif [ -e "%s/tcibridge-check-fails" ]; then echo "tcibridge-run: TCIBridge is not installed: install it on the TCI tab, or choose Link705 there" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tcibridge-run"
 chmod 0755 "$tmp/lib/tcibridge-run"
 reset; mkdir -p "$(dirname "$dropin")"; : > "$dropin"
 run set-mode tci || fail "tci, TCIBridge chosen: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|tcibridge-run check|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl stop link705-tci|systemctl enable link705-tci|tci-announce on card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
+want='flock -n 8|tcibridge-run check|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl stop link705-tci|radio detect --if-none radio=1 card=1|systemctl enable link705-tci|tci-announce on card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
 [ "$(calls)" = "$want" ] || fail "tci, TCIBridge chosen: calls were: $(calls)"
-ok "tci with TCIBridge chosen: its own check, no precheck of the card's server and no detection; the rest as ever"
+reset; mkdir -p "$(dirname "$dropin")"; : > "$dropin"; echo 3 > "$tmp/detect-rc"
+run set-mode tci || fail "tci, TCIBridge chosen, detect exit 3: exit $?: $(cat "$tmp/err")"
+grep -q -x 'systemctl restart link705-tci' "$tmp/calls" || fail "tci, TCIBridge chosen, detect exit 3: not started: $(calls)"
+reset; mkdir -p "$(dirname "$dropin")"; : > "$dropin"; echo 1 > "$tmp/detect-rc"
+run set-mode tci; rc=$?
+[ "$rc" -eq 1 ] || fail "tci, TCIBridge chosen, detect exit 1: exit $rc"
+grep -q 'enable link705-tci' "$tmp/calls" && fail "tci, TCIBridge chosen, detect exit 1: enabled: $(calls)"
+ok "tci with TCIBridge chosen: its own check, no precheck of the card's server; the radio is looked for and the rest is as ever"
 
 reset; mkdir -p "$(dirname "$dropin")"; : > "$dropin"; : > "$tmp/tcibridge-check-fails"
 run set-mode tci; rc=$?
@@ -141,7 +148,7 @@ ok "tci with TCIBridge chosen but not installed: exit 1, said, nothing changed"
 reset; mkdir -p "$(dirname "$dropin")"; ln -s /nonexistent "$dropin"
 run set-mode tci || fail "tci, a link for the drop-in: exit $?"
 grep -q '^tcibridge-run' "$tmp/calls" && fail "tci, a link for the drop-in: taken for the choice: $(calls)"
-grep -q '^tci-detect' "$tmp/calls" || fail "tci, a link for the drop-in: no detection: $(calls)"
+grep -q '^radio detect' "$tmp/calls" || fail "tci, a link for the drop-in: no detection: $(calls)"
 rm -rf "$tmp/root/etc/systemd"
 ok "tci without the drop-in (or with a link in its place) is the card's own server, as before"
 
@@ -154,7 +161,7 @@ ok "tci precheck refuses: exit 1, message on stderr, nothing changed"
 
 reset
 run set-mode varanny || fail "varanny: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|varanny-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-tci|systemctl stop link705-varanny|tci-detect radio=1 card=1|tci-announce off card=1|systemctl enable link705-varanny|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-varanny|systemctl restart link705-varanny|'
+want='flock -n 8|varanny-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-tci|systemctl stop link705-varanny|radio detect --if-none radio=1 card=1|tci-announce off card=1|systemctl enable link705-varanny|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-varanny|systemctl restart link705-varanny|'
 [ "$(calls)" = "$want" ] || fail "varanny: calls were: $(calls)"
 ok "varanny: radio lock, its precheck, card open only for the other three off, Varanny stopped, detection with both locks held, Varanny enabled, then closed, then Varanny started"
 
@@ -186,7 +193,7 @@ for m in bridge emulator tci standby; do
 done
 reset
 run set-mode bridge
-grep -q -E '^(varanny-precheck|tci-detect)' "$tmp/calls" && fail "bridge ran a Varanny check: $(calls)"
+grep -q -E '^(varanny-precheck|radio )' "$tmp/calls" && fail "bridge ran a Varanny check: $(calls)"
 grep -q 'link705-varanny' "$tmp/err" && fail "a Varanny message in bridge"
 ok "bridge, emulator, tci and standby each also disable --now link705-varanny"
 

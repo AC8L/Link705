@@ -18,6 +18,9 @@ ok() { echo "ok - $1"; }
 mkdir -p "$tmp/bin"
 for p in link705d benchprobe xara varanny; do printf '#!/bin/sh\n' > "$tmp/bin/$p"; done
 bash "$repo/scripts/stage-card.sh" "$repo" "$tmp/stage" "$tmp/bin" 1.3.0+abc1234 || fail "setup: staging failed"
+# (Whatever stage-card.sh found beside $tmp/bin: stand-ins for Hamlib.)
+mkdir -p "$tmp/stage/hamlib"
+for f in rigctl rigctld models.txt; do echo "$f" > "$tmp/stage/hamlib/$f"; done
 chmod 755 "$tmp/stage/scripts/install-card.sh" "$tmp/stage/bin/link705d"; chmod 600 "$tmp/stage/VERSION"
 printf '%s\n' raspios=2025-12-04 'kernels=6.12.47+rpt-rpi-2712 6.12.47+rpt-rpi-v8' > "$tmp/base-os"
 
@@ -33,8 +36,10 @@ tar -tzf "$file" > "$tmp/list" || fail "the file is not a readable tar.gz"
 for f in MANIFEST VERSION scripts/install-card.sh bin/link705d; do
   grep -x -e "$f" "$tmp/list" >/dev/null || fail "$f is not at the tar's top level: $(head -5 "$tmp/list")"
 done
+# app.py imports it: without it no page is served.
+grep -x -F web/link705web/editions.py "$tmp/list" >/dev/null || fail "the tar has no web/link705web/editions.py"
 grep -q -e '^\./' "$tmp/list" && fail "entries start with ./"
-ok "the tar lists MANIFEST, scripts/install-card.sh and bin/link705d at its top level, with no leading directory"
+ok "the tar lists MANIFEST, scripts/install-card.sh and bin/link705d at its top level, with no leading directory, and web/link705web/editions.py"
 
 mkdir "$tmp/x"; tar -xzf "$file" -C "$tmp/x" || fail "cannot unpack"
 [ -x "$tmp/x/scripts/install-card.sh" ] || fail "install-card.sh lost its execute bit"
@@ -51,8 +56,9 @@ keys=$(sed 's/=.*//' "$tmp/x/MANIFEST" | tr '\n' ' ')
 ok "MANIFEST: exactly version, commit, raspios, kernels, in that order, from VERSION, --commit and the base-os file"
 
 # Owner root: only checked where the tar prints owners the same way (both do, as name or number).
-# GNU tar prints root/root, BSD tar prints 0 0 (or root wheel).
-tar -tvzf "$file" | grep -E ' MANIFEST$' | grep -E 'root/root| 0 +0 | root +(root|wheel) ' >/dev/null || fail "MANIFEST is not owned by root: $(tar -tvzf "$file" | grep ' MANIFEST$')"
+# GNU tar prints root/root, or 0/0 for an archive made with --numeric-owner;
+# BSD tar prints 0 0 (or root wheel).
+tar -tvzf "$file" | grep -E ' MANIFEST$' | grep -E 'root/root| 0/0 | 0 +0 | root +(root|wheel) ' >/dev/null || fail "MANIFEST is not owned by root: $(tar -tvzf "$file" | grep ' MANIFEST$')"
 ok "files are owned by root in the tar"
 
 # Made on a Mac: no AppleDouble member (._<name>, which the card would install
@@ -97,8 +103,8 @@ for args in "--commit xyz" "--name a/b" "--name ''" "--stage $tmp/nonexistent"; 
   rc=$?
   [ "$rc" -eq 2 ] || fail "$args: exit $rc, not 2"
 done
-# A release carries Varanny's programs: a stage without either one (as
-# install.sh stages) is refused before MANIFEST or the file is written,
+# A release carries Varanny's programs: a stage without either one
+# is refused before MANIFEST or the file is written,
 # naming the file.
 for prog in xara varanny; do
   rm -rf "$tmp/out2" "$tmp/stage2"; cp -a "$tmp/stage" "$tmp/stage2"; rm -f "$tmp/stage2/MANIFEST" "$tmp/stage2/bin/$prog"
@@ -110,6 +116,17 @@ for prog in xara varanny; do
   [ ! -e "$tmp/stage2/MANIFEST" ] || fail "no bin/$prog: MANIFEST was written"
 done
 ok "a stage without bin/xara or bin/varanny exits 2, naming the file, and writes nothing"
+# Nor without Sardar's Hamlib: the cards that update from it would have none.
+for prog in rigctl rigctld models.txt; do
+  rm -rf "$tmp/out2" "$tmp/stage2"; cp -a "$tmp/stage" "$tmp/stage2"; rm -f "$tmp/stage2/MANIFEST" "$tmp/stage2/hamlib/$prog"
+  bash "$script" --stage "$tmp/stage2" --base-os "$tmp/base-os" --commit 0123456789ab --out "$tmp/out2" --name link705-1.3.0 >"$tmp/stdout" 2>"$tmp/err"
+  rc=$?
+  [ "$rc" -eq 2 ] || fail "no hamlib/$prog: exit $rc, not 2"
+  grep -q "hamlib/$prog " "$tmp/err" || fail "no hamlib/$prog: the file is not named: $(cat "$tmp/err")"
+  [ ! -e "$tmp/out2" ] || fail "no hamlib/$prog: something was written to OUT"
+  [ ! -e "$tmp/stage2/MANIFEST" ] || fail "no hamlib/$prog: MANIFEST was written"
+done
+ok "a stage without hamlib/rigctl, hamlib/rigctld or hamlib/models.txt exits 2, naming the file, and writes nothing"
 
 bash "$script" --stage "$tmp/stage" >"$tmp/stdout" 2>"$tmp/err"; [ $? -eq 2 ] || fail "missing options: not exit 2"
 grep -q '^usage:' "$tmp/err" || fail "no usage on stderr"

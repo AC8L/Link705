@@ -20,16 +20,24 @@ Its settings are in the environment:
   CAT_BAUD                its baud rate (default 9600)
   HAMLIB_MODEL            hamlib: the radio's model number
   HAMLIB_DIGU             hamlib: the mode every mode set becomes (default PKTUSB)
-  TCI_RIGCTLD             hamlib: the program (default /usr/bin/rigctld)
+  CAT_PTT                 hamlib: how the radio is keyed, RIG (default, a CAT
+                          command), RTS, DTR or NONE: with NONE (VOX, or keyed
+                          by hand) T and t are answered and nothing is sent; a
+                          Lab599 radio is keyed by CAT whatever this says
+  TCI_RIGCTLD             hamlib: the program (default
+                          /usr/local/lib/link705/hamlib/rigctld)
   VARANNY_RIG_PORT        the port to listen on (default 4532)
   RIGCTLD_BIND            the address to listen on (default 0.0.0.0); clients
                           from outside the local network are refused in any case
   RIGCTLD_MAX_TX_SECONDS  the key-down limit, 1 to 600, default 60
+  TCI_RIG_STATUS          the file that says whether the radio answers
+                          (rigstatus), set by varanny-run; empty or missing:
+                          none
 
 On start it asks the radio who it is (the TX-500MP's ID; is 019 or 505; a
-Hamlib radio has to answer its frequency, mode and PTT; else it exits 1 with
-one line on stderr), selects the digital mode (DIG, MD6;) and sends it to
-receive. Then it serves any number of clients at once, one command a line:
+Hamlib radio has to answer its frequency, mode and PTT, or with CAT_PTT=NONE
+its frequency and mode; else it exits 1 with one line on stderr), selects the
+digital mode (DIG, MD6;) and sends it to receive. Then it serves any number of clients at once, one command a line:
 
   f  F <hz>          get_freq, set_freq: the radio's own frequency; a set keeps DIG
   m  M <mode> <pb>   get_mode, set_mode: always PKTUSB 3000; every mode set
@@ -55,6 +63,11 @@ loopback, link-local, private, Tailscale and the card's own networks.
 Every frequency a client sets is logged with the client's address, and a
 second later the radio is asked where it is, unless it is keyed then: a line
 says so, a warning when it is not where it was set.
+
+Whether the radio answers is noted in TCI_RIG_STATUS's file: that it does,
+once it is started and at every frequency read or set; that it does not, at
+every command it left unanswered. When there was no CAT call for 5 seconds and
+the radio is not keyed, its status is read for that alone.
 """
 import asyncio
 import logging
@@ -68,24 +81,30 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import serialport
+from . import ptt, serialport
 from .cat_lab599 import Lab599
 from .cat_rigctl import RigctlLink
 from .catbase import CatError
-from .main import ConfigError, _data_mode, _number
+from .main import ConfigError, _data_mode, _number, _ptt
+from .rigstatus import RigStatus
 from .server import is_local_address, read_card_networks
 
 log = logging.getLogger("link705-rigctld")
 
+PROGRAM = "/usr/local/lib/link705/hamlib/rigctld"   # the card's own Hamlib
 _MAX_LINE = 1024
 _BACKEND_SECONDS = 8              # how long Hamlib's rigctld may take to answer its port
 READ_BACK_SECONDS = 1.0           # after a frequency set; Hamlib repeats its own number for the first 0.5 s
+IDLE_POLL_SECONDS = 5.0           # without a CAT call, before the status is read
 _MAX_HZ = 99_999_999_999          # what FA takes: 11 digits
 
 SHORT = {"f": "get_freq", "F": "set_freq", "m": "get_mode", "M": "set_mode",
          "t": "get_ptt", "T": "set_ptt", "v": "get_vfo", "V": "set_vfo",
          "s": "get_split_vfo", "S": "set_split_vfo"}
 COMMANDS = set(SHORT.values()) | {"chk_vfo", "get_powerstat", "dump_state"}
+# The commands whose success is an answer of the radio, with either driver. The
+# others are answered from memory, or sent to the TX-500MP, which does not reply.
+ANSWERED = {"get_freq", "set_freq"}
 QUIT = {"q", "Q", "\\quit"}
 ONE_LINE = {"chk_vfo"}            # rigctld 4.6.2: "+\\chk_vfo" is "ChkVFO: 0", no header, no RPRT
 CW = {"CW", "CWR"}
@@ -124,7 +143,8 @@ class Config:
     driver: str = "lab599"
     model: str = ""
     digu: str = "PKTUSB"
-    program: str = "/usr/bin/rigctld"
+    program: str = PROGRAM
+    ptt: str = "RIG"
 
 
 def config(env):
@@ -145,8 +165,8 @@ def config(env):
                   port=_number(env, "VARANNY_RIG_PORT", 4532, 1, 65535),
                   bind=env.get("RIGCTLD_BIND", "").strip() or "0.0.0.0",
                   max_tx=_number(env, "RIGCTLD_MAX_TX_SECONDS", 60, 1, 600),
-                  driver=driver, model=model, digu=digu,
-                  program=env.get("TCI_RIGCTLD", "").strip() or "/usr/bin/rigctld")
+                  driver=driver, model=model, digu=digu, ptt=_ptt(env),
+                  program=env.get("TCI_RIGCTLD", "").strip() or PROGRAM)
 
 
 def answer(name, args, extended, values, code):
@@ -168,17 +188,24 @@ def answer(name, args, extended, values, code):
 
 
 class RigServer:
-    def __init__(self, cat, *, bind, port, max_tx):
+    def __init__(self, cat, *, bind, port, max_tx, idle_poll=IDLE_POLL_SECONDS,
+                 rig_status=None):
         self.cat = cat
         self.bind = bind
         self.port = port
         self.max_tx = max_tx
+        self.idle_poll = idle_poll
+        self.rig_status = rig_status or RigStatus(None, log)
         self.keyed = False
+        self._unkeying = 0           # the unkeys under way: the radio may still transmit
         self.keyers = set()          # the clients that keyed the radio since it was last unkeyed
         self.allow = lambda ip: is_local_address(ip, read_card_networks())
         self._cat_lock = threading.Lock()
         self._limit_task = None
         self._read_back_task = None
+        self._idle_task = None
+        self._closing = False
+        self._last_cat = time.monotonic()    # when the last CAT call ended
         self._clients = set()
         self._failing = False
         self._srv = None
@@ -187,15 +214,21 @@ class RigServer:
         """Runs one CAT call in a thread, never two at once."""
         def locked():
             with self._cat_lock:
-                return fn(*args)
+                try:
+                    return fn(*args)
+                finally:
+                    self._last_cat = time.monotonic()
         return await asyncio.to_thread(locked)
 
     async def start(self):
         self._srv = await asyncio.start_server(self._client, self.bind, self.port, limit=_MAX_LINE)
         self.port = self._srv.sockets[0].getsockname()[1]
         log.info("listening on %s port %d", self.bind, self.port)
+        self._last_cat = time.monotonic()
+        self._idle_task = asyncio.ensure_future(self._idle_loop())
 
     async def close(self):
+        self._closing = True
         if self._srv is not None:
             self._srv.close()
         tasks = list(self._clients)
@@ -204,6 +237,9 @@ class RigServer:
         if self._read_back_task is not None:
             self._read_back_task.cancel()
             tasks.append(self._read_back_task)
+        if self._idle_task is not None:
+            self._idle_task.cancel()
+            tasks.append(self._idle_task)
         await asyncio.gather(*tasks, return_exceptions=True)
         if self.keyed:
             await self.unkey("the server stops")
@@ -212,6 +248,47 @@ class RigServer:
                 await asyncio.wait_for(self._srv.wait_closed(), 5)
             except asyncio.TimeoutError:
                 pass
+
+    # Whether the radio answers.
+
+    def _answers(self):
+        if self._failing:
+            log.info("the radio answers again")
+        self._failing = False
+        self.rig_status.note(True)
+
+    def _no_answer(self, why):
+        if not self._failing:
+            log.warning("the radio does not answer: %s", why)
+        self._failing = True
+        self.rig_status.note(False)
+
+    def _status_in_receive(self):
+        """The radio's status; None, the radio not asked, while it is keyed, until
+        its unkey has been sent, and once the server closes. Run through radio(),
+        so that it is decided under the lock: a read that has waited for the port
+        never goes in front of the RX; that ends a transmission."""
+        if self.keyed or self._unkeying or self._closing:
+            return None
+        return self.cat.status()
+
+    async def _idle_loop(self):
+        """Reads the radio's status when no CAT call was made for idle_poll seconds."""
+        while True:
+            left = self._last_cat + self.idle_poll - time.monotonic()
+            if left > 0 or self.keyed:
+                await asyncio.sleep(left if left > 0 else self.idle_poll)
+                continue
+            try:
+                st = await self.radio(self._status_in_receive)
+            except (CatError, OSError) as e:
+                self._no_answer(e)
+            except Exception as e:      # an answer the driver breaks on: the reads go on
+                self._no_answer(repr(e))
+                self._last_cat = time.monotonic()
+            else:
+                if st is not None:
+                    self._answers()
 
     # Connections.
 
@@ -263,15 +340,12 @@ class RigServer:
         else:
             try:
                 values = await handler(args, client, peer)
-                if self._failing:
-                    log.info("the radio answers again")
-                    self._failing = False
+                if long_name in ANSWERED:
+                    self._answers()
             except Failed as e:
                 code = e.code
             except CatError as e:
-                if not self._failing:
-                    log.warning("the radio does not answer: %s", e)
-                self._failing = True
+                self._no_answer(e)
                 code = -6
         return answer(long_name, args, extended, values, code)
 
@@ -303,7 +377,7 @@ class RigServer:
         """Logs where the radio is, a moment after it was set to hz."""
         await asyncio.sleep(READ_BACK_SECONDS)
         try:
-            st = await self.radio(lambda: None if self.keyed else self.cat.status())
+            st = await self.radio(self._status_in_receive)
         except CatError as e:
             log.warning("%d Hz was set, and the radio does not say where it is: %s", hz, e)
             return
@@ -396,18 +470,23 @@ class RigServer:
         why: a reason to log, for an unkey the client did not ask for.
         """
         self.keyed = False
+        self._unkeying += 1
         self.keyers.clear()
         limit, self._limit_task = self._limit_task, None
         if limit is not None and limit is not asyncio.current_task():
             limit.cancel()
         done = False
-        for attempt in (1, 2):
-            try:
-                await asyncio.shield(self.radio(self._send_unkey))
-                done = True
-                break
-            except CatError as e:
-                log.error("unkey attempt %d failed: %s", attempt, e)
+        try:
+            for attempt in (1, 2):
+                try:
+                    await asyncio.shield(self.radio(self._send_unkey))
+                    done = True
+                    break
+                except CatError as e:
+                    log.error("unkey attempt %d failed: %s", attempt, e)
+                    self._no_answer(e)
+        finally:
+            self._unkeying -= 1
         if why:
             log.warning("unkeyed: %s", why)
         return done
@@ -422,7 +501,8 @@ class Backend:
             self.port = s.getsockname()[1]
         self.proc = subprocess.Popen(
             [c.program, "-m", c.model, "-r", c.device, "-s", str(c.baud), "-T", "127.0.0.1",
-             "-t", str(self.port), "--set-conf=rts_state=OFF,dtr_state=OFF"])
+             "-t", str(self.port),
+             *ptt.rigctld_args(c.ptt, c.device, int(c.model) if c.model.isdecimal() else None)])
 
     def connect(self):
         return socket.create_connection(("127.0.0.1", self.port), timeout=2)
@@ -455,9 +535,9 @@ class Backend:
         self.proc.wait()
 
 
-async def serve(c, cat, stopping, backend=None):
+async def serve(c, cat, stopping, backend=None, rig_status=None):
     """Serves until a stop, or until the rigctld behind it has ended; returns the exit code."""
-    srv = RigServer(cat, bind=c.bind, port=c.port, max_tx=c.max_tx)
+    srv = RigServer(cat, bind=c.bind, port=c.port, max_tx=c.max_tx, rig_status=rig_status)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -482,6 +562,7 @@ async def serve(c, cat, stopping, backend=None):
 
 def run(c, cat, stopping, backend=None):
     """Puts the radio in its digital mode and in receive, serves, and leaves it in receive."""
+    rig_status = RigStatus(os.environ.get("TCI_RIG_STATUS"), log)
     if backend is None:
         what = f"TX-500MP, ID {cat.identify()}, in DIG"
     else:
@@ -491,7 +572,8 @@ def run(c, cat, stopping, backend=None):
         cat.set_mode("digu")
         cat.unkey()                     # whatever happened before, start in receive
         log.info("radio: %s", what)
-        return asyncio.run(serve(c, cat, stopping, backend))
+        rig_status.note(True)
+        return asyncio.run(serve(c, cat, stopping, backend, rig_status))
     finally:
         # A second signal must not cut the cleaning up short.
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -516,7 +598,8 @@ def main():
             backend = Backend(c)
             if not backend.wait_ready(stopping):
                 return 0
-            return run(c, RigctlLink(backend.connect, digu=c.digu, digl=None), stopping, backend)
+            link = RigctlLink(backend.connect, digu=c.digu, digl=None, ptt=c.ptt != "NONE")
+            return run(c, link, stopping, backend)
         port = serialport.open_port(c.device, c.baud)
         return run(c, Lab599(port), stopping)
     except (ConfigError, CatError, OSError) as e:

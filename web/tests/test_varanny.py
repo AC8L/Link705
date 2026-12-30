@@ -1,6 +1,6 @@
 """Varanny on the pages: its row and switch on the Main page, the Varanny tab
-(what it serves, where RadioMail connects, the callsign form, the found list
-and Detect again) and the sudo rule the form needs."""
+(what it serves, where RadioMail connects, the callsign form) and the sudo
+rule the form needs."""
 import html
 import re
 from pathlib import Path
@@ -16,10 +16,8 @@ OFF_LINE = "Varanny is Off · switch it on to use the radio from RadioMail"
 NOTE = ("Only one holds the radio: switching the bridge, TCI or Varanny on switches the others off. "
         "All off = standby. The choice is kept across reboots.")
 NO_PASSWORD = ("Varanny, the modem and rig control have no password: anyone on the same network can use "
-               "the radio through them. The radio is chosen as for the TCI Server; a radio pinned on the "
-               "TCI tab stays pinned.")
+               "the radio through them. The radio is set on the Radio tab.")
 CALL_HELP = "The modem identifies with this callsign. Varanny starts once a callsign is saved."
-DETECT_WARNING = "Opening a port can key a radio for a moment: use a dummy load the first time."
 
 
 def page(r):
@@ -54,31 +52,16 @@ def tab_labels(text):
     return re.findall(r'<a href="[^"]*"[^>]*>([^<]*)</a>', nav)
 
 
-def entry(port, place, label, profile, how, detail=""):
-    return {"port": port, "place": place, "label": label, "profile": profile, "how": how,
-            "detail": detail}
-
-
-FOUND = [   # the shapes tci/link705tci/detect.py writes
-    entry("/dev/ttySC0", "radio A", "Digirig Zero · radio A", "tx500mp", "answered", "ID019; at 9600"),
-    entry("/dev/ttySC1", "radio B", "Digirig Zero · radio B", "", "no answer"),
-    entry(QMX_PORT, "usb", "QMX_Transceiver", "qmx", "usb-name"),
-]
-
-
-def varanny_on(card, mode="active", call="AC8L", serving="tx500mp", waiting="", found=True):
-    """Varanny on, serving the TX-500MP on Radio A (serving=None: no radio)."""
+def varanny_on(card, mode="active", call="AC8L", serving="tx500mp", waiting=""):
+    """Varanny on, serving the TX-500MP on Radio A (serving=None: no radio saved)."""
     card.state_value["modes"]["varanny"] = mode
     v = card.state_value["varanny"]
     v.update(call=call, waiting=waiting)
     r = v["radio"]
-    r.update(found=list(FOUND) if found else [], found_at=1766059440 if found else None)
     if serving == "tx500mp":
-        r.update(model="tx500mp", cat_device="/dev/ttySC0", cat_baud=9600, chosen=True,
-                 how="answered", place="radio A")
+        r.update(name="Lab599 TX-500MP", cat_device="/dev/ttySC0", cat_baud=9600, chosen=True, place="radio A")
     elif serving == "qmx":
-        r.update(model="qmx", cat_device=QMX_PORT, cat_baud=115200, chosen=True,
-                 how="usb-name", place="usb")
+        r.update(name="QRP Labs QMX+", cat_device=QMX_PORT, cat_baud=115200, chosen=True, place="usb")
 
 
 # The Main page's row
@@ -126,8 +109,8 @@ def test_the_row_waiting_for_a_callsign_says_so_even_with_a_radio_found(client, 
 def test_the_row_waiting_for_a_radio(client, card):
     varanny_on(card, serving=None, waiting="radio")
     text = page(client.get("/"))
-    assert text_of(state_div(text)) == "Varanny is On · no radio found · see the Varanny tab"
-    assert '<a href="/varanny">Varanny tab</a>' in state_div(text)
+    assert text_of(state_div(text)) == "Varanny is On · no radio set · see the Radio tab"
+    assert '<a href="/radio">Radio tab</a>' in state_div(text)
 
 
 def test_the_row_with_no_callsign_saved_says_the_callsign_line_before_varanny_run_says_so(client, card):
@@ -227,7 +210,7 @@ def test_switching_on_without_a_callsign(client, card):
 
 def test_switching_on_with_no_radio(client, card):
     varanny_on(card, serving=None, waiting="radio")
-    assert "Varanny is On. No radio found: see the Varanny tab." in words(
+    assert "Varanny is On. No radio set: see the Radio tab." in words(
         client.post("/mode", data={"mode": "varanny"}))
 
 
@@ -249,7 +232,7 @@ def test_set_mode_varanny_may_take_as_long_as_detection(monkeypatch):
 def test_the_tab_is_shown_only_while_varanny_is_on_or_failed(client, card):
     assert "Varanny" not in tab_labels(page(client.get("/")))
     varanny_on(card)
-    assert tab_labels(page(client.get("/"))) == ["Main", "Wi-Fi", "Sound", "Varanny", "Update"]
+    assert tab_labels(page(client.get("/"))) == ["Main", "Wi-Fi", "Sound", "Radio", "Varanny", "Update"]
     varanny_on(card, mode="failed")
     assert "Varanny" in tab_labels(page(client.get("/")))
     card.state_value["modes"]["varanny"] = "inactive"
@@ -271,7 +254,7 @@ def test_the_tab_serving_and_where_radiomail_connects(client, card):
     assert 'aria-current="page">Varanny<' in text
     kv = {text_of(k): text_of(v) for k, v in
           re.findall(r'<div class="kv"><span>(.*?)</span><span>(.*?)</span></div>', text, re.S)}
-    assert kv["Serving"] == "Lab599 TX-500MP · Digirig Zero · Radio A · answered"
+    assert kv["Serving"] == "Lab599 TX-500MP · Digirig Zero · Radio A"
     assert kv["Modem in RadioMail"] == "TX-500MP HF · tx-500mp.local, ports 8300 and 8301"
     assert kv["Varanny"] == "tx-500mp.local:8273"
     assert kv["Rig control"] == "tx-500mp.local:4532 · Hamlib"
@@ -307,7 +290,20 @@ def test_the_tab_takes_the_ports_from_the_settings(client, card):
 def test_the_tab_with_no_radio(client, card):
     varanny_on(card, serving=None, waiting="radio")
     text = words(client.get("/varanny"))
-    assert re.search(r"Serving\s*</span>\s*<span>no radio found", text)
+    assert re.search(r"Serving\s*</span>\s*<span>no radio set</span>", text)
+    assert "Set the radio on the Radio tab." in text
+
+
+def test_a_saved_radio_that_is_not_served_is_not_called_unset(client, card):
+    varanny_on(card, serving=None, waiting="radio")
+    tab = card.state_value["radio_tab"]
+    tab.update(saved={"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "serial_port": "/dev/ttySC0",
+                      "baud_rate": 9600}, problem="no sound card is set")
+    assert "<span>not served: no sound card is set</span>" in words(client.get("/varanny"))
+    tab["problem"] = ""
+    text = words(client.get("/varanny"))
+    assert "<span>waiting for Lab599 TX-500MP · Digirig Zero · Radio A</span>" in text
+    assert "Set the radio on the Radio tab." not in text
 
 
 def test_the_tab_while_waiting_for_a_callsign_names_the_radio_found(client, card):
@@ -325,28 +321,19 @@ def test_the_callsign_field_holds_the_saved_callsign(client, card):
     assert CALL_HELP in words(client.get("/varanny"))
 
 
-def test_the_found_list_as_the_tci_tab_draws_it(client, card):
+def test_the_radio_boxes_and_their_route_are_gone(client, card):
     varanny_on(card)
     text = words(client.get("/varanny"))
-    assert "<h2>Detected radios</h2>" in text
-    assert re.search(r"Lab599 TX-500MP\s*</td>\s*<td>Digirig Zero · Radio A\s*</td>\s*<td>answered · ID019; at 9600", text)
-    assert re.search(r"—\s*</td>\s*<td>Digirig Zero · Radio B\s*</td>\s*<td>no answer\s*</td>", text)
-    assert re.search(r"QRP Labs QMX\+\s*</td>\s*<td>USB\s*·?\s*QMX_Transceiver\s*</td>\s*<td>recognised by its USB name", text)
-    assert 'action="/varanny/detect"' in text and ">Detect again<" in text
-    assert DETECT_WARNING in text
-    assert 'action="/tci/choose"' not in text
-
-
-def test_the_found_list_empty(client, card):
-    varanny_on(card, serving=None, waiting="radio", found=False)
-    assert "Nothing was found yet" in words(client.get("/varanny"))
+    for gone in ("Detected radios", "Detect again", "pinned"):
+        assert gone not in text, gone
+    assert client.post("/varanny/detect").status_code == 404
+    assert client.get("/varanny/detect").status_code == 404
 
 
 def test_the_tab_says_there_is_no_password(client, card):
     varanny_on(card)
     text = page(client.get("/varanny"))
     assert NO_PASSWORD in text_of(text)
-    assert text_of(text).index(DETECT_WARNING) < text_of(text).index(NO_PASSWORD)
 
 
 # The callsign form
@@ -413,52 +400,22 @@ def test_the_callsign_while_varanny_is_off_changes_nothing(client, card):
 
 def test_the_forms_are_answered_with_303_and_never_stay_in_history(client, card):
     varanny_on(card)
-    for path, data in (("/varanny/call", {"call": "AC8L"}), ("/varanny/call", {"call": "AC8L;reboot"}),
-                       ("/varanny/detect", {})):
+    for path, data in (("/varanny/call", {"call": "AC8L"}), ("/varanny/call", {"call": "AC8L;reboot"})):
         r = client.post(path, data=data, raw=True)
         assert r.status_code == 303 and r.headers["Location"].startswith("/shown/"), path
 
 
 def test_a_button_address_loaded_again_leads_back_to_the_tab(client, card):
     varanny_on(card)
-    for path in ("/varanny/call", "/varanny/detect"):
-        r = client.get(path)
-        assert r.status_code == 303 and r.headers["Location"] == "/varanny"
+    r = client.get("/varanny/call")
+    assert r.status_code == 303 and r.headers["Location"] == "/varanny"
 
 
 def test_posts_need_the_cards_own_origin(client, card):
     varanny_on(card)
-    for path, data in (("/varanny/detect", {}), ("/varanny/call", {"call": "AC8L"})):
-        assert client.post(path, data=data, headers={"Origin": "http://evil.example"}).status_code == 403
-        assert client.post(path, data=data, headers={"Origin": None}).status_code == 403
-    assert card.named("tci_detect") == [] and card.named("varanny_save_call") == []
-
-
-# Detect again
-
-def test_detect_again_runs_tci_detect_and_names_the_radio_found(client, card):
-    varanny_on(card)
-    r = client.post("/varanny/detect")
-    assert r.status_code == 200
-    assert card.named("tci_detect") == [("tci_detect",)]
-    assert "Found Lab599 TX-500MP · Digirig Zero · Radio A." in words(r)
-
-
-def test_detect_again_with_no_radio(client, card):
-    varanny_on(card, serving=None, waiting="radio")
-    assert "No radio found." in words(client.post("/varanny/detect"))
-
-
-def test_detect_again_failing_is_said(client, card):
-    varanny_on(card)
-    card.results["tci_detect"] = Result(False, "", "tci-detect: another detection is running")
-    assert "another detection is running" in page(client.post("/varanny/detect"))
-
-
-def test_detect_again_while_varanny_is_off_runs_nothing(client, card):
-    r = client.post("/varanny/detect")
-    assert "Varanny is off" in words(r)
-    assert card.named("tci_detect") == []
+    for origin in ("http://evil.example", None):
+        assert client.post("/varanny/call", data={"call": "AC8L"}, headers={"Origin": origin}).status_code == 403
+    assert card.named("varanny_save_call") == []
 
 
 # How the card runs the helper, and the sudo rule

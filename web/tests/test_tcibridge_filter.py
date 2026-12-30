@@ -182,7 +182,7 @@ def test_lab599_ptt_is_always_by_cat(run, model, ptt):
     r = run(model, ("-r", "/dev/ttyX", "-s", "9600", "-P", ptt))
     argv = r.argv()
     assert "-P" not in argv and ptt not in argv
-    assert "--set-conf=rts_state=OFF,dtr_state=OFF" in argv
+    assert "--set-conf=serial_handshake=None,rts_state=OFF,dtr_state=OFF" in argv
     assert argv[argv.index("-r") + 1] == "/dev/ttyX" and argv[argv.index("-s") + 1] == "9600"
     assert argv[argv.index("-m") + 1] == str(model)
 
@@ -191,13 +191,13 @@ def test_another_model_keeps_the_line_its_ptt_uses(run):
     r = run(3073, ("-r", "/dev/ttyX", "-s", "19200", "-P", "RTS"))
     argv = r.argv()
     assert argv[argv.index("-P") + 1] == "RTS"
-    assert "--set-conf=dtr_state=OFF" in argv
+    assert "--set-conf=serial_handshake=None,dtr_state=OFF" in argv
     assert not any("rts_state" in a for a in argv)
 
 
 def test_another_model_without_a_ptt_line_has_both_held_off(run):
     r = run(3073, ("-r", "/dev/ttyX", "-s", "19200"))
-    assert "--set-conf=rts_state=OFF,dtr_state=OFF" in r.argv()
+    assert "--set-conf=serial_handshake=None,rts_state=OFF,dtr_state=OFF" in r.argv()
 
 
 def test_without_a_serial_port_no_line_is_set(run):

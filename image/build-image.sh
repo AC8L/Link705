@@ -20,8 +20,8 @@
 # system), packed again as a .img.xz that Raspberry Pi Imager can write.
 #
 # Run as root on Linux, from a checkout where "make build" has been run (the
-# programs in bin/linux-arm64/), or with image/docker-build.sh, which needs
-# only Docker. On an arm64 machine (the GitHub runner ubuntu-24.04-arm, an
+# programs in bin/linux-arm64/ and bin/hamlib-arm64/), or with
+# image/docker-build.sh, which needs only Docker. On an arm64 machine (the GitHub runner ubuntu-24.04-arm, an
 # Apple Silicon Mac, a Raspberry Pi 4/5) the image's programs run natively;
 # on x86-64 it needs qemu-user-static with binfmt_misc registered for aarch64
 # (docker-build.sh registers it).
@@ -115,9 +115,10 @@ if [ -n "$build_label" ]; then
 fi
 
 # The programs make build puts in bin/linux-arm64, Varanny's xara and varanny
-# among them, looked for before anything else is: a release without them
-# would give the cards that update from it no Varanny.
-for f in VERSION bin/linux-arm64/link705d bin/linux-arm64/benchprobe bin/linux-arm64/xara bin/linux-arm64/varanny scripts/install-card.sh; do
+# among them, and Hamlib in bin/hamlib-arm64, looked for before anything else
+# is: a release without them would give the cards that update from it no
+# Varanny, or no Hamlib.
+for f in VERSION bin/linux-arm64/link705d bin/linux-arm64/benchprobe bin/linux-arm64/xara bin/linux-arm64/varanny bin/hamlib-arm64/rigctl bin/hamlib-arm64/rigctld bin/hamlib-arm64/models.txt scripts/install-card.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing (run make build first)"
 done
 [ "$(uname -s)" = Linux ] || die "runs on Linux only"

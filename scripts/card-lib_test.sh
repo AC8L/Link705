@@ -290,13 +290,17 @@ grep -q '^chown' "$tmp/calls" && fail "chown called without an owner"
 ok "write_atomic: optional owner is set before the rename; a failed chown fails the write"
 
 # wipe_file <path>: a plain file overwritten in place (shred -n 1 -z, else
-# zeros by dd over its whole length), the file kept, then synced. The Mac
-# has no shred: without the fake below the zeros come from dd.
+# zeros by dd over its whole length), the file kept, then synced. The first
+# call gets a PATH with no shred (Linux has a real one), so that its zeros come
+# from dd on every system.
 reset
 wipe_dir="$tmp/wipe"; mkdir -p "$wipe_dir"
 printf 'SECRET-KEY-BYTES-0123456789\nline two\n' > "$wipe_dir/key"; chmod 600 "$wipe_dir/key"
 ino_before=$(ls -i "$wipe_dir/key" | awk '{print $1}'); size_before=$(wc -c < "$wipe_dir/key" | tr -d ' ')
-out=$(PATH="$tmp/bin:/usr/bin:/bin" wipe_file "$wipe_dir/key" 2>&1); rc=$?
+mkdir "$tmp/noshred"
+for t in wc tr head dd; do ln -s "$(command -v "$t")" "$tmp/noshred/$t"; done
+( PATH="$tmp/bin:$tmp/noshred"; command -v shred >/dev/null ) && fail "wipe_file: the PATH without shred has one"
+out=$(PATH="$tmp/bin:$tmp/noshred" wipe_file "$wipe_dir/key" 2>&1); rc=$?
 [ "$rc" -eq 0 ] || fail "wipe_file: exit $rc: $out"
 [ -z "$out" ] || fail "wipe_file: something was said: $out"
 [ -f "$wipe_dir/key" ] || fail "wipe_file: the file is gone"
@@ -341,6 +345,8 @@ case " \$* " in *" -x "*) ;; *) exit 1 ;; esac
 f=\$(eval echo "\\\${\$#}"); n=\$(wc -c < "\$f"); head -c "\$n" /dev/zero | dd of="\$f" conv=notrunc 2>/dev/null
 EOT
 chmod 0755 "$tmp/bin/shred"
+# The shell remembers where it found a real shred before: forget it.
+hash -r
 reset
 printf 'SECRET-SHRED\n' > "$wipe_dir/k2"
 wipe_file "$wipe_dir/k2" || fail "wipe_file with shred: failed"

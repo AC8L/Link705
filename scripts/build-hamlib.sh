@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# scripts/build-hamlib.sh [--target TARGET] [--native | --check] [OUT]
+#
+# Builds the card's Hamlib: rigctl and rigctld with the library linked into
+# each, from the one commit deploy/hamlib.source names (REPO= and COMMIT=,
+# AC8L/Hamlib, which has the TX-500MP; no Hamlib release has it yet). OUT
+# (default bin/hamlib-arm64; bin/ is not committed) gets rigctl, rigctld,
+# models.txt (rigctl -l as one "<number><TAB><Maker Model>" line a model,
+# sorted by number) and Hamlib's COPYING and COPYING.LIB. The steps are those
+# of link705/build-bundle.sh in AC8L/TCIBridge.
+#
+# Without --native it builds in a Debian 13 arm64 container (Docker, as
+# build-xara.sh does): the container gets this script's directory and the
+# source file read-only and OUT, runs this script again with --native, and the
+# built files are handed to the caller (HOST_UID:HOST_GID). With --native it
+# builds on this machine, which must be Debian 13 on arm64 (refused with exit 1
+# on any other machine type) with build-essential, git, ca-certificates,
+# autoconf, automake, libtool and pkg-config. Either way the network is needed
+# for the source.
+#
+# The container's image is DEBIAN of deploy/build-images.conf, by its digest
+# (pinned-image.sh); BUILD_IMAGES names another file for it.
+#
+# OUT/.stamp holds the SHA-256 of hamlib.source, build-images.conf and this
+# script together: with the stamp it would get now, and the five files there
+# (the two programs ELF files for aarch64), nothing runs; else all of them are
+# removed before the build, so a failed one leaves none. A program that is not
+# an ELF file for aarch64 is never put in OUT, and a Hamlib that does not list
+# model 2060, Lab599 TX-500MP, is refused. HAMLIB_SOURCE names
+# another file for deploy/hamlib.source (the tests).
+# BUILD_JOBS is how many jobs make runs (default: one a processor); install.sh
+# sets it on a Pi with little memory.
+#
+# --target builds for the install packages instead of the card: linux-arm64 or
+# linux-amd64 in the UBUNTU image of build-images.conf, for that platform, or
+# darwin-arm64 on this machine, which must be a Mac with an arm64 processor and
+# Apple's command line tools. OUT is then bin/packages/<TARGET>/hamlib if not
+# given, and gets one file more: hamlib-<COMMIT>.tar, Hamlib's source as it was
+# built (git archive, made before bootstrap), to be published beside the
+# packages. Without that file OUT is not up to date, and one of another commit
+# is removed. The programs must be for that machine and need only the system's
+# libraries. The stamp covers the target, its image, hamlib.source,
+# packaging/common/targets.sh, which has the targets, and this script.
+# --native with a Linux target is for inside that container: on a newer system
+# the program may need a newer glibc, and the stamp would be the same.
+#
+# For darwin-arm64 packaging/common/build-autotools.sh first builds what
+# bootstrap needs, into bin/packages/darwin-arm64-autotools; its lines of
+# sources.conf and that script are in the stamp too. Hamlib is then built with
+# those tools and Apple's own, nothing of the caller's environment, and no
+# folder for pkg-config (mac_env in targets.sh). A build whose commands, headers
+# or logs name /usr/local or a folder of Homebrew or MacPorts fails. The
+# programs run on macOS 13 or later.
+#
+# --check builds and removes nothing: exit 0 if OUT is up to date, else 3.
+#
+# Exit codes: 0 done or up to date, 1 failed, 2 refused input, 3 not up to date
+# (--check).
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+die() { echo "build-hamlib: $1" >&2; exit "${2:-1}"; }
+# finished is set just before each successful end, and nowhere else: when bash
+# 3.2, macOS's own, ends a script for an unset name, $? can be 0 in the trap,
+# and the script would end with that. Any other exit code stays as it is.
+finished=no work=
+clean_up() {
+  local rc=$?
+  [ -z "$work" ] || rm -rf "$work"
+  [ "$finished" = yes ] || [ "$rc" -ne 0 ] || exit 1
+}
+trap clean_up EXIT
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
+# The ELF header's machine field (bytes 18-19) is b7 00 for aarch64.
+is_aarch64_elf() { [ "$(od -An -tx1 -j18 -N2 "$1" 2>/dev/null | tr -d ' \n')" = b700 ]; }
+
+# The card. --target reads packaging/common/targets.sh, which sets these
+# for the target.
+target='' arch=aarch64 platform=linux/arm64 image=DEBIAN
+is_right() { is_aarch64_elf "$1"; }
+common=$here/../packaging/common
+if [ "${1-}" = --target ]; then
+  [ -f "$common/targets.sh" ] || die "$common/targets.sh is missing" 2
+  common=$(cd "$common" && pwd)
+  . "$common/targets.sh"
+  use_target "${2-}"
+  shift 2
+fi
+
+native=0 check=0
+case "${1-}" in
+  --native) native=1; shift ;;
+  --check) check=1; shift ;;
+esac
+[ "$#" -le 1 ] || die "usage: build-hamlib.sh [--target TARGET] [--native | --check] [OUT]" 2
+if [ -n "$target" ]; then out=bin/packages/$target/hamlib; else out=bin/hamlib-arm64; fi
+out=${1:-$here/../$out}
+source_file=${HAMLIB_SOURCE:-$here/../deploy/hamlib.source}
+images=${BUILD_IMAGES:-$here/../deploy/build-images.conf}
+files=(rigctl rigctld models.txt COPYING COPYING.LIB)
+
+[[ "${BUILD_JOBS:-1}" =~ ^[1-9][0-9]*$ ]] || die "BUILD_JOBS is not a number from 1 up: $BUILD_JOBS" 2
+[ -f "$source_file" ] || die "$source_file is missing" 2
+repo=$(sed -n 's/^REPO=//p' "$source_file")
+commit=$(sed -n 's/^COMMIT=//p' "$source_file")
+[[ "$repo" =~ ^https://[^[:space:]]+$ ]] || die "$source_file has no REPO=https://... line" 2
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "$source_file has no COMMIT= line of 40 hexadecimal digits" 2
+source_file=$(cd "$(dirname "$source_file")" && pwd)/$(basename "$source_file")
+[ -z "$image" ] || image=$(bash "$here/pinned-image.sh" "$image" "$images") || exit 2
+source_tar=hamlib-$commit.tar
+[ -z "$target" ] || files+=("$source_tar")
+images=$(cd "$(dirname "$images")" && pwd)/$(basename "$images")
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+if [ -z "$target" ]; then
+  stamp=$(cat "$source_file" "$images" "$here/build-hamlib.sh" | sha256 | cut -d' ' -f1)
+else
+  stamp=$({ echo "$target $image"; cat "$source_file" "$here/build-hamlib.sh" "$common/targets.sh"
+    if [ -z "$platform" ]; then
+      cat "$common/build-autotools.sh"
+      grep -E '^(m4|pkgconf|autoconf|automake|libtool) ' "$common/sources.conf"
+    fi; } | sha256 | cut -d' ' -f1)
+fi
+if [ "$(cat "$out/.stamp" 2>/dev/null)" = "$stamp" ]; then
+  whole=yes
+  for f in "${files[@]}"; do [ -s "$out/$f" ] || whole=no; done
+  is_right "$out/rigctl" && is_right "$out/rigctld" || whole=no
+  if [ "$whole" = yes ]; then
+    echo "build-hamlib: $out is up to date"
+    finished=yes
+    exit 0
+  fi
+fi
+[ "$check" = 0 ] || exit 3
+# A build that fails leaves nothing of the one before.
+clear_out() {
+  (cd "$out" && rm -f "${files[@]}" .stamp)
+  [ -z "$target" ] || rm -f "$out"/hamlib-*.tar
+}
+clear_out
+
+if [ "$native" = 0 ] && [ -n "$platform" ]; then
+  command -v docker >/dev/null || die "Docker is needed to build Hamlib: https://docs.docker.com/get-docker/"
+  echo "build-hamlib: building Hamlib $commit in a $image container"
+  # What the container is given and runs, for the card and for a target.
+  more=()
+  inside='
+      set -euo pipefail
+      apt-get update -qq
+      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config >/dev/null
+      bash /scripts/build-hamlib.sh --native /out
+      cd /out && chown "$HOST_UID:$HOST_GID" rigctl rigctld models.txt COPYING COPYING.LIB .stamp'
+  if [ -n "$target" ]; then
+    more=(-v "$common":/packaging/common:ro)
+    inside='
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -qq
+      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config >/dev/null
+      bash /scripts/build-hamlib.sh --target '"$target"' --native /out
+      cd /out && chown "$HOST_UID:$HOST_GID" rigctl rigctld models.txt COPYING COPYING.LIB .stamp hamlib-*.tar'
+  fi
+  docker run --rm --platform "$platform" \
+    -v "$here":/scripts:ro -v "$source_file":/hamlib.source:ro -v "$images":/build-images.conf:ro -v "$out":/out \
+    -e HAMLIB_SOURCE=/hamlib.source -e BUILD_IMAGES=/build-images.conf -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+    -e BUILD_JOBS ${more[@]+"${more[@]}"} \
+    "$image" bash -c "$inside"
+  for f in "${files[@]}"; do
+    [ -s "$out/$f" ] || { [ -z "$target" ] || clear_out; die "the container did not leave $out/$f"; }
+  done
+  if ! is_right "$out/rigctl" || ! is_right "$out/rigctld"; then
+    clear_out
+    die "the container built programs that are not for $arch"
+  fi
+  sync # before the stamp, as below
+  echo "$stamp" > "$out/.stamp"
+  echo "build-hamlib: $out built"
+  finished=yes
+  exit 0
+fi
+
+machine=$(uname -m)
+if [ -n "$target" ]; then
+  right_machine
+else
+  case "$machine" in
+    aarch64|arm64) ;;
+    *) die "--native builds only on an arm64 machine, and this one is $machine" ;;
+  esac
+fi
+clean=()
+if [ -z "$platform" ]; then
+  bash "$common/build-autotools.sh" || die "Hamlib's build tools did not build"
+  tools=$(cd "$here/../bin/packages/darwin-arm64-autotools/bin" && pwd)
+fi
+
+work=$(mktemp -d)
+if [ -z "$platform" ]; then
+  mac_env "$tools"
+  # autoreconf looks for libtoolize if it is not told the name.
+  clean+=(LIBTOOLIZE=glibtoolize)
+  jobs=${BUILD_JOBS:-$(sysctl -n hw.ncpu)}
+else
+  jobs=${BUILD_JOBS:-$(nproc)}
+fi
+git init -q "$work/hamlib"
+git -C "$work/hamlib" fetch -q --depth 1 "$repo" "$commit"
+git -C "$work/hamlib" checkout -q --detach FETCH_HEAD
+[ "$(git -C "$work/hamlib" rev-parse HEAD)" = "$commit" ] || die "Hamlib is not at $commit"
+# step <name> <command...>: its output is shown only if it fails.
+step() {
+  local name=$1; shift
+  ${clean[@]+"${clean[@]}"} "$@" >"$work/$name.log" 2>&1 || { tail -n 30 "$work/$name.log" >&2; die "Hamlib did not build ($name)"; }
+}
+cd "$work/hamlib"
+# The source as it is built. Nobody's git settings may change the file.
+[ -z "$target" ] || GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c tar.umask=0002 \
+  archive --format=tar --prefix="hamlib-$commit/" -o "$work/$source_tar" "$commit"
+step bootstrap ./bootstrap
+step configure ./configure --prefix="$work/inst" --enable-static --disable-shared --without-cxx-binding \
+  --without-libusb --without-readline
+step make make -j"$jobs"
+step install make install
+[ -n "$platform" ] || mac_check "$work"/{bootstrap,configure,make,install}.log config.log
+cd "$work"
+strip "$work/inst/bin/rigctl" "$work/inst/bin/rigctld"
+for p in rigctl rigctld; do
+  is_right "$work/inst/bin/$p" || die "the build made a $p that is not for $arch"
+  [ -z "$target" ] || only_system_libs "$work/inst/bin/$p"
+done
+"$work/inst/bin/rigctl" -l > "$work/list" || die "rigctl -l failed"
+# The columns start where the header's titles do.
+awk '
+  function trim(s) { sub(/^ +/, "", s); sub(/ +$/, "", s); return s }
+  /Rig #.*Mfg.*Model.*Version/ { m = index($0, "Mfg"); d = index($0, "Model"); v = index($0, "Version"); next }
+  m {
+    n = trim(substr($0, 1, m - 1))
+    if (n ~ /^[0-9]+$/) printf "%d\t%s %s\n", n, trim(substr($0, m, d - m)), trim(substr($0, d, v - d))
+  }' "$work/list" | sort -n > "$work/models.txt"
+grep -q "^2060$(printf '\t')Lab599 TX-500MP\$" "$work/models.txt" ||
+  die "the Hamlib built here does not list model 2060, Lab599 TX-500MP"
+
+install -m 0755 "$work/inst/bin/rigctl" "$work/inst/bin/rigctld" "$out/"
+install -m 0644 "$work/models.txt" "$work/hamlib/COPYING" "$work/hamlib/COPYING.LIB" "$out/"
+[ -z "$target" ] || install -m 0644 "$work/$source_tar" "$out/"
+# On the disk before the stamp says so: a power cut must not leave a stamp
+# beside a program that is not whole.
+sync
+echo "$stamp" > "$out/.stamp"
+echo "build-hamlib: $out built"
+finished=yes

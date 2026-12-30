@@ -8,10 +8,11 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/.."
 script="$repo/deploy/helpers/tcibridge.sh"
-# The physical path: tcibridge-config follows no link on the way to a file.
-tmp="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$tmp"' EXIT
+# The physical path: radio-config follows no link on the way to a file.
 fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
+tmp="$(mktemp -d)" && [ -d "$tmp" ] && tmp="$(cd "$tmp" && pwd -P)" || fail "there is no temporary folder"
+trap 'rm -rf "$tmp"' EXIT
 [ -f "$script" ] || fail "deploy/helpers/tcibridge.sh is missing"
 
 V=1.0.6-link705.1
@@ -20,19 +21,21 @@ root="$tmp/root"; run_dir="$tmp/run"; lib="$tmp/lib"
 troot="$root/opt/link705-tcibridge"; cur="$troot/current"
 pins="$root/usr/local/share/link705"; staging="$root/var/lib/link705/staging-tcibridge"
 dropdir="$root/etc/systemd/system/link705-tci.service.d"; dropin="$dropdir/tcibridge.conf"
-saved="$root/etc/link705/tcibridge.json"; running="$tmp/tci-run/tcibridge/config.json"
+saved="$root/etc/link705/radio.json"; old="$root/etc/link705/tcibridge.json"; running="$tmp/tci-run/tcibridge/config.json"
 wants="$root/etc/systemd/system/multi-user.target.wants"
 status="$run_dir/tcibridge-fetch.status"
 url="https://github.com/AC8L/TCIBridge/releases/download/v$V/$file"
 dl="curl -fsSL --proto =https --proto-redir =https --retry 3 --retry-all-errors --max-time 1800 --retry-max-time 1800 -o $staging/$file $url"
 size_call="curl -fsSIL --proto =https --proto-redir =https --max-time 15 $url"
 
-mkdir -p "$tmp/bin" "$lib" "$pins" "$root/etc/link705" "$root/etc/systemd/system" "$root/var/lib/link705" "$root/opt" "$tmp/release"
+mkdir -p "$tmp/bin" "$lib/hamlib" "$pins" "$root/etc/link705" "$root/etc/systemd/system" "$root/var/lib/link705" "$root/opt" "$tmp/release"
 cp "$repo/deploy/helpers/card-lib.sh" "$lib/card-lib.sh"
-cp "$repo/deploy/helpers/tcibridge-config.py" "$lib/tcibridge-config"
+cp "$repo/deploy/helpers/radio-config.py" "$lib/radio-config"
 cp "$repo/deploy/helpers/tcibridge-unpack.py" "$lib/tcibridge-unpack" 2>/dev/null
 cp "$repo/deploy/helpers/tcibridge-run.sh" "$lib/tcibridge-run"
-chmod 755 "$lib"/*
+# The card's own Hamlib, which TCIBridge is run with.
+for f in rigctl rigctld; do printf '#!/bin/sh\nexit 0\n' > "$lib/hamlib/$f"; done
+chmod 755 "$lib"/* "$lib/hamlib"/*
 cp "$repo/deploy/link705-tci-tcibridge.conf" "$pins/link705-tci-tcibridge.conf"
 echo ro > "$tmp/opts"
 
@@ -59,7 +62,7 @@ F
 cat > "$tmp/bin/flock" <<F
 #!/bin/sh
 echo "flock \$*" >> "$tmp/calls"
-case "\$*" in *" 7") [ -e "$tmp/own-busy" ] && exit 1 ;; *" 8") [ -e "$tmp/radio-busy" ] && exit 1 ;; esac
+case "\$*" in *" 7") [ -e "$tmp/own-busy" ] && exit 1 ;; *" 8") [ -e "$tmp/radio-busy" ] && exit 1; [ -e "$tmp/while-waiting" ] && . "$tmp/while-waiting" ;; esac
 exit 0
 F
 cat > "$tmp/bin/mount" <<F
@@ -94,8 +97,8 @@ cp "$tmp/release/\${last##*/}" "\$out"
 F
 chmod 755 "$tmp/bin"/*
 
-# make_release <dir-in-archive> [extra python]: a release file with the three
-# programs, as the fork's workflow makes it; the pin is set to its checksum.
+# make_release <dir-in-archive> [extra python]: a release file with the program
+# and its own Hamlib (which the card does not use), as the fork's workflow makes it; the pin is set to its checksum.
 make_release() {
   python3 - "$tmp/release/$file" "$1" "${2:-}" <<'PY'
 import io, sys, tarfile
@@ -123,8 +126,8 @@ raw() { tr '\n' '|' < "$tmp/calls" 2>/dev/null; }
 st() { cat "$status" 2>/dev/null; }
 tci_on() { mkdir -p "$wants"; ln -sfn /etc/systemd/system/link705-tci.service "$wants/link705-tci.service"; echo "${1:-active}" > "$tmp/active.link705-tci"; }
 tci_off() { rm -f "$wants/link705-tci.service"; echo inactive > "$tmp/active.link705-tci"; }
-installed() { [ -x "$cur/tci-bridge" ] && [ -x "$cur/hamlib/bin/rigctl" ] && [ -x "$cur/hamlib/bin/rigctld" ]; }
-wipe() { rm -rf "$troot" "$dropdir" "$saved" "$staging" "$run_dir" "$tmp/tci-run" "$tmp"/*-fails "$tmp"/*-busy "$tmp/free"; echo ro > "$tmp/opts"; tci_off; }
+installed() { [ -x "$cur/tci-bridge" ]; }
+wipe() { rm -rf "$troot" "$dropdir" "$saved" "$old" "$staging" "$run_dir" "$tmp/tci-run" "$tmp"/*-fails "$tmp"/*-busy "$tmp/free"; echo ro > "$tmp/opts"; tci_off; }
 
 # --- usage
 
@@ -174,7 +177,7 @@ ok "a checksum of all zeros: the release is not published yet, said by start-ins
 wipe
 tb run-install || fail "run-install: exit $?: $(cat "$tmp/err") status: $(st)"
 [ "$(st)" = done ] || fail "run-install: status $(st)"
-installed || fail "run-install: the three programs are not executable under current"
+installed || fail "run-install: the program is not executable under current"
 [ "$(readlink "$cur")" = "$V" ] || fail "run-install: current -> $(readlink "$cur")"
 [ "$(cat "$cur/tci-bridge")" = "#!/bin/sh
 echo bridge" ] || fail "run-install: the program's content"
@@ -187,7 +190,7 @@ grep -q -x -F "$size_call" "$tmp/calls" || fail "run-install: the size request: 
 grep -q -x -F "$dl" "$tmp/calls" || fail "run-install: the download: $(raw)"
 grep -q "systemctl stop\|systemctl start\|set-mode" "$tmp/calls" && fail "run-install with TCIBridge not serving touched the TCI unit: $(raw)"
 [ ! -e "$run_dir/tcibridge-fetch.size" ] || fail "run-install: the size file was left"
-[ "$(stat -f %Lp "$cur/SOURCES" 2>/dev/null || stat -c %a "$cur/SOURCES")" = 644 ] || fail "run-install: a file is not readable by all"
+[ "$(stat -c %a "$cur/SOURCES" 2>/dev/null || stat -f %Lp "$cur/SOURCES")" = 644 ] || fail "run-install: a file is not readable by all"
 ok "run-install downloads the pinned release with the card open, checks it, installs it under its version with current pointing at it, and closes the card"
 
 tb run-install || fail "run-install again: exit $?"
@@ -204,8 +207,8 @@ rm "$tmp/own-busy"
 ok "a second run-install while one runs does nothing"
 
 # A wrong checksum: nothing is installed, an old version stays in use.
-wipe; mkdir -p "$troot/1.0.5-link705.3/hamlib/bin"
-for f in tci-bridge hamlib/bin/rigctl hamlib/bin/rigctld; do printf '#!/bin/sh\n' > "$troot/1.0.5-link705.3/$f"; chmod 755 "$troot/1.0.5-link705.3/$f"; done
+wipe; mkdir -p "$troot/1.0.5-link705.3"
+printf '#!/bin/sh\n' > "$troot/1.0.5-link705.3/tci-bridge"; chmod 755 "$troot/1.0.5-link705.3/tci-bridge"
 ln -s 1.0.5-link705.3 "$cur"
 printf '%064d  %s\n' 1 "$file" > "$pins/tcibridge.sha256"
 tb run-install; [ $? -eq 1 ] || fail "wrong checksum: not exit 1"
@@ -249,18 +252,30 @@ ok "a release file with a member outside its folder, or one that is a link, a de
 
 wipe; make_release "wrong-top"
 tb run-install; [ $? -eq 1 ] || fail "another top folder: not exit 1"
-wipe; make_release "$top" 'i = t.getmembers()' ; python3 - "$tmp/release/$file" "$top" <<'PY'
+# only <file in the archive>: a release that holds this one program.
+only() {
+  python3 - "$tmp/release/$file" "$top/$1" <<'PY'
 import io, sys, tarfile
 with tarfile.open(sys.argv[1], "w:gz") as t:
-    i = tarfile.TarInfo(sys.argv[2] + "/tci-bridge"); i.mode = 0o755; i.size = 2; t.addfile(i, io.BytesIO(b"x\n"))
+    i = tarfile.TarInfo(sys.argv[2]); i.mode = 0o755; i.size = 2; t.addfile(i, io.BytesIO(b"x\n"))
 PY
-pin
-tb run-install; [ $? -eq 1 ] || fail "a release without Hamlib: not exit 1"
-case "$(st)" in "failed: $file was refused: it does not hold TCIBridge and its Hamlib"*) ;; *) fail "a release without Hamlib: status $(st)" ;; esac
-[ ! -e "$cur" ] && [ ! -e "$troot/$V" ] || fail "a release without Hamlib: installed"
+  pin
+}
+wipe; only hamlib/bin/rigctl
+tb run-install; [ $? -eq 1 ] || fail "a release without tci-bridge: not exit 1"
+[ "$(st)" = "failed: $file was refused: it does not hold TCIBridge" ] || fail "a release without tci-bridge: status $(st)"
+[ ! -e "$cur" ] && [ ! -e "$troot/$V" ] || fail "a release without tci-bridge: installed"
+wipe; only tci-bridge
+tb run-install || fail "a release without a Hamlib of its own: exit $?: $(st)"
+installed || fail "a release without a Hamlib of its own: not installed"
+wipe; mv "$lib/hamlib/rigctld" "$lib/hamlib/away"
+tb run-install; [ $? -eq 1 ] || fail "the card's Hamlib missing: not exit 1"
+[ "$(st)" = "failed: the card's Hamlib is missing: run the installer" ] || fail "the card's Hamlib missing: status $(st)"
+[ ! -e "$cur" ] && [ "$(cat "$tmp/opts")" = ro ] || fail "the card's Hamlib missing: installed, or the card left writable"
+mv "$lib/hamlib/away" "$lib/hamlib/rigctld"
 printf 'not a tar file' > "$tmp/release/$file"; pin
 tb run-install; [ $? -eq 1 ] || fail "not an archive: not exit 1"
-ok "a release file with another folder, without the three programs, or that is no archive is refused"
+ok "a release file with another folder, without tci-bridge, or that is no archive is refused; the card's own Hamlib is needed, the release's is not"
 
 # The unpacker alone: a place it cannot unpack to is one line and exit 1, as
 # every other refusal (run-install puts the line into the status).
@@ -319,6 +334,13 @@ grep -q -x "set-mode tci radio_held=1 card_held= card=ro dropin=yes" "$tmp/calls
 grep -q "^flock -n 8" "$tmp/calls" || fail "use-tcibridge: the radio lock was not taken"
 ok "use-tcibridge with TCI on: the unit stopped first (the going server returns its radio to receive), the drop-in written, systemd told, TCI switched on again by set-mode"
 
+mv "$lib/hamlib/rigctld" "$tmp/rigctld-away"
+tb use-tcibridge; [ $? -eq 1 ] || fail "use-tcibridge, no card's Hamlib: not exit 1"
+[ "$(cat "$tmp/err")" = "tcibridge: the card's Hamlib is missing: run the installer" ] || fail "use-tcibridge, no card's Hamlib: said $(cat "$tmp/err")"
+grep -q "mount\|systemctl\|set-mode" "$tmp/calls" && fail "use-tcibridge, no card's Hamlib: did something: $(raw)"
+mv "$tmp/rigctld-away" "$lib/hamlib/rigctld"
+ok "use-tcibridge with TCIBridge installed and the card's Hamlib missing says that, and does nothing"
+
 tb use-tcibridge || fail "use-tcibridge again: exit $?"
 grep -q "mount\|systemctl stop\|set-mode" "$tmp/calls" && fail "use-tcibridge again: did something: $(raw)"
 ok "use-tcibridge when it is chosen already does nothing"
@@ -362,15 +384,59 @@ ok "a busy radio lock, an install in progress and a server that cannot be stoppe
 
 wipe; tb run-install; tci_on; tb use-tcibridge
 mkdir -p "$(dirname "$running")"
-printf '{"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "baud_rate": 9600, "serial_port": "/run/link705-tci/ports/Digirig_Zero-Radio_B"}' > "$running"
+# his: his config.json for the TX-500MP as he writes it, at this baud rate.
+his() { printf '{\n  "rig_model": 2060,\n  "rig_name": "Lab599 TX-500MP",\n  "serial_port": "/run/link705-tci/ports/Digirig_Zero-Radio_B",\n  "baud_rate": %s,\n  "ptt_type": "RIG",\n  "audio_device": "DigirigZero (plughw:DigirigZero,0)",\n  "rigctld_port": 4532\n}\n' "$1" > "$running"; }
+his 9600
 tb save || fail "save: exit $?: $(cat "$tmp/err")"
-[ "$(tr -d ' \n' < "$saved")" = '{"rig_model":2060,"rig_name":"Lab599TX-500MP","serial_port":"/run/link705-tci/ports/Digirig_Zero-Radio_B","baud_rate":9600}' ] || fail "save: $(cat "$saved")"
+printf '{\n  "rig_model": 2060,\n  "rig_name": "Lab599 TX-500MP",\n  "serial_port": "/dev/ttySC1",\n  "baud_rate": 9600,\n  "ptt_type": "RIG",\n  "audio_device": "DigirigZero"\n}\n' > "$tmp/want.json"
+cmp -s "$saved" "$tmp/want.json" || fail "save: $(cat "$saved")"
 [ "$(calls)" = "mount -o remount,rw /|mount -o remount,ro /|" ] || fail "save: $(calls)"
-[ "$(stat -f %Lp "$saved" 2>/dev/null || stat -c %a "$saved")" = 644 ] || fail "save: the saved file's mode"
+[ "$(stat -c %a "$saved" 2>/dev/null || stat -f %Lp "$saved")" = 644 ] || fail "save: the saved file's mode"
 tb save || fail "save, unchanged: exit $?"
 grep -q mount "$tmp/calls" && fail "save, unchanged: the card was opened"
-ok "save keeps TCIBridge's settings on the card in the card's form, and opens the card only for a change"
+his 19200
+tb save || fail "save, a change: exit $?"
+grep -q '"baud_rate": 19200,' "$saved" || fail "save, a change: $(cat "$saved")"
+[ ! -e "$old" ] || fail "save: tcibridge.json was written"
+ok "save keeps the radio set on TCIBridge's page as the card's saved radio, in the card's names, and opens the card only for a change"
 
+# The settings are read under the radio lock, which is waited for: what
+# changed until then counts.
+his 9600; cp "$running" "$tmp/later"; his 4800
+echo "cp '$tmp/later' '$running'" > "$tmp/while-waiting"
+tb save || fail "save, changed while waiting: exit $?: $(cat "$tmp/err")"
+[ "$(grep '^flock.* [78]$' "$tmp/calls" | tr '\n' '|')" = "flock -w 30 7|flock -w 120 8|" ] || fail "save: the locks: $(raw)"
+cmp -s "$saved" "$tmp/want.json" || fail "save, changed while waiting: $(cat "$saved")"
+his 4800
+echo "rm -f '$dropin'" > "$tmp/while-waiting"
+cp "$dropin" "$tmp/dropin-kept"
+tb save || fail "save, another server chosen while waiting: exit $?"
+cmp -s "$saved" "$tmp/want.json" || fail "save, another server chosen while waiting: saved all the same"
+rm "$tmp/while-waiting"; cp "$tmp/dropin-kept" "$dropin"; : > "$tmp/radio-busy"
+tb save; [ $? -eq 1 ] || fail "save, radio busy: not exit 1"
+cmp -s "$saved" "$tmp/want.json" || fail "save, radio busy: the saved file changed"
+grep -q mount "$tmp/calls" && fail "save, radio busy: the card was opened"
+rm "$tmp/radio-busy"
+ok "save waits for the radio lock and reads TCIBridge's settings and the choice under it; a lock that stays busy changes nothing"
+
+# What the Radio tab cannot make: no port and the sound left on Auto-detect.
+printf '{"rig_model": 1, "rig_name": "Hamlib Dummy", "serial_port": "", "baud_rate": 38400, "ptt_type": "RIG", "audio_device": "", "rigctld_port": 4532}' > "$running"
+tb save || fail "save, no port and no sound: exit $?: $(cat "$tmp/err")"
+[ "$(tr -d '\n' < "$saved")" = '{  "rig_model": 1,  "rig_name": "Hamlib Dummy",  "serial_port": "",  "baud_rate": 38400,  "ptt_type": "RIG",  "audio_device": ""}' ] || fail "save, no port and no sound: $(cat "$saved")"
+ok "a save with no port and no sound device is kept as it is"
+
+# The settings of a start with no radio saved name none: nothing to keep.
+printf '{\n  "rigctld_port": 4532\n}\n' > "$running"; printf '{"rig_model":2060, "baud_rate":9600}' > "$saved"; cp "$saved" "$tmp/kept"
+tb save || fail "save, no radio, one saved: exit $?"
+cmp -s "$saved" "$tmp/kept" || fail "save, no radio, one saved: the saved radio changed: $(cat "$saved")"
+grep -q mount "$tmp/calls" && fail "save, no radio, one saved: the card was opened"
+rm "$saved"
+tb save || fail "save, no radio, none saved: exit $?"
+[ ! -e "$saved" ] || fail "save, no radio, none saved: made $(cat "$saved")"
+grep -q mount "$tmp/calls" && fail "save, no radio, none saved: the card was opened"
+ok "TCIBridge's settings that name no radio neither make a saved radio nor replace one"
+
+his 9600; tb save || fail "setup: save"
 before=$(cat "$saved")
 for bad in 'not json' '{"rig_model": 2060, "password": "x"}' '{"rig_name": "a;b"}'; do
   printf '%s' "$bad" > "$running"
@@ -395,14 +461,15 @@ ok "save refuses a file that is not TCIBridge's settings or is a link, and does 
 wipe
 tb remove; [ $? -eq 2 ] || fail "remove, nothing there: not exit 2"
 grep -q "mount\|systemctl stop" "$tmp/calls" && fail "remove, nothing there: did something"
-tb run-install; tci_on; tb use-tcibridge; printf '{"rig_model": 1}\n' > "$saved"; mkdir -p "$staging"; : > "$staging/left"
+tb run-install; tci_on; tb use-tcibridge; cp "$tmp/want.json" "$saved"; mkdir -p "$staging"; : > "$staging/left"
 tb remove || fail "remove: exit $?: $(cat "$tmp/err")"
 [ "$(cat "$tmp/out")" = removed ] || fail "remove: said $(cat "$tmp/out")"
-[ ! -e "$troot" ] && [ ! -e "$dropin" ] && [ ! -d "$dropdir" ] && [ ! -e "$saved" ] && [ -z "$(ls -A "$staging")" ] || fail "remove: something is left"
+[ ! -e "$troot" ] && [ ! -e "$dropin" ] && [ ! -d "$dropdir" ] && [ -z "$(ls -A "$staging")" ] || fail "remove: something is left"
+cmp -s "$saved" "$tmp/want.json" || fail "remove: the saved radio was changed or removed"
 [ "$(calls)" = "systemctl is-active link705-tcibridge-fetch.service|mount -o remount,rw /|systemctl stop link705-tci|systemctl daemon-reload|mount -o remount,ro /|set-mode tci radio_held=1 card_held=|" ] || fail "remove: $(calls)"
 grep -q -x "systemctl stop link705-tci card=rw dropin=yes current=$V" "$tmp/calls" || fail "remove: the unit was not stopped before anything was removed: $(raw)"
 grep -q -x "set-mode tci radio_held=1 card_held= card=ro dropin=no" "$tmp/calls" || fail "remove: TCI was not switched on again with the card's own server: $(raw)"
-ok "remove while TCIBridge serves: the unit stopped, the choice, the program, its settings and the staging removed, TCI on again with the card's own server"
+ok "remove while TCIBridge serves: the unit stopped, the choice, the program and the staging removed, the saved radio kept, TCI on again with the card's own server"
 
 tb run-install; tci_on
 tb remove || fail "remove, Link705 serving: exit $?"
@@ -412,21 +479,27 @@ tb run-install; echo active > "$tmp/active.link705-tcibridge-fetch.service"
 tb remove; [ $? -eq 1 ] || fail "remove during an install: not exit 1"
 installed || fail "remove during an install: removed"
 rm "$tmp/active.link705-tcibridge-fetch.service"
-# Only the saved settings left (the program removed by hand): still something to remove.
-rm -rf "$troot"; printf '{"rig_model": 1}\n' > "$saved"
-tb remove || fail "remove, only settings: exit $?"
-[ ! -e "$saved" ] || fail "remove, only settings: left"
-ok "remove with the card's own server running leaves it alone; it is refused during an install; leftovers alone can be removed too"
+# A saved radio is the card's own: alone it is nothing of TCIBridge's.
+rm -rf "$troot"
+tb remove; [ $? -eq 2 ] || fail "remove, only a saved radio: not exit 2"
+cmp -s "$saved" "$tmp/want.json" || fail "remove, only a saved radio: changed or removed"
+grep -q "mount\|systemctl stop" "$tmp/calls" && fail "remove, only a saved radio: did something: $(raw)"
+# Only the choice left (the program removed by hand): still something to remove.
+mkdir -p "$dropdir"; cp "$pins/link705-tci-tcibridge.conf" "$dropin"
+tb remove || fail "remove, only the choice: exit $?"
+[ ! -e "$dropin" ] || fail "remove, only the choice: left"
+ok "remove with the card's own server running leaves it alone; it is refused during an install; the choice left alone can be removed too, a saved radio alone is not TCIBridge's"
 
 # --- reset (the factory reset's)
 
-wipe; tb run-install; tci_on; tb use-tcibridge; tci_off; printf '{"rig_model": 1}\n' > "$saved"; : > "$saved.Ab12Cd"
+wipe; tb run-install; tci_on; tb use-tcibridge; tci_off; cp "$tmp/want.json" "$saved"; echo '{}' > "$old"; : > "$old.Ab12Cd"
 mkdir -p "$staging"; : > "$staging/left"; echo "failed: x" > "$status"; echo 5 > "$run_dir/tcibridge-fetch.size"
 tb reset || fail "reset: exit $?: $(cat "$tmp/err")"
-[ ! -e "$troot" ] && [ ! -e "$dropin" ] && [ ! -d "$dropdir" ] && [ ! -e "$saved" ] && [ ! -e "$saved.Ab12Cd" ] || fail "reset: something is left"
+[ ! -e "$troot" ] && [ ! -e "$dropin" ] && [ ! -d "$dropdir" ] && [ ! -e "$old" ] && [ ! -e "$old.Ab12Cd" ] || fail "reset: something is left"
+cmp -s "$saved" "$tmp/want.json" || fail "reset: the saved radio was changed or removed (it is the factory reset's own step)"
 [ -z "$(ls -A "$staging")" ] && [ ! -e "$status" ] && [ ! -e "$run_dir/tcibridge-fetch.size" ] || fail "reset: staging or status left"
 [ "$(calls)" = "mount -o remount,rw /|systemctl daemon-reload|mount -o remount,ro /|" ] || fail "reset: $(calls)"
 grep -q "^flock.* [78]$" "$tmp/calls" && fail "reset: took its own or the radio lock (the factory reset holds them)"
 tb reset || fail "reset, nothing there: exit $?"
-ok "reset removes the choice, the program, the settings (half-written copies too), the staging and the status, taking neither its own nor the radio lock"
+ok "reset removes the choice, the program, the settings file of an earlier release (half-written copies too), the staging and the status, and leaves the saved radio, taking neither its own nor the radio lock"
 echo "all tcibridge tests passed"

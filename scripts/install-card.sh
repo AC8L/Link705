@@ -4,10 +4,11 @@
 # Turns a stock Raspberry Pi OS Lite (64-bit) card into a Link-705 card, or
 # brings one up to date. Run as root (sudo) from the directory that
 # "make card-install" fills: bin/ (link705d, benchprobe, and Varanny's xara
-# and varanny, which install.sh's stage lacks), deploy/, web/link705web/ and
-# scripts/. Safe to run again: the settings, the saved
-# networks, the card's own network as its owner saved it, the chosen mode,
-# qFT8 and the bridge's password are all kept. A card that is on a saved
+# and varanny), deploy/, web/link705web/, scripts/ and hamlib/. A stage
+# without xara and varanny, or without hamlib/, is taken too, and the card keeps
+# what it has of them. Safe to run again: the settings, the saved networks,
+# the card's own network as its owner saved it, the chosen mode, qFT8 and the
+# bridge's password are all kept. A card that is on a saved
 # Wi-Fi network during the run, and has no setting of the Wi-Fi page's switch
 # yet, is set to Wi-Fi Client, so that it stays on that network (the live
 # part's keep_wifi_client).
@@ -103,15 +104,19 @@ PATH_UNITS="link705-tcibridge-save"
 OLD_UNITS="link705-tailscale-remove"
 ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults link705-update-resume link705-hat-boot"
 
+# The radio's lines of tci.env before 1.5-beta4, when radio.json took their place.
+OLD_RADIO_KEYS='^(TCI_RADIO|CAT_DRIVER|CAT_DEVICE|CAT_BAUD|HAMLIB_MODEL|HAMLIB_DIGU|HAMLIB_DIGL|TCI_AUDIO_DEVICE|TCI_AUDIO_CHANNEL|TCI_DEVICE_NAME|TCI_PIN|TCI_FOUND_HOW)='
+
 # The packages the system part makes sure of.
 # dnsmasq-base hands out addresses on the card's own network, avahi-daemon
 # answers for <bridge name>.local (mdns-name tells it the name), curl
 # fetches qFT8, nftables (nft) holds the card's packet filter once it
-# has joined Tailscale (without nft no join is made), and libhamlib-utils is
-# rigctld and rigctl, the TCI server's way to a radio other than the TX-500MP.
+# has joined Tailscale (without nft no join is made). rigctld and rigctl are
+# not Debian's: they come with the stage (hamlib/). A card that has
+# libhamlib-utils keeps it.
 # gpsd, chrony and pps-tools are the GPS and the time server; chrony replaces
 # systemd-timesyncd (apt removes it with -y).
-PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon nftables libhamlib-utils gpsd chrony pps-tools"
+PACKAGES="alsa-utils usbutils picocom tcpdump rsync strace python3-flask python3-waitress dnsmasq-base curl avahi-daemon nftables gpsd chrony pps-tools"
 SOUND_PACKAGES="pipewire-audio pulseaudio-utils"
 
 usage() { echo "install-card: usage: install-card.sh [--root DIR] [--files-only | --no-live]" >&2; exit 2; }
@@ -156,13 +161,20 @@ for f in VERSION deploy/tcibridge-bin/rigctld.py deploy/tcibridge-bin/audio.sh d
   scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing: run this from the directory make card-install fills"
 done
-# Varanny's two programs come together or not at all. make card-install, the
-# image and the update file bring both; install.sh builds neither (see
-# files_part). One without the other is a broken stage.
+# Varanny's two programs come together or not at all. make card-install,
+# install.sh, the image and the update file bring both; a stage put together
+# without them has neither (see files_part). One without the other is a broken
+# stage.
 if [ -f "$src/bin/xara" ] && [ ! -f "$src/bin/varanny" ]; then
   die "$src/bin/varanny is missing, but bin/xara is there: Varanny needs both; run this from the directory make card-install fills"
 elif [ ! -f "$src/bin/xara" ] && [ -f "$src/bin/varanny" ]; then
   die "$src/bin/xara is missing, but bin/varanny is there: Varanny needs both; run this from the directory make card-install fills"
+fi
+# Sardar's Hamlib the same way: all five files of hamlib/, or no hamlib/ at all.
+if [ -e "$src/hamlib" ]; then
+  for f in rigctl rigctld models.txt COPYING COPYING.LIB; do
+    [ -f "$src/hamlib/$f" ] || die "$src/hamlib/$f is missing, but $src/hamlib is there: run this from the directory make card-install fills"
+  done
 fi
 
 lib="$R/usr/local/lib/link705"
@@ -172,6 +184,8 @@ settings="$R/etc/link705/qft8-bridge.env"
 config="$R/etc/link705/config.json"
 tci_env="$R/etc/link705/tci.env"
 varanny_env="$R/etc/link705/varanny.env"
+radio_json="$R/etc/link705/radio.json"
+tcibridge_old="$R/etc/link705/tcibridge.json"
 sudo_rule="$R/etc/sudoers.d/link705-web"
 # The rule waits under a name sudo ignores (it holds a dot) until visudo has
 # passed it: a file in /etc/sudoers.d that sudo cannot read breaks sudo for
@@ -201,20 +215,29 @@ cloud_off="$cloud_dir/cloud-init.disabled"
 
 tmpd=$(mktemp -d)
 held=no; finished=no; boot_reopen=no; boot_skip=no
-# finish: runs once, on every way out (also when killed): remove the scratch
+# finish: runs once, on every way out but a kill -9: remove the scratch
 # directory and release the hold on the card. A close that fails is said
 # loudly and makes the exit non-zero.
+# Every step is tried, whatever became of the ones before it. Another signal
+# does not cut the end short, nor does PIPE: when nobody reads the output any
+# more (an SSH session that dropped), a line that cannot be written only
+# fails. So each step and each message needs its own "||": set -e would end
+# the rest at the first one that fails. PIPE is ignored before any other
+# command, "local" too: when PIPE is what ended the run, bash 5.3 (not the
+# card's 5.2) is ended by it again at the next command of its own.
 finish() {
-  local rc=$? users
-  trap '' INT TERM HUP
+  rc=$?
+  trap '' INT TERM HUP PIPE
+  local users
   [ "$finished" = no ] || return 0
   finished=yes
-  rm -rf "$tmpd"
+  rm -rf "$tmpd" || true
   # The boot partition opened for the GPS settings is closed again, also after
   # a failed write.
   if [ "$boot_reopen" = yes ]; then
     boot_reopen=no
-    mount -o remount,ro "$boot_mount" || echo "install-card: $boot_mount could not be made read-only again (the next boot puts that right)" >&2
+    mount -o remount,ro "$boot_mount" ||
+      echo "install-card: $boot_mount could not be made read-only again (the next boot puts that right)" >&2 || true
   fi
   if [ "$held" = yes ]; then
     held=no
@@ -228,20 +251,20 @@ finish() {
           echo "!!! A helper is still using the card: it stays writable until that helper is"
           echo "!!! done (it then makes the card read-only) or the card reboots."
           echo
-        } >&2
+        } >&2 || true
       elif [ "$(cat "$run/card.was" 2>/dev/null)" = ro ]; then
-        echo "The card is read-only again."
+        echo "The card is read-only again." || true
       fi
     else
       {
         echo
         echo "!!! install-card: the card could NOT be made read-only again; it stays writable until the next reboot."
         echo
-      } >&2
+      } >&2 || true
       [ "$rc" -ne 0 ] || rc=1
     fi
   fi
-  [ "$rc" -eq 0 ] || echo "install-card: FAILED (exit $rc); see the messages above" >&2
+  [ "$rc" -eq 0 ] || echo "install-card: FAILED (exit $rc); see the messages above" >&2 || true
   exit "$rc"
 }
 trap finish EXIT
@@ -285,16 +308,52 @@ dir() {
   [ "$(mode_of "$1")" = "$2" ] || chmod "$2" "$1"
 }
 
+# radio_from <where> <radio-config arguments...>: the radio that this answer
+# of radio-config names (its input is this function's), kept as
+# $tmpd/radio.json with where it came from in radio_was. 0 when it names one:
+# a model and a baud rate, without which no service serves it. What
+# radio-config refuses is said and passed over.
+radio_from() {
+  local from=$1 r=0; shift
+  "$lib/radio-config" "$@" > "$tmpd/radio.json" 2> "$tmpd/radio.err" || r=$?
+  case "$r" in
+    0) grep -q '^  "rig_model": ' "$tmpd/radio.json" && grep -q '^  "baud_rate": ' "$tmpd/radio.json" || return 1
+       radio_was=$from ;;
+    1) echo "the radio in $from was passed over: $(tail -n 1 "$tmpd/radio.err")"; return 1 ;;
+    3) return 1 ;;
+    *) die "radio-config failed (exit $r) on $from: $(tail -n 1 "$tmpd/radio.err")" ;;
+  esac
+}
+radio_from_tci_env() { [ -f "$tci_env" ] && radio_from tci.env from-env --radios "$share/radios" < "$tci_env"; }
+radio_from_tcibridge() { radio_from tcibridge.json from-tcibridge "$tcibridge_old"; }
+# The record of the radio being served just now (a QMX+ known by its USB name
+# is served without being in tci.env). Written by the service's user: no link
+# is followed.
+radio_from_serving() {
+  local f
+  for f in "$R/run/link705-tci/serving" "$R/run/link705-varanny/serving"; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    ! radio_from "the radio being served" from-env --radios "$share/radios" < "$f" || return 0
+  done
+  return 1
+}
+# tci_is_on: TCI is the mode switched on. An update from the Update tab has
+# put the card in standby before it runs this; its marker names the mode.
+tci_is_on() {
+  local marker="$R/var/lib/link705/update-pending"
+  [ ! -L "$R/etc/systemd/system/multi-user.target.wants/link705-tci.service" ] || return 0
+  [ -f "$marker" ] && [ ! -L "$marker" ] && grep -q -x 'mode=tci' "$marker"
+}
+
 files_part() {
   echo "== files"
-  local f b name tci_announce
+  local f b name tci_announce radio_was=''
 
   for f in "$src"/bin/*; do put "$f" "$R/usr/local/bin/$(basename "$f")" 755; done
-  # Without Varanny's programs (a stage made by install.sh, which builds only
-  # the Go programs) everything else is installed, and the varanny and xara
-  # already on the card, if any, are left as they are. A card without them
-  # has Varanny off: its precheck refuses a start and the pages grey the
-  # switch.
+  # Without Varanny's programs (a stage put together without them) everything
+  # else is installed, and the varanny and xara already on the card, if any,
+  # are left as they are. A card without them has Varanny off: its precheck
+  # refuses a start and the pages grey the switch.
   [ -f "$src/bin/xara" ] || echo "Varanny's programs (varanny and xara) are not in this install: Varanny stays off on a card that does not have them already."
 
   # Every helper, so one added later needs no change here.
@@ -306,6 +365,11 @@ files_part() {
       *.sh|*.py) put "$f" "$lib/${b%.*}" 755 ;;
       *) die "deploy/helpers/$b is neither .sh nor .py" ;;
     esac
+  done
+  # Helpers no longer shipped are removed.
+  for name in tci-save tci-detect tcibridge-config; do
+    [ ! -e "$src/deploy/helpers/$name.sh" ] && [ ! -e "$src/deploy/helpers/$name.py" ] || continue
+    if [ -e "$lib/$name" ] || [ -L "$lib/$name" ]; then rm -f "$lib/$name"; echo "removed $lib/$name"; fi
   done
   # TCIBridge's stand-ins, under the names his program looks for on PATH
   # (tcibridge-run puts this folder first): the filter in front of rigctld,
@@ -342,6 +406,17 @@ files_part() {
   # card's programs, which travel with them.
   dir "$share/licenses" 755
   for name in xara-LICENSE varanny-LICENSE THIRD-PARTY-LICENSES.txt; do put "$src/deploy/licenses/$name" "$share/licenses/$name" 644; done
+  # Sardar's Hamlib (build-hamlib.sh), the only one the card's services use,
+  # its model list and its licences. Without hamlib/ in the stage, what the
+  # card has already is left as it is.
+  if [ -d "$src/hamlib" ]; then
+    dir "$lib/hamlib" 755
+    for name in rigctl rigctld; do put "$src/hamlib/$name" "$lib/hamlib/$name" 755; done
+    put "$src/hamlib/models.txt" "$share/hamlib-models.txt" 644
+    for name in COPYING COPYING.LIB; do put "$src/hamlib/$name" "$share/licenses/hamlib-$name" 644; done
+  else
+    echo "Hamlib's programs are not in this install: the TCI Server and Varanny serve only the TX-500MP on a card that does not have them already."
+  fi
   # The card's version is not written here: it is the run's very last action
   # (see the end of this file).
 
@@ -375,7 +450,7 @@ files_part() {
   # of the source in share: it becomes this release's, so a change to it
   # reaches that card. A card that did not choose it gets none; a link there
   # is not the choice and is left as it is. The program (/opt/link705-tcibridge)
-  # and its saved settings are the card's own and are not touched.
+  # is the card's own and is not touched.
   tcibridge_dropin="$R/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
   if [ -f "$tcibridge_dropin" ] && [ ! -L "$tcibridge_dropin" ]; then
     put "$src/deploy/link705-tci-tcibridge.conf" "$tcibridge_dropin" 644
@@ -457,6 +532,33 @@ files_part() {
     echo "made $varanny_env from the example"
   fi
 
+  # The saved radio (radio.json, the Radio tab's). A card from before 1.5-beta4 has
+  # none: made once from the radio it serves now, so that it goes on serving
+  # it. TCIBridge's own settings first when TCI is on with TCIBridge chosen;
+  # else tci.env, then the radio being served, and only then TCIBridge's. With
+  # --files-only or --no-live nothing is asked of what is switched on or
+  # running. A card where none names a radio gets no file. Before the GPS port
+  # below, which must not be the radio's. The old settings go after it, once
+  # radio.json is safely written: a run cut short in between finds it here.
+  if [ -e "$radio_json" ] || [ -L "$radio_json" ]; then
+    echo "kept $radio_json"
+  else
+    if [ "$parts" = all ]; then
+      if [ -f "$tcibridge_dropin" ] && [ ! -L "$tcibridge_dropin" ] && tci_is_on; then
+        radio_from_tcibridge || radio_from_tci_env || radio_from_serving || true
+      else
+        radio_from_tci_env || radio_from_serving || radio_from_tcibridge || true
+      fi
+    else
+      radio_from_tci_env || radio_from_tcibridge || true
+    fi
+    if [ -n "$radio_was" ]; then
+      (. "$src/deploy/helpers/card-lib.sh"; write_atomic "$radio_json" 0644) < "$tmpd/radio.json" ||
+        die "$radio_json could not be written; the radio's earlier settings were left as they are"
+      echo "made $radio_json, the card's saved radio, from $radio_was"
+    fi
+  fi
+
   # The GPS port of an earlier version (config.json's gps_device, the old
   # Initialize GPS field): carried over once, into gps.env, which the gps
   # helper reads, and only when the gps helper says it may be the GPS port
@@ -485,6 +587,18 @@ print(v if isinstance(v, str) and "\n" not in v and "\r" not in v else "")' "$co
       fi
     fi
   fi
+
+  # The radio's old settings, now that radio.json is the one place: its keys
+  # in tci.env (every other line stays; a file as shipped is left alone),
+  # TCIBridge's own file and the list of radios found.
+  if [ -f "$tci_env" ] && ! cmp -s "$src/deploy/tci.env.example" "$tci_env" && grep -q -E "$OLD_RADIO_KEYS" "$tci_env"; then
+    sed -E "/$OLD_RADIO_KEYS/d" "$tci_env" > "$tmpd/tci.env"
+    (. "$src/deploy/helpers/card-lib.sh"; write_atomic "$tci_env" 0644) < "$tmpd/tci.env" || die "could not take the radio's old keys out of $tci_env"
+    echo "took the radio's old keys out of $tci_env"
+  fi
+  for f in "$tcibridge_old" "$R/var/lib/link705/tci-found.json"; do
+    if [ -f "$f" ] || [ -L "$f" ]; then rm -f "$f"; echo "removed $f"; fi
+  done
 
   # The sound devices the owner saved: made once and then kept. Fresh (and in
   # the image), empty: every USB sound device gets the card's default levels.
@@ -606,8 +720,12 @@ print(v if isinstance(v, str) and "\n" not in v and "\r" not in v else "")' "$co
   }
   if [ -n "$boot_mount" ] && [ -d "$boot_dir" ] && opts=$(findmnt -no OPTIONS "$boot_mount" 2>/dev/null) && [ -n "$opts" ]; then
     case ",$opts," in
-      *,ro,*) if mount -o remount,rw "$boot_mount"; then boot_reopen=yes
-              else echo "install-card: $boot_mount could not be made writable; its GPS settings were not made" >&2; boot_skip=yes; fi ;;
+      # Raised before the open: a signal during it still ends in the close.
+      *,ro,*) boot_reopen=yes
+              if ! mount -o remount,rw "$boot_mount"; then
+                boot_reopen=no; boot_skip=yes
+                echo "install-card: $boot_mount could not be made writable; its GPS settings were not made" >&2
+              fi ;;
     esac
   fi
   boot_file config config.txt

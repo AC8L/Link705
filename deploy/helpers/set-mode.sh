@@ -4,14 +4,16 @@
 # (link705-tci) or Varanny (link705-varanny); never two at once. Run through sudo by the web page.
 # Exit 0 done, 1 failed, 2 refused input.
 #
-# tci and varanny also run tci-detect (with the radio lock and the open card
-# held) to find the radio, after the other units are off and before their unit
-# is enabled; varanny first runs varanny-precheck, as tci runs tci-precheck.
+# tci and varanny also run "radio detect --if-none" (with the radio lock and
+# the open card held), after the other units are off and before their unit is
+# enabled: with no radio saved the ports are asked once which radio is there;
+# with one saved no port is opened. varanny first runs varanny-precheck, as tci
+# runs tci-precheck.
 #
 # With TCIBridge (beta) chosen on the TCI tab (the drop-in
 # /etc/systemd/system/link705-tci.service.d/tcibridge.conf is in place), tci
-# runs "tcibridge-run check" in place of tci-precheck and no detection:
-# TCIBridge's radio is set up on its own page. Everything else is the same.
+# runs "tcibridge-run check" in place of tci-precheck. Everything else is the
+# same: TCIBridge serves the card's saved radio too.
 #
 # tci also announces the TCI server on the network (tci-announce on: Bonjour,
 # _tci._tcp, for programs that browse for a TCI server), and every other mode
@@ -86,8 +88,19 @@ announce() {
     echo "set-mode: the TCI server's announcement on the network could not be switched $1; the mode change goes on" >&2
 }
 
-# With the card open, only what writes to it: the unit links and the TCI
-# server's announcement. The wanted mode
+# find_radio: find and save a radio when none is saved, with both locks already
+# held. 3 is "no radio", a normal state (the service waits for one); any other
+# exit fails the change.
+find_radio() {
+  LINK705_RADIO_HELD=1 LINK705_CARD_HELD=1 "$LINK705_LIB/radio" detect --if-none
+  case $? in
+    0|3) ;;
+    *) echo "set-mode: failed: radio detect" >&2; exit 1 ;;
+  esac
+}
+
+# With the card open, only what writes to it: the unit links, a radio found
+# and the TCI server's announcement. The wanted mode
 # is started once the card is closed again, so it never runs while the card
 # changes under it.
 case "$mode" in
@@ -112,16 +125,7 @@ case "$mode" in
     # stop returns the radio to receive. Enabled again just below.
     step systemctl stop link705-tci
     radio_rx set-mode
-    # Find the radio with both locks already held; 3 is "no radio", a normal
-    # state (the server waits for one), any other exit fails the change.
-    # Not for TCIBridge: its radio is set up on its own page.
-    if [ "$tcibridge" = no ]; then
-      LINK705_RADIO_HELD=1 LINK705_CARD_HELD=1 "$LINK705_LIB/tci-detect"
-      case $? in
-        0|3) ;;
-        *) echo "set-mode: failed: tci-detect" >&2; exit 1 ;;
-      esac
-    fi
+    find_radio
     step systemctl enable link705-tci
     announce on ;;
   varanny)
@@ -132,12 +136,7 @@ case "$mode" in
     # stop returns the radio to receive. Enabled again just below.
     step systemctl stop link705-varanny
     radio_rx set-mode
-    # As for tci: 3 is "no radio", a normal state (Varanny waits for one).
-    LINK705_RADIO_HELD=1 LINK705_CARD_HELD=1 "$LINK705_LIB/tci-detect"
-    case $? in
-      0|3) ;;
-      *) echo "set-mode: failed: tci-detect" >&2; exit 1 ;;
-    esac
+    find_radio
     announce off
     step systemctl enable link705-varanny ;;
   standby)

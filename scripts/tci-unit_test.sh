@@ -34,10 +34,9 @@ has "$unit" "SuccessExitStatus=143 129 130"
 ok "restarted after any exit; a stop by a signal is not a failure"
 
 env_example="$deploy/tci.env.example"
-for key in CAT_DRIVER CAT_DEVICE CAT_BAUD HAMLIB_MODEL HAMLIB_DIGU HAMLIB_DIGL TCI_AUDIO_DEVICE TCI_DEVICE_NAME TCI_RADIO; do
-  grep -qx "$key=" "$env_example" || fail "tci.env.example: $key is not empty"
-done
+keys=$(grep -v '^#' "$env_example" | grep -v '^$' | tr '\n' '|')
+[ "$keys" = "TCI_PORT=40001|TCI_MAX_TX_SECONDS=180|TCI_TX_BUFFER_MS=300|RIGCTLD_PORT=4532|" ] || fail "tci.env.example: $keys"
 has "$env_example" "TCI_PORT=40001"
 has "$env_example" "TCI_MAX_TX_SECONDS=180"
 has "$env_example" "TCI_TX_BUFFER_MS=300"
-ok "the settings file as shipped names no radio, and the server's own keys have their defaults"
+ok "the settings file as shipped has the server's own four keys with their defaults, and no radio key"

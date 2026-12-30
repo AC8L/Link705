@@ -10,7 +10,8 @@
 #   raspios=YYYY-MM-DD                   (these two lines are those of FILE,
 #   kernels=<names of /lib/modules/*>     the base OS the file was made for)
 # FILE is the image's /usr/local/share/link705/base-os. It must have both lines.
-# The stage must hold bin/xara and bin/varanny.
+# The stage must hold bin/xara, bin/varanny, hamlib/rigctl, hamlib/rigctld
+# and hamlib/models.txt.
 # Prints the file's path. Used by image/build-image.sh and, for the bench,
 # make update-file.
 # Exit 0 done, 1 failed, 2 refused arguments (nothing written).
@@ -40,6 +41,10 @@ done
 # the cards that update from it would have no Varanny.
 for prog in xara varanny; do
   [ -f "$stage/bin/$prog" ] || refuse "$stage/bin/$prog is missing: a release carries Varanny's programs (run make build first)"
+done
+# The same for Sardar's Hamlib, the only one the card's services use.
+for f in rigctl rigctld models.txt; do
+  [ -f "$stage/hamlib/$f" ] || refuse "$stage/hamlib/$f is missing: a release carries Hamlib (run make build first)"
 done
 [ -f "$base_os" ] || refuse "$base_os is not a file"
 # "unknown" is what build-image.sh has when the checkout is not a git one.

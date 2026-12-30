@@ -1,5 +1,5 @@
 [Unit]
-Description=Varanny: starts the XARA modem for RadioMail and other Winlink programs, for the radio found when Varanny is switched on
+Description=Varanny: starts the XARA modem for RadioMail and other Winlink programs, for the card's saved radio
 Wants=network-online.target
 After=network-online.target
 # Varanny, the TCI server, the qFT8 bridge and the IC-705 emulator never hold
@@ -15,8 +15,8 @@ RuntimeDirectory=link705-varanny
 # of the automatic restart reaches the radio, and it must find the serving
 # file of the radio that was served. An explicit stop still removes it.
 RuntimeDirectoryPreserve=restart
-# The radio (found when Varanny is switched on: tci-detect, shared with TCI)
-# and Varanny's own settings. The radio's sound device and CAT port belong to
+# The TCI server's settings and Varanny's own. The radio is the saved one
+# (radio.json). The radio's sound device and CAT port belong to
 # the groups audio and dialout, which link705 is in.
 EnvironmentFile=/etc/link705/tci.env
 EnvironmentFile=/etc/link705/varanny.env

@@ -22,6 +22,7 @@ Lab599 radios (Hamlib models 2050 and 2060) that is also a level such as
   (RTS, DTR) is not passed on, and RTS and DTR are both held off;
 - for every other radio on a serial port, RTS and DTR are held off, except
   the one -P makes the PTT line;
+- on a serial port hardware handshake is off, for every radio;
 - the radio is put in receive (T 0) once when the filter starts: a filter
   started again after its rigctld died knows nothing of a radio left keyed;
 - a radio keyed (T 1, T 2, T 3) for LINK705_MAX_TX seconds is unkeyed (T 0)
@@ -115,8 +116,8 @@ def refused(words, model):
 
 
 def real_argv(argv, port, model):
-    """The real rigctld's arguments: our port, the lines held off, and for
-    the Lab599 radios no PTT line."""
+    """The real rigctld's arguments: our port, no hardware handshake, the
+    lines held off, and for the Lab599 radios no PTT line."""
     out, serial, ptt = [REAL], False, ""
     i = 0
     while i < len(argv):
@@ -135,9 +136,11 @@ def real_argv(argv, port, model):
         out.append(a)
         i += 1
     if serial:
-        conf = [c for c, line in (("rts_state=OFF", "RTS"), ("dtr_state=OFF", "DTR")) if ptt != line]
-        if conf:
-            out.append("--set-conf=" + ",".join(conf))
+        # Hamlib refuses a line state while the radio's default is hardware
+        # handshake, which would also drive RTS: it goes off first.
+        conf = ["serial_handshake=None"]
+        conf += [c for c, line in (("rts_state=OFF", "RTS"), ("dtr_state=OFF", "DTR")) if ptt != line]
+        out.append("--set-conf=" + ",".join(conf))
     return out
 
 

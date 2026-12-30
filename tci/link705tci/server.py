@@ -19,6 +19,10 @@ Session:
 - when the client goes away, for whatever reason, and when the server is
   closed, a keyed radio is unkeyed.
 
+Every status read is noted in the RigStatus given: whether the radio answers.
+While no client is connected the server reads the status by itself, every
+`idle_poll` seconds, so that the record stays true.
+
 The CAT driver blocks, so its calls run in a thread, one at a time, under a
 threading lock: a task cancelled while it waits for the radio cannot let a
 second call onto the serial port.
@@ -27,6 +31,7 @@ import asyncio
 import ipaddress
 import logging
 import math
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -34,6 +39,7 @@ from dataclasses import dataclass
 from . import frames, wsproto
 from .catbase import CatError
 from .protocol import Key, Protocol, ReadFilter, SetFilter, SetFrequency, SetMode, Unkey
+from .rigstatus import RigStatus
 from .safety import Watchdog
 
 log = logging.getLogger("link705-tci")
@@ -81,7 +87,36 @@ def card_networks(route_text, inet6_text):
     return nets
 
 
+def file_networks(path):
+    """The networks of a file, one a line, as 192.168.1.0/24 or 2001:db8::/64.
+
+    A line that is no network, or is a default route (/0), is skipped. A file
+    that cannot be read gives none.
+    """
+    try:
+        with open(path, errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    nets = []
+    for line in lines:
+        if "/" not in line:
+            continue                    # an address alone is not a network
+        try:
+            net = ipaddress.ip_network(line.strip(), strict=False)
+        except ValueError:
+            continue
+        if net.prefixlen > 0:
+            nets.append(net)
+    return nets
+
+
 def read_card_networks():
+    """The card's networks, or those of the file LINK705_NETWORKS names when it
+    is set (a computer's: it takes the place of /proc/net)."""
+    path = os.environ.get("LINK705_NETWORKS")
+    if path is not None:
+        return file_networks(path)
     texts = []
     for path in ("/proc/net/route", "/proc/net/if_inet6"):
         try:
@@ -122,21 +157,26 @@ class Settings:
     silence: float = 1.0
     max_tx: float = 180.0
     poll: float = 1.0
+    idle_poll: float = 5.0  # seconds between status reads while no client is connected
     tx_lead: float = 0.3    # seconds of transmit audio asked for ahead
     busy_wait: float = 2.0  # seconds a second connection is left unanswered before its 503
 
 
 class Server:
-    def __init__(self, settings, cat, *, capture, playback, clock=time.monotonic):
+    def __init__(self, settings, cat, *, capture, playback, clock=time.monotonic,
+                 rig_status=None):
         self.settings = settings
         self.cat = cat
         self.capture_factory = capture
         self.playback_factory = playback
         self.clock = clock
+        self.rig_status = rig_status or RigStatus(None, log)
         self._cat_lock = threading.Lock()
         self._session = None
         self._busy = False
         self._srv = None
+        self._idle_task = None
+        self._closing = False
         self.port = None
         self.allow = lambda ip: is_local_address(ip, read_card_networks())
         self.host_of = lambda peer: peer[0] if peer else ""
@@ -148,16 +188,58 @@ class Server:
                 return fn(*args)
         return await asyncio.to_thread(locked)
 
+    async def read_status(self):
+        """The radio's status; whether it answered is noted."""
+        return await self.radio(self._noted_status)
+
+    def _noted_status(self):
+        # Noted under the lock of the CAT call, so that the last note is that
+        # of the last read.
+        try:
+            st = self.cat.status()
+        except Exception:
+            self.rig_status.note(False)
+            raise
+        self.rig_status.note(True)
+        return st
+
+    async def _idle_loop(self):
+        """Reads the radio's status while no client is connected."""
+        def read():
+            # Decided under the lock: a client may have come meanwhile.
+            return None if self._busy or self._closing else self._noted_status()
+        failing = False
+        while True:
+            await asyncio.sleep(self.settings.idle_poll)
+            if self._busy:              # its session reads the radio, or keys it
+                continue
+            try:
+                st = await self.radio(read)
+            except Exception as e:      # whatever the read broke on, the reads go on
+                if not failing:
+                    log.warning("the radio does not answer: %s",
+                                e if isinstance(e, (CatError, OSError)) else repr(e))
+                failing = True
+                continue
+            if st is not None and failing:
+                log.info("the radio answers again")
+                failing = False
+
     async def start(self):
         s = self.settings
         self._srv = await asyncio.start_server(self._accept, s.host, s.port,
                                                limit=wsproto.MAX_REQUEST)
         self.port = self._srv.sockets[0].getsockname()[1]
         log.info("listening on %s port %d", s.host or "every address", self.port)
+        self._idle_task = asyncio.ensure_future(self._idle_loop())
 
     async def close(self):
+        self._closing = True
         if self._srv is not None:
             self._srv.close()
+        if self._idle_task is not None:
+            self._idle_task.cancel()
+            await asyncio.gather(self._idle_task, return_exceptions=True)
         if self._session is not None:
             await self._session.end()
         if self._srv is not None:
@@ -217,7 +299,7 @@ class Server:
         session = None
         try:
             try:
-                st = await self.radio(self.cat.status)
+                st = await self.read_status()
             except CatError as e:
                 log.warning("%s: refused, the radio does not answer: %s", peer, e)
                 await _refuse(writer, 503, f"the radio does not answer: {e}\n")
@@ -441,7 +523,7 @@ class Session:
 
     async def _resync(self):
         try:
-            st = await self.server.radio(self.server.cat.status)
+            st = await self.server.read_status()
         except CatError as e:
             log.warning("%s: the radio does not answer: %s", self.peer, e)
             return []
@@ -602,7 +684,7 @@ class Session:
             if self._overtaken(seen):
                 continue
             try:
-                st = await self.server.radio(self.server.cat.status)
+                st = await self.server.read_status()
             except CatError as e:
                 if not failing:
                     log.warning("%s: the radio does not answer: %s", self.peer, e)

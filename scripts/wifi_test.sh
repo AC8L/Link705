@@ -41,8 +41,8 @@ fake sync 'echo "  card was $(cat '"$tmp"'/opts)" >> '"$tmp"'/calls'
 # such file), and fails when $tmp/device-fails exists. The scan prints
 # $tmp/scan as it is (SIGNAL:SSID lines, escaped as nmcli does), and fails when
 # $tmp/scan-fails exists.
-nmcli_ok="T='$tmp'; R='$root'
-$(cat <<'EOF'
+# read, not $(cat ...): bash 3.2 ends a $( ) at the first ) of a case pattern.
+IFS= read -r -d '' nmcli_body <<'EOF'
 env >> "$T/envs"
 case "$*" in
   "-t -f TYPE,NAME connection show") cut -d: -f1,2 "$T/list" 2>/dev/null ;;
@@ -81,7 +81,8 @@ case "$*" in
 esac
 exit 0
 EOF
-)"
+nmcli_ok="T='$tmp'; R='$root'
+$nmcli_body"
 fake nmcli "$nmcli_ok"
 # Anything a name or password might start, if it were ever run as code.
 fake id
@@ -132,7 +133,7 @@ grep -q -x 'ssid=72;111;109;101;87;105;70;105;' "$home" || fail "save: ssid line
 grep -q -x 'psk=correct horse' "$home" || fail "save: psk line: $(cat "$home")"
 grep -q -x 'id=link705-wifi-52b23b0349e9' "$home" || fail "save: id line"
 grep -q -x 'uuid=52b23b03-49e9-19ae-c940-a5c90be40170' "$home" || fail "save: uuid line"
-[ "$(stat -f %Lp "$home" 2>/dev/null || stat -c %a "$home")" = 600 ] || fail "save: mode is not 600"
+[ "$(stat -c %a "$home" 2>/dev/null || stat -f %Lp "$home")" = 600 ] || fail "save: mode is not 600"
 grep -q -x "nmcli connection load $home" "$tmp/calls" || fail "save: no load: $(calls)"
 calls | grep -q -F "nmcli connection load $home|nmcli -t -f UUID connection show|" || fail "save: the listing was not checked after the load: $(calls)"
 grep -q 'correct horse' "$tmp/calls" && fail "save: the password is in the calls"
@@ -263,7 +264,7 @@ wifi 'correct horse' save HomeWiFi || fail "re-save refused: first save: exit $?
 : > "$tmp/load-says"; refused_link; removed_copies
 wifi 'typed-secret-2' save HomeWiFi; rc=$?
 [ "$rc" -eq 1 ] && grep -q -x 'psk=correct horse' "$home" || fail "re-save refused: exit $rc, or the earlier file not back: $(cat "$home")"
-[ "$(stat -f %Lp "$home" 2>/dev/null || stat -c %a "$home")" = 600 ] || fail "re-save refused: the earlier file is not mode 600"
+[ "$(stat -c %a "$home" 2>/dev/null || stat -f %Lp "$home")" = 600 ] || fail "re-save refused: the earlier file is not mode 600"
 grep -l -F 'typed-secret-2' "$tmp/refused-link" >/dev/null && fail "re-save refused: the refused file was not overwritten when the earlier one was put back"
 no_old_password "re-save refused" 'typed-secret-2'
 [ ! -e "$home~" ] || fail "re-save refused: the ~ copy is left"
@@ -287,7 +288,7 @@ cp "$home" "$tmp/home-before"; : > "$tmp/load-says"; : > "$tmp/calls"
 wifi 'battery staple' save HomeWiFi; rc=$?
 refused_cleanly "re-save refused" 'battery staple'
 cmp -s "$home" "$tmp/home-before" || fail "re-save refused: the earlier file is not back: $(cat "$home")"
-[ "$(stat -f %Lp "$home" 2>/dev/null || stat -c %a "$home")" = 600 ] || fail "re-save refused: the earlier file is not mode 600"
+[ "$(stat -c %a "$home" 2>/dev/null || stat -f %Lp "$home")" = 600 ] || fail "re-save refused: the earlier file is not mode 600"
 [ "$(ls -A "$conns")" = "$(basename "$home")" ] || fail "re-save refused: files: $(ls -A "$conns")"
 [ "$(grep -c -x "nmcli connection load $home" "$tmp/calls")" -eq 2 ] || fail "re-save refused: the earlier file was not loaded again: $(calls)"
 grep -q 'Could not load file' "$tmp/err" || fail "re-save refused: the load's message is not shown"
@@ -436,7 +437,7 @@ address1=10.42.0.1/24
 method=ignore'
 [ "$(cat "$ap")" = "$want" ] || fail "ap-save: file is:
 $(cat "$ap")"
-[ "$(stat -f %Lp "$ap" 2>/dev/null || stat -c %a "$ap")" = 600 ] || fail "ap-save: mode is not 600"
+[ "$(stat -c %a "$ap" 2>/dev/null || stat -f %Lp "$ap")" = 600 ] || fail "ap-save: mode is not 600"
 grep -q '^nmcli' "$tmp/calls" && fail "ap-save called nmcli: $(calls)"
 grep -q 'longer-password' "$tmp/calls" && fail "ap-save: password in the calls"
 opened_around ap-save
@@ -790,7 +791,7 @@ ok "mode client with no saved network (the card's own does not count): refused, 
 reset; echo '802-11-wireless:home:52b23b03-49e9-19ae-c940-a5c90be40170' >> "$tmp/list"
 wifi '' mode client || fail "mode client: exit $?: $(cat "$tmp/err")"
 [ "$(cat "$mode_file")" = client ] || fail "mode client: file is '$(cat "$mode_file")'"
-[ "$(stat -f %Lp "$mode_file" 2>/dev/null || stat -c %a "$mode_file")" = 644 ] || fail "mode client: mode is not 644"
+[ "$(stat -c %a "$mode_file" 2>/dev/null || stat -f %Lp "$mode_file")" = 644 ] || fail "mode client: mode is not 644"
 opened_around "mode client"
 : > "$tmp/calls"
 wifi '' mode ap || fail "mode ap: exit $?: $(cat "$tmp/err")"

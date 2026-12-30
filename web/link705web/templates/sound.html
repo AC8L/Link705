@@ -12,10 +12,10 @@
 {% if notice %}<p class="notice {{ notice.kind }}">{{ notice.text }}</p>{% endif %}
 
 {% if devices is not none %}
-<p class="note">Playback is the sound going to the radio (the transmit level); capture is the sound coming from it. Too much playback distorts the signal on the air. The card's default of 100 % may be too much for a radio other than the TX-500MP: lower it with the radio on a dummy load; where qFT8 can set the device's level itself, qFT8's own transmit level below is the one to lower. Saved levels are kept across reboots.</p>
-<p class="note">A USB device whose levels were never saved is set to the card's defaults each time it is found: transmit (playback) 100 %, receive (capture) 100 %, Auto Gain Control off. Save makes the levels shown the ones kept from then on.</p>
+<p class="note">Playback is the sound going to the radio (the transmit level); capture is the sound coming from it. Too much playback distorts the signal on the air. {{ edition.texts.sound_default | safe }} Saved levels are kept across reboots.</p>
+<p class="note">{{ edition.texts.sound_defaults | safe }}</p>
 <p class="note">A device's monitor (the playback level of an input, which feeds the radio's receive sound back into the transmit sound) is not used here: the card keeps it off.</p>
-{% if not devices %}<div class="box"><p>No USB sound device is plugged in, and no Digirig Zero hat is fitted.</p></div>{% endif %}
+{% if not devices %}<div class="box"><p>{{ edition.texts.sound_none | safe }}</p></div>{% endif %}
 {% for d in devices %}
 <div class="box">
   <div class="name">{{ d.name }}</div>
@@ -51,6 +51,7 @@
 {% endfor %}
 {% endif %}
 
+{% if edition.has("/sound/tx-level") %}
 <div class="box">
   <h2>qFT8's own transmit level</h2>
   <form method="post" action="/sound/tx-level" class="row">
@@ -61,4 +62,5 @@
   </form>
   <p class="note">qFT8 sets the playback level of the sound device it uses to this each time it starts transmitting, where the device lets it. Where it cannot (the LiNK500MP's sound chip is one), the device's own level above is what counts. The card's default is 100; qFT8's own usual is 70. Saving restarts the bridge if it is running.</p>
 </div>
+{% endif %}
 {% endblock %}

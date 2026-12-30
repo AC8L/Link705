@@ -1,8 +1,8 @@
 [Unit]
-Description=Link-705: keep TCIBridge's settings on the card
+Description=Link-705: keep the radio set on TCIBridge's own page as the card's saved radio
 # Started by link705-tcibridge-save.path when TCIBridge's config.json changes.
 # As root, because the card must be made writable for a moment; the file is
-# read as untrusted input (tcibridge save, tcibridge-config check).
+# read as untrusted input (tcibridge save, radio-config from-tcibridge).
 
 [Service]
 Type=oneshot

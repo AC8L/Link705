@@ -5,6 +5,7 @@ fake radio (fake_tx500mp) and in-memory audio in place of arecord and aplay.
 A small client here speaks WebSocket as a TCI client does.
 """
 import asyncio
+import logging
 import os
 import re
 import struct
@@ -16,6 +17,7 @@ import pytest
 from fake_tx500mp import FakeTX500MP
 from link705tci import frames, wsproto
 from link705tci.cat_lab599 import Lab599
+from link705tci.rigstatus import RigStatus
 from link705tci.server import Server, Settings
 
 
@@ -176,10 +178,12 @@ def bench():
                             device="Lab599 TX-500MP", vfo_limits=(100000, 56000000),
                             silence=kw.pop("silence", 0.3), max_tx=kw.pop("max_tx", 30.0),
                             poll=kw.pop("poll", 0.1), tx_lead=kw.pop("tx_lead", 0.0),
-                            busy_wait=kw.pop("busy_wait", 0.3))
+                            busy_wait=kw.pop("busy_wait", 0.3),
+                            idle_poll=kw.pop("idle_poll", 5.0))
         driver = Lab599(radio, timeout=0.05)
         driver._dig = True
-        server = Server(settings, driver, capture=FakeCapture, playback=new_playback)
+        server = Server(settings, driver, capture=FakeCapture, playback=new_playback,
+                        rig_status=kw.pop("rig_status", None))
         return Bench(radio, server, playbacks)
     return make
 
@@ -1015,3 +1019,182 @@ def test_a_status_read_while_the_transmit_audio_starts_does_not_say_receive(benc
         await c.until_text("trx:0,false;")
         assert await until_unkeyed(b.radio)
     with_client(bench, body, start_delay=0.3, poll=0.05, silence=5.0)
+
+
+# Whether the radio answers, on record: every status read says so, and while
+# no client is connected the server reads the status by itself.
+
+@pytest.fixture
+def status_file(tmp_path):
+    return tmp_path / "rig-status"
+
+
+def status_to(path):
+    return RigStatus(str(path), logging.getLogger("link705-tci"))
+
+
+async def until(cond, timeout=2.0):
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not cond() and loop.time() < end:
+        await asyncio.sleep(0.01)
+    return cond()
+
+
+def says(path, word):
+    return lambda: path.exists() and path.read_text() == word + "\n"
+
+
+def reads(radio):
+    return radio.writes.count("IF;")
+
+
+def test_with_no_client_the_radio_is_read_and_each_change_is_noted_and_said_once(
+        bench, status_file, caplog):
+    caplog.set_level(logging.INFO)
+
+    async def go():
+        b = bench(idle_poll=0.02, rig_status=status_to(status_file))
+        await b.server.start()
+        assert await until(says(status_file, "connected"))
+        b.radio.silent = True
+        assert await until(says(status_file, "disconnected"))
+        n = reads(b.radio)
+        assert await until(lambda: reads(b.radio) >= n + 3)
+        b.radio.silent = False
+        assert await until(says(status_file, "connected"))
+        n = reads(b.radio)
+        assert await until(lambda: reads(b.radio) >= n + 3)
+        await b.server.close()
+        assert set(b.radio.writes) == {"IF;"}       # a status read and nothing else
+    run(go())
+    said = [r.getMessage() for r in caplog.records if "answer" in r.getMessage()]
+    assert said == ["the radio does not answer: no reply to 'IF;' in 0.05 s",
+                    "the radio answers again"]
+
+
+def test_a_port_that_fails_is_a_radio_that_does_not_answer(bench, status_file, caplog):
+    async def go():
+        b = bench(idle_poll=0.02, rig_status=status_to(status_file))
+        status = b.server.cat.status
+
+        def gone():
+            raise OSError("Input/output error")
+        b.server.cat.status = gone
+        await b.server.start()
+        assert await until(says(status_file, "disconnected"))
+        b.server.cat.status = status
+        assert await until(says(status_file, "connected"))
+        await b.server.close()
+    run(go())
+
+
+def test_the_radio_is_not_read_for_the_record_while_a_client_is_connected(bench, status_file):
+    async def go():
+        b = bench(idle_poll=0.02, poll=30.0, rig_status=status_to(status_file))
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        n = reads(b.radio)
+        await asyncio.sleep(0.3)
+        assert reads(b.radio) == n
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        assert await until(lambda: b.radio.tx)
+        sent = len(b.radio.writes)
+        await asyncio.sleep(0.15)
+        assert b.radio.tx and len(b.radio.writes) == sent
+        await c.close()
+        assert await until(lambda: reads(b.radio) > n)      # and again once it has gone
+        assert not b.radio.tx
+        await b.server.close()
+    run(go())
+
+
+def test_a_read_that_waited_for_the_port_is_dropped_when_a_client_has_come(bench):
+    async def go():
+        b = bench(idle_poll=0.02)
+        await b.server.start()
+        b.server._cat_lock.acquire()
+        await asyncio.sleep(0.1)                # the server's own read waits for the port
+        b.server._busy = True
+        b.server._cat_lock.release()
+        await asyncio.sleep(0.1)
+        assert reads(b.radio) == 0
+        b.server._busy = False
+        await b.server.close()
+    run(go())
+
+
+def test_the_reads_of_a_session_are_noted(bench, status_file):
+    async def go():
+        b = bench(poll=0.03, rig_status=status_to(status_file))
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        assert says(status_file, "connected")()             # the read at the connection
+        b.radio.silent = True
+        assert await until(says(status_file, "disconnected"))
+        b.radio.silent = False
+        assert await until(says(status_file, "connected"))
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+def test_a_client_refused_because_the_radio_does_not_answer_is_noted(bench, status_file):
+    async def go():
+        b = bench(radio=FakeTX500MP(silent=True), rig_status=status_to(status_file))
+        await b.server.start()
+        c = await Client.connect(b.port)
+        assert c.status.startswith("HTTP/1.1 503")
+        assert says(status_file, "disconnected")()
+        await c.close()
+        await b.server.close()
+    run(go())
+
+
+@pytest.mark.parametrize("under_way", [False, True])
+def test_the_radio_is_not_read_after_close_and_no_task_is_left(bench, under_way):
+    async def go():
+        b = bench(idle_poll=0.02)
+        await b.server.start()
+        assert await until(lambda: reads(b.radio) >= 1)
+        if under_way:
+            b.server._cat_lock.acquire()
+            await asyncio.sleep(0.1)            # a read waits for the port
+        await b.server.close()
+        n = reads(b.radio)
+        if under_way:
+            b.server._cat_lock.release()
+        await asyncio.sleep(0.1)
+        assert reads(b.radio) == n
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+    asyncio.run(go())
+
+
+def test_the_radio_is_read_every_five_seconds_unless_set_otherwise():
+    assert Settings(host="", port=0, program="", device="", vfo_limits=(0, 1)).idle_poll == 5.0
+
+
+def test_an_answer_that_breaks_the_read_does_not_end_the_reads(bench, status_file, caplog):
+    caplog.set_level(logging.INFO)
+
+    async def go():
+        b = bench(idle_poll=0.02, rig_status=status_to(status_file))
+        status, calls = b.server.cat.status, []
+
+        def broken():
+            calls.append(1)
+            return int(float("inf"))
+        await b.server.start()
+        assert await until(says(status_file, "connected"))
+        b.server.cat.status = broken
+        assert await until(says(status_file, "disconnected"))
+        assert await until(lambda: len(calls) >= 3)
+        b.server.cat.status = status
+        assert await until(says(status_file, "connected"))
+        await b.server.close()
+    run(go())
+    said = [r.getMessage() for r in caplog.records if "answer" in r.getMessage()]
+    assert len(said) == 2 and "OverflowError" in said[0] and said[1] == "the radio answers again"

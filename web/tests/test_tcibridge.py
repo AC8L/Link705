@@ -69,10 +69,7 @@ def test_not_installed_the_choice_is_link705_and_tcibridge_cannot_be_picked(clie
     assert 'action="/tci/tcibridge/install"' in b and ">Install</button>" in b
     assert "github.com/AC8L/TCIBridge" in b
     assert 'action="/tci/tcibridge/remove"' not in b
-    # The card's own server and its boxes are all there.
-    for title in ("TCI Server", "Detected radios", "Choose radio for TCI server"):
-        box(text, title)
-    assert 'action="/tci/detect"' in text
+    box(text, "TCI Server")
     assert "http-equiv" not in text
 
 
@@ -96,7 +93,7 @@ def test_a_newer_pin_offers_the_update(client, card):
     assert 'action="/tci/tcibridge/install"' in b and ">Update to 1.0.7-link705.1</button>" in b
 
 
-def test_chosen_the_tab_names_its_page_and_hides_the_cards_own_boxes(client, card):
+def test_chosen_the_tab_names_its_page_and_where_the_radio_is_set(client, card):
     tci_on(card)
     chosen(card)
     text = words(client.get("/tci"))
@@ -105,10 +102,8 @@ def test_chosen_the_tab_names_its_page_and_hides_the_cards_own_boxes(client, car
     assert "TCIBridge" in b and '<a href="%s" target="_blank" rel="noopener">%s</a>' % (PAGE, PAGE) in b   # opens in a new browser tab
     assert "Lab599 TX-500MP · Digirig Zero · Radio B" in b
     assert "TCI server tx-500mp.local:40001" in b
-    assert "its own page" in b
-    for gone in ("Detected radios", "Choose radio for TCI server", 'action="/tci/detect"',
-                 'action="/tci/choose"', "no radio found"):
-        assert gone not in text, gone
+    assert '<p class="note">The radio is set on the Radio tab or on TCIBridge\'s own page.</p>' in b
+    assert "radio detection" not in text and "no radio set" not in text
 
 
 def test_chosen_with_no_radio_set_yet_says_so(client, card):
@@ -282,6 +277,7 @@ def test_remove_asks_first(client, card):
     assert calls(card) == []
     assert "Remove TCIBridge from the card?" in text and 'name="confirm" value="yes"' in text
     assert "TCI goes back to the card's own server" in text
+    assert "the radio set" not in text          # the saved radio is the card's and stays
     assert 'href="/tci"' in text
 
 
@@ -326,18 +322,6 @@ def test_with_tci_off_the_forms_do_nothing_and_say_tci_is_off(client, card, path
     assert "TCI is off: switch it on on the Main page." in words(r)
 
 
-# --- the card's own forms while TCIBridge serves ---
-
-def test_choose_radio_and_detect_are_refused_while_tcibridge_is_chosen(client, card):
-    tci_on(card)
-    chosen(card)
-    for path, data in (("/tci/choose", {"choice": "auto"}), ("/tci/detect", {})):
-        r = client.post(path, data=data)
-        assert r.status_code == 400
-        assert "TCIBridge is the TCI server: the radio is set on its own page." in words(r)
-    assert [c[0] for c in card.calls if c[0] in ("tci_save", "tci_detect")] == []
-
-
 # --- the Main page ---
 
 def test_switching_tci_on_with_tcibridge_names_its_page(client, card):
@@ -359,7 +343,7 @@ def test_the_main_page_row_names_tcibridge_and_its_page(client, card):
     row = re.search(r'<tr class="mode" id="tci">.*?</tr>', text, re.S).group(0)
     assert "TCIBridge" in row and '<a href="%s" target="_blank" rel="noopener">' % PAGE in row   # opens in a new browser tab
     assert "TCI server tx-500mp.local:40001" in row
-    assert "no radio found" not in row
+    assert "no radio set" not in row
 
 
 # --- the rules ---

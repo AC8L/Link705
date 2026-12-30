@@ -8,6 +8,9 @@ the environment (/etc/link705/tci.env):
   CAT_BAUD          lab599: its baud rate (9600)
   RIGCTLD_PORT      hamlib: rigctld's port on 127.0.0.1 (default 4532); the
                     unit starts rigctld with the radio's model, port and baud
+  CAT_PTT           how the radio is keyed: RIG (default, a CAT command), RTS,
+                    DTR or NONE (hamlib: PTT is then never sent); a Lab599
+                    radio is keyed by CAT whatever this says
   TCI_AUDIO_DEVICE  the radio's sound device for arecord and aplay
                     (e.g. plughw:CARD=Device,DEV=0)
   TCI_AUDIO_CHANNEL mono (default), left or right: one side of a stereo card
@@ -24,10 +27,19 @@ the environment (/etc/link705/tci.env):
   TCI_MAX_TX_SECONDS  the key-down limit, 1 to 600, default 180
   TCI_TX_BUFFER_MS  transmit audio asked for ahead of time (the lead), 20 to
                     500 ms, default 300; aplay holds twice that
+  TCI_RIG_STATUS    the file that says whether the radio answers (rigstatus),
+                    set by tci-run, not in tci.env; empty or missing: none
   HAMLIB_DIGU       hamlib: the Hamlib mode for TCI's digu: PKTUSB (default),
   HAMLIB_DIGL       PKTLSB (digl's default), USB or LSB, or none to leave the
                     mode out (the radio profile's; the QMX+ needs
                     HAMLIB_DIGU=PKTLSB and HAMLIB_DIGL=none)
+
+And, for a computer, not set on a card:
+
+  LINK705_NAME      the computer's name, which takes the place of avahi's
+                    answer (card_device below)
+  LINK705_NETWORKS  a file of the networks clients may come from, in place of
+                    /proc/net (server.read_card_networks)
 
 On SIGTERM or SIGINT the server closes: a keyed radio is unkeyed first.
 """
@@ -41,9 +53,10 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from . import audio
+from . import audio, ptt
 from .cat_rigctl import DATA_CHOICES
 from .catbase import CatError
+from .rigstatus import RigStatus
 from .server import Server, Settings
 
 
@@ -74,6 +87,7 @@ class Config:
     hamlib_digu: object = "PKTUSB"   # a Hamlib mode name, or None: not offered
     hamlib_digl: object = "PKTLSB"
     channel: str = "mono"            # mono, or left or right of a stereo sound card
+    ptt: str = "RIG"                 # RIG, RTS, DTR or NONE
 
 
 def _number(env, key, default, lo, hi):
@@ -96,6 +110,16 @@ def _data_mode(env, key, default):
     if raw not in DATA_CHOICES:
         raise ConfigError(f"{key} must be one of {', '.join(DATA_CHOICES)} or none, not {raw!r}")
     return raw
+
+
+def _ptt(env):
+    """CAT_PTT as it holds for the radio of HAMLIB_MODEL."""
+    model = env.get("HAMLIB_MODEL", "").strip()
+    try:
+        return ptt.method(env.get("CAT_PTT", "").strip() or "RIG",
+                          int(model) if model.isdecimal() else None)
+    except ValueError as e:
+        raise ConfigError(f"CAT_PTT: {e}") from None
 
 
 def config(env):
@@ -126,7 +150,7 @@ def config(env):
         driver=driver, cat_device=device, cat_baud=baud,
         rigctld_port=_number(env, "RIGCTLD_PORT", 4532, 1, 65535),
         hamlib_digu=digu, hamlib_digl=digl,
-        audio_device=sound, channel=channel,
+        audio_device=sound, channel=channel, ptt=_ptt(env),
         device_name=env.get("TCI_DEVICE_NAME", "").strip() or "radio",
         device_as=device_as,
         bind=env.get("TCI_BIND", "").strip(),
@@ -154,13 +178,17 @@ def card_device(ask=ask_avahi):
     tell two cards apart. The name is the one avahi answers to at this moment,
     the same that the card's announcement carries ("Link705 on <name>"), in
     lower case. link705 alone when avahi does not answer or gives something
-    that is not a host name.
+    that is not a host name. When LINK705_NAME is set it is the name, by the
+    same rule, and avahi is not asked.
     """
-    try:
-        m = re.fullmatch(r's "([A-Za-z0-9-]{1,63})"\s*', ask())
-    except (OSError, subprocess.SubprocessError):
-        m = None
-    name = m.group(1).lower() if m else "link705"
+    given = os.environ.get("LINK705_NAME")
+    if given is None:
+        try:
+            m = re.fullmatch(r's "([A-Za-z0-9-]{1,63})"\s*', ask())
+        except (OSError, subprocess.SubprocessError):
+            m = None
+        given = m.group(1) if m else ""
+    name = given.lower() if re.fullmatch(r"[A-Za-z0-9-]{1,63}", given) else "link705"
     return "link705" if name == "link705" else f"link705-{name}"
 
 
@@ -176,10 +204,10 @@ def make_cat(c):
         return Lab599(open_port(c.cat_device, c.cat_baud))
     from .cat_rigctl import RigctlLink
     return RigctlLink(lambda: socket.create_connection(("127.0.0.1", c.rigctld_port), timeout=2),
-                      digu=c.hamlib_digu, digl=c.hamlib_digl)
+                      digu=c.hamlib_digu, digl=c.hamlib_digl, ptt=c.ptt != "NONE")
 
 
-async def serve(c, cat, log):
+async def serve(c, cat, log, rig_status):
     chans = 1 if c.channel == "mono" else 2   # a stereo card serves one side
     server = Server(Settings(host=c.bind or None, port=c.port, program=c.program,
                              device=device_for(c), vfo_limits=c.vfo_limits,
@@ -190,7 +218,8 @@ async def serve(c, cat, log):
                                                   c.channel),
                     playback=lambda: audio.Playback(audio.aplay_argv(c.audio_device,
                                                                      c.tx_buffer_ms, chans),
-                                                    c.channel))
+                                                    c.channel),
+                    rig_status=rig_status)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -219,9 +248,12 @@ def main():
         except CatError as e:
             log.error("link705-tci: %s", e)
             return 1
+    rig_status = RigStatus(os.environ.get("TCI_RIG_STATUS"), log)
     try:
         cat.unkey()                     # whatever happened before, start in receive
+        rig_status.note(True)
     except CatError as e:
+        rig_status.note(False)
         log.warning("could not send the radio to receive at start: %s", e)
-    asyncio.run(serve(c, cat, log))
+    asyncio.run(serve(c, cat, log, rig_status))
     return 0

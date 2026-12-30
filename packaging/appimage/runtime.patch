@@ -1,0 +1,321 @@
+--- a/src/runtime/runtime.c
++++ b/src/runtime/runtime.c
+@@ -60,6 +60,7 @@
+ #include <sys/wait.h>
+ #include <fnmatch.h>
+ #include <sys/mman.h>
++#include <sys/file.h>
+ #include <stdint.h>
+ #include <libgen.h>
+ #include <dirent.h>
+@@ -586,9 +587,17 @@
+ extern int fusefs_main(int argc, char* argv[], void (* mounted)(void));
+ // extern void ext2_quit(void);
+ 
+-static pid_t fuse_pid;
++// Link705: what serves the files of a mounted AppImage ends when the last process that has its pipe has ended, and on no
++// signal from outside. A shutdown or a logout signals every process at once, and the radio is returned to receive with
++// programs of the tree after that.
++static struct fuse_session* served_session;
++static pthread_t serving_thread;
+ static int keepalive_pipe[2];
+ 
++static void only_wake(int signal_number) {
++    (void) signal_number;
++}
++
+ static void*
+ write_pipe_thread(void* arg) {
+     char c[32];
+@@ -598,9 +607,14 @@
+     while (1) {
+         /* Write until we block, on broken pipe, exit */
+         res = write(keepalive_pipe[1], c, sizeof(c));
+-        if (res == -1) {
+-            kill(fuse_pid, SIGTERM);
+-            break;
++        if (res == -1 && errno != EINTR) {
++            // Link705: the session's loop sees that it is to end once its read is interrupted. A signal just before the
++            // read interrupts nothing, so they go on until the process ends.
++            fuse_session_exit(served_session);
++            while (1) {
++                pthread_kill(serving_thread, SIGUSR1);
++                usleep(100000);
++            }
+         }
+     }
+     return NULL;
+@@ -609,7 +623,17 @@
+ void
+ fuse_mounted(void) {
+     pthread_t thread;
+-    fuse_pid = getpid();
++    // Link705: without SA_RESTART, so that a read is interrupted, and not blocked, as a caller may have left it
++    struct sigaction action;
++    memset(&action, 0, sizeof(action));
++    sigemptyset(&action.sa_mask);
++    action.sa_handler = only_wake;
++    sigaction(SIGUSR1, &action, NULL);
++    sigset_t waking;
++    sigemptyset(&waking);
++    sigaddset(&waking, SIGUSR1);
++    pthread_sigmask(SIG_UNBLOCK, &waking, NULL);
++    serving_thread = pthread_self();
+     pthread_create(&thread, NULL, write_pipe_thread, keepalive_pipe);
+ }
+ 
+@@ -863,6 +887,8 @@
+                             rv = false;
+                             break;
+                         }
++                        // Link705: a file that is not whole ends the unpacking, as on a full disk: AppRun must not
++                        // start from a tree that cannot return the radio to receive
+                         while (bytes_already_read < inode.xtra.reg.file_size) {
+                             char buf[bytes_at_a_time];
+                             if (sqfs_read_range(&fs, &inode, (sqfs_off_t) bytes_already_read, &bytes_at_a_time, buf)) {
+@@ -871,16 +897,30 @@
+                                 break;
+                             }
+                             // fwrite(buf, 1, bytes_at_a_time, stdout);
+-                            fwrite(buf, 1, bytes_at_a_time, f);
++                            if (fwrite(buf, 1, bytes_at_a_time, f) != bytes_at_a_time) {
++                                perror("write error");
++                                rv = false;
++                                break;
++                            }
+                             bytes_already_read = bytes_already_read + bytes_at_a_time;
+                         }
+-                        fflush(f);
++                        if (fflush(f) != 0) {
++                            perror("write error");
++                            rv = false;
++                        }
+                         int fd = fileno(f);
+                         struct timespec times[] = { st.st_atim, st.st_mtim };
+                         if (futimens(fd, times) != 0)
+                             fprintf(stderr, "futimens: %s\n", strerror(errno));
+-                        fclose(f);
+-                        chmod(prefixed_path_to_extract, st.st_mode);
++                        if (fclose(f) != 0) {
++                            perror("close error");
++                            rv = false;
++                        }
++                        // Link705: without its mode a program does not run
++                        if (chmod(prefixed_path_to_extract, st.st_mode) != 0) {
++                            perror("chmod error");
++                            rv = false;
++                        }
+                         if (!rv)
+                             break;
+                     }
+@@ -898,8 +938,10 @@
+                     // fprintf(stderr, "Symlink: %s to %s \n", prefixed_path_to_extract, buf);
+                     unlink(prefixed_path_to_extract);
+                     ret = symlink(buf, prefixed_path_to_extract);
+-                    if (ret != 0)
+-                        fprintf(stderr, "WARNING: could not create symlink\n");
++                    if (ret != 0) {
++                        perror("could not create symlink");
++                        rv = false;
++                    }
+                 } else {
+                     fprintf(stderr, "TODO: Implement inode.base.inode_type %i\n", inode.base.inode_type);
+                 }
+@@ -925,6 +967,9 @@
+     return rv;
+ }
+ 
++// Link705: something could not be removed. The rest still is: a callback that returns anything but 0 ends nftw.
++static bool rm_recursive_failed = false;
++
+ int rm_recursive_callback(const char* path, const struct stat* stat, const int type, struct FTW* ftw) {
+     (void) stat;
+     (void) ftw;
+@@ -945,7 +990,7 @@
+         case FTW_SLN:
+             if (remove(path) != 0) {
+                 fprintf(stderr, "Failed to remove %s: %s\n", path, strerror(errno));
+-                return false;
++                rm_recursive_failed = true;
+             }
+             break;
+ 
+@@ -953,7 +998,7 @@
+         case FTW_DP:
+             if (rmdir(path) != 0) {
+                 fprintf(stderr, "Failed to remove directory %s: %s\n", path, strerror(errno));
+-                return false;
++                rm_recursive_failed = true;
+             }
+             break;
+ 
+@@ -970,9 +1015,12 @@
+     // FTW_MOUNT: prevent deletion of files on other mounted filesystems
+     // FTW_PHYS: do not follow symlinks, but report symlinks as such; this way, the symlink targets, which might point
+     //           to locations outside path will not be deleted accidentally (attackers might abuse this)
+-    int rv = nftw(path, &rm_recursive_callback, 0, FTW_DEPTH | FTW_MOUNT | FTW_PHYS);
++    // Link705: musl's nftw does not enter folders nested deeper than this limit of open directories. With 0 it visits
++    // nothing, and nothing is deleted.
++    rm_recursive_failed = false;
++    int rv = nftw(path, &rm_recursive_callback, 64, FTW_DEPTH | FTW_MOUNT | FTW_PHYS);
+ 
+-    return rv == 0;
++    return rv == 0 && !rm_recursive_failed;
+ }
+ 
+ void build_mount_point(char* mount_dir, const char* const argv0, const char* const temp_base, const size_t templen) {
+@@ -1099,6 +1147,11 @@
+                 &sqfs_ll_ops,
+                 sizeof(sqfs_ll_ops),
+                 ll) == SQFS_OK) {
++            // Link705: AppRun starts only after this. libfuse sets its own handling only where there is none.
++            signal(SIGINT, SIG_IGN);
++            signal(SIGHUP, SIG_IGN);
++            signal(SIGTERM, SIG_IGN);
++            served_session = ch.session;
+             if (sqfs_ll_daemonize(fuse_cmdline_opts.foreground) != -1) {
+                 if (fuse_set_signal_handlers(ch.session) != -1) {
+                     if (opts.idle_timeout_secs) {
+@@ -1108,6 +1161,8 @@
+                         mounted();
+                     /* FIXME: multithreading */
+                     err = fuse_session_loop(ch.session);
++                    // Link705: nothing interrupts the unmounting
++                    signal(SIGUSR1, SIG_IGN);
+                     teardown_idle_timeout();
+                     fuse_remove_signal_handlers(ch.session);
+                 }
+@@ -1461,6 +1516,16 @@
+         fprintf(stderr, "Setting $XDG_CONFIG_HOME to %s\n", portable_config_dir);
+         setenv("XDG_CONFIG_HOME", portable_config_dir, 1);
+     }
++}
++
++// Link705: AppRun's process while --appimage-extract-and-run waits for it, else 0
++static volatile pid_t extracted_apprun = 0;
++
++static void pass_to_apprun(int signal_number) {
++    const int saved_errno = errno;
++    if (extracted_apprun > 0)
++        kill(extracted_apprun, signal_number);
++    errno = saved_errno;
+ }
+ 
+ int main(int argc, char* argv[]) {
+@@ -1604,23 +1669,77 @@
+             hexlified_digest = appimage_hexlify((const char*)digest.bytes, sizeof(digest.bytes));
+         }
+ 
+-        char* prefix = malloc(strlen(temp_base) + 20 + strlen(hexlified_digest) + 2);
++        // Link705: a folder of its own for each run. With one for all runs of a file, a second run would delete the
++        // tree of the first, from which the radio must still be returned to receive.
++        const char unique[] = "_XXXXXX";
++        char* prefix = malloc(strlen(temp_base) + 20 + strlen(hexlified_digest) + sizeof(unique) + 1);
+         strcpy(prefix, temp_base);
+         strcat(prefix, "/appimage_extracted_");
+         strcat(prefix, hexlified_digest);
++        strcat(prefix, unique);
+         free(hexlified_digest);
+ 
++        // Link705: these wait until the parent has its own handling of them, below. Else one that comes while it
++        // unpacks would leave the folder behind, and one right after the fork would leave AppRun without the parent.
++        sigset_t held, before;
++        sigemptyset(&held);
++        sigaddset(&held, SIGINT);
++        sigaddset(&held, SIGHUP);
++        sigaddset(&held, SIGTERM);
++        sigprocmask(SIG_BLOCK, &held, &before);
++
++        if (mkdtemp(prefix) == NULL) {
++            perror("Failed to create a folder to extract to");
++            exit(EXIT_EXECERROR);
++        }
++
++        // Link705: systemd-tmpfiles, which removes old files from /tmp, leaves a locked folder and all below it alone.
++        // AppRun inherits the folder's descriptor, so the lock is held until the last process that has it ends, also
++        // when the parent was killed. Where there can be no lock, the tree is used without it.
++        const int folder_fd = open(prefix, O_RDONLY | O_DIRECTORY);
++        if (folder_fd != -1)
++            flock(folder_fd, LOCK_SH);
++
+         if (!extract_appimage(appimage_path, prefix, NULL, false, verbose)) {
+             fprintf(stderr, "Failed to extract AppImage\n");
++            rm_recursive(prefix);
+             exit(EXIT_EXECERROR);
+         }
+ 
++        // Link705: every process that uses the tree inherits the write end of this pipe, as it does the pipe of a
++        // mounted AppImage. The tree is deleted when the last of them has closed it: one that outlives AppRun returns
++        // the radio to receive with programs of the tree.
++        int in_use_pipe[2];
++        if (pipe(in_use_pipe) == -1) {
++            perror("pipe error");
++            rm_recursive(prefix);
++            exit(EXIT_EXECERROR);
++        }
++
++        // Link705: one of the three that came until now ends the run, before AppRun starts. SIG_IGN, below, would
++        // discard it. One that the caller has ignored, as nohup does, ends nothing.
++        sigset_t pending;
++        sigpending(&pending);
++        const int ending[] = { SIGINT, SIGHUP, SIGTERM };
++        for (size_t i = 0; i < sizeof(ending) / sizeof(ending[0]); i++) {
++            struct sigaction callers;
++            if (sigismember(&pending, ending[i]) == 1 && sigaction(ending[i], NULL, &callers) == 0 &&
++                callers.sa_handler != SIG_IGN) {
++                rm_recursive(prefix);
++                exit(128 + ending[i]);
++            }
++        }
++
+         int pid;
+         if ((pid = fork()) == -1) {
+             int error = errno;
+             fprintf(stderr, "fork() failed: %s\n", strerror(error));
++            rm_recursive(prefix);
+             exit(EXIT_EXECERROR);
+         } else if (pid == 0) {
++            sigprocmask(SIG_SETMASK, &before, NULL);
++            close(in_use_pipe[0]);
++
+             const char apprun_fname[] = "AppRun";
+             char* apprun_path = malloc(strlen(prefix) + 1 + strlen(apprun_fname) + 1);
+             strcpy(apprun_path, prefix);
+@@ -1653,9 +1772,36 @@
+             free(apprun_path);
+             exit(EXIT_EXECERROR);
+         }
++
++        close(in_use_pipe[1]);
++
++        // Link705: the parent stays until the tree is no longer used. A terminal sends SIGINT and SIGHUP to AppRun
++        // itself; SIGTERM comes to the parent alone and is passed on, so that AppRun can return the radio to receive.
++        extracted_apprun = pid;
++        struct sigaction action;
++        memset(&action, 0, sizeof(action));
++        sigemptyset(&action.sa_mask);
++        action.sa_handler = SIG_IGN;
++        sigaction(SIGINT, &action, NULL);
++        sigaction(SIGHUP, &action, NULL);
++        action.sa_handler = pass_to_apprun;
++        sigaction(SIGTERM, &action, NULL);
++        // not back to what it was: a caller's mask must not keep SIGTERM from being passed on
++        sigprocmask(SIG_UNBLOCK, &held, NULL);
+ 
++        // AppRun has ended, but its number is not free before waitpid: no signal can go to another process
++        siginfo_t ended;
++        while (waitid(P_PID, pid, &ended, WEXITED | WNOWAIT) == -1 && errno == EINTR) {}
++        extracted_apprun = 0;
++
+         int status = 0;
+-        int rv = waitpid(pid, &status, 0);
++        int rv;
++        while ((rv = waitpid(pid, &status, 0)) == -1 && errno == EINTR) {}
++
++        char unused;
++        ssize_t bytes_read;
++        while ((bytes_read = read(in_use_pipe[0], &unused, 1)) > 0 || (bytes_read == -1 && errno == EINTR)) {}
++
+         status = rv > 0 && WIFEXITED (status) ? WEXITSTATUS (status) : EXIT_EXECERROR;
+ 
+         if (getenv("NO_CLEANUP") == NULL) {

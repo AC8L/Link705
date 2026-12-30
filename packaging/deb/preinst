@@ -1,0 +1,32 @@
+#!/bin/sh
+# Before the package's files are unpacked: refuses a computer that has all of
+# this already, and a user link705 that is somebody else's. After a refused
+# upgrade dpkg calls the old version's postinst, which starts the service again.
+set -e
+root=${DPKG_ROOT:-}
+
+refuse() {
+  echo "link705: $1 Nothing was installed." >&2
+  exit 1
+}
+
+case "${1:-}" in
+  install|upgrade)
+    if [ -e "$root/usr/local/share/link705/version" ]; then
+      refuse "this computer is a Link705 card or was set up by install.sh, and has all of this already."
+    fi
+    # The station must not run as a person's own account.
+    if entry=$(getent passwd link705); then
+      home=$(echo "$entry" | cut -d: -f6)
+      if [ "$home" != /var/lib/link705-station ]; then
+        refuse "this computer already has a user named link705 that is not this package's."
+      fi
+    fi
+    ;;
+  abort-upgrade)
+    ;;
+  *)
+    echo "link705: preinst does not know '${1:-}'." >&2
+    exit 1
+    ;;
+esac

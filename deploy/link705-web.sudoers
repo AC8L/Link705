@@ -12,9 +12,10 @@
 # Installed as /etc/sudoers.d/link705-web, mode 0440, checked with visudo.
 # radio-save and find-ports (the Initialize page's emulator part) come back
 # here once the IC-705 emulator is built: until then those routes answer 404
-# and nothing runs them (find-ports opens serial ports). tci-save (the TCI
-# tab's radio choice) writes its settings and opens no port. tci-detect is the
-# other exception, with its one argument fixed: Detect again opens the ports.
+# and nothing runs them (find-ports opens serial ports).
+# radio (the Radio tab's saved radio) has its two verbs fixed: "radio save"
+# takes the tab's five values (the helper checks each against the tab's own
+# lists and opens no port), "radio detect" takes nothing and asks the ports.
 # varanny-save (the Varanny tab's callsign) writes the callsign alone: the
 # helper takes only "call <CALL>", checks it and opens no port.
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/card-state
@@ -27,8 +28,8 @@ link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/sound
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/factory-reset
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/bridge-name
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/ssh-login
-link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tci-save
-link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tci-detect --again
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/radio save *
+link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/radio detect
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/varanny-save
 # TCIBridge (beta), the second TCI server of the TCI tab: only these four
 # verbs. run-install is its unit's, save its path unit's, reset the factory

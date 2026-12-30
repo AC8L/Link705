@@ -7,13 +7,16 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/.."
 script="$repo/deploy/helpers/gps.sh"
-tmp="$(mktemp -d)"; trap 'chmod -R u+rwx "${tmp:?}" 2>/dev/null; rm -rf "${tmp:?}"' EXIT
+# A whole path without links: radio-config follows none.
 fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
+tmp="$(mktemp -d)" && [ -d "$tmp" ] && tmp="$(cd "$tmp" && pwd -P)" || fail "there is no temporary folder"
+trap 'chmod -R u+rwx "${tmp:?}" 2>/dev/null; rm -rf "${tmp:?}"' EXIT
 
 root="$tmp/root"; sys="$tmp/sys"; byid="$root/dev/serial/by-id"
 mkdir -p "$tmp/lib"
 cp "$repo/deploy/helpers/card-lib.sh" "$tmp/lib/card-lib.sh"
+printf '#!/bin/sh\nexec python3 -I "%s" "$@"\n' "$repo/deploy/helpers/radio-config.py" > "$tmp/lib/radio-config"; chmod 0755 "$tmp/lib/radio-config"
 export LINK705_ROOT="$root" LINK705_SYS="$tmp" LINK705_LIB="$tmp/lib"
 
 UBLOX=usb-u-blox_AG_-_www.u-blox.com_u-blox_7_-_GPS_GNSS_Receiver-if00
@@ -76,7 +79,7 @@ radio_case() {
   echo "GPS_PORT=$byid/$2" > "$root/etc/link705/gps.env"
   case "$1" in
     cat_device) printf '{"cat_device": "/dev/serial/by-id/%s"}\n' "$CP" > "$root/etc/link705/config.json" ;;
-    tci) printf 'CAT_DEVICE=/dev/serial/by-id/%s\n' "$CP" > "$root/etc/link705/tci.env" ;;
+    radio) printf '{"serial_port": "/dev/serial/by-id/%s"}\n' "$CP" > "$root/etc/link705/radio.json" ;;
     qft8) printf 'QFT8_CAT_DEVICE=/dev/serial/by-id/%s\n' "$CP" > "$root/etc/link705/qft8-bridge.env" ;;
     qft8q) printf 'QFT8_CAT_DEVICE="/dev/serial/by-id/%s"\n' "$CP" > "$root/etc/link705/qft8-bridge.env" ;;
     alias) printf '{"cat_device": "/dev/serial/by-id/%s"}\n' "$CP" > "$root/etc/link705/config.json"; link "$ALIAS" ttyUSB0 ;;
@@ -86,7 +89,7 @@ radio_case() {
   noerr "radio_port_never_listed ($1)"
 }
 radio_case cat_device "$CP"
-radio_case tci "$CP"
+radio_case radio "$CP"
 radio_case qft8 "$CP"
 radio_case qft8q "$CP"
 radio_case alias "$ALIAS"
@@ -102,15 +105,15 @@ printf 'QFT8_CAT_DEVICE=/dev/serial/by-id/%s\n' "$CP" > "$root/etc/link705/qft8-
 run port-ok "/dev/serial/by-id/$CP" && fail "port-ok: a radio's port passed"
 run port-ok "/dev/ttyUSB0" && fail "port-ok: a non-by-id path passed"
 [ ! -s "$tmp/err" ] || fail "port-ok said something: $(cat "$tmp/err")"
-ok "radio_port_never_listed: cat_device, tci CAT_DEVICE, QFT8_CAT_DEVICE (also quoted), a second by-id alias and an unreadable settings file all drop the chosen port; a free one stays; port-ok agrees"
+ok "radio_port_never_listed: cat_device, radio.json's serial_port, QFT8_CAT_DEVICE (also quoted), a second by-id alias and an unreadable settings file all drop the chosen port; a free one stays; port-ok agrees"
 
 # Every kind of source is checked against the radios' ports, not only the chosen one.
-# The QMX+'s second port answers CAT too: set as the TCI radio, it is not listed.
+# The QMX+'s second port answers CAT too: saved as the radio, it is not listed.
 reset; tty ttyACM5 ""; link "$QMX5" ttyACM5
-printf 'CAT_DEVICE=/dev/serial/by-id/%s\n' "$QMX5" > "$root/etc/link705/tci.env"
-[ -z "$(run devices)" ] || fail "radio_port_never_listed (qmx if05 as tci radio): $(run devices)"
-noerr "qmx if05 as tci radio"
-rm "$root/etc/link705/tci.env"
+printf '{"serial_port": "/dev/serial/by-id/%s"}\n' "$QMX5" > "$root/etc/link705/radio.json"
+[ -z "$(run devices)" ] || fail "radio_port_never_listed (qmx if05 as the saved radio): $(run devices)"
+noerr "qmx if05 as the saved radio"
+rm "$root/etc/link705/radio.json"
 [ -n "$(run devices)" ] || fail "radio_port_never_listed: qmx if05 not listed with no radio set"
 # a u-blox by-id set as the radio's cat_device
 reset; tty ttyACM1 1546; link "$UBLOX" ttyACM1

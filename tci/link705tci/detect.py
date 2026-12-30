@@ -1,28 +1,29 @@
-"""Finds the radio the TCI server should serve.
+"""Finds the radio the card should serve, by asking the ports.
 
 The candidate ports, in the order of precedence: the USB serial ports in
 /dev/serial/by-id (sorted by name), then the Digirig Zero hat's radio A
 (/dev/ttySC0, left channel) and radio B (/dev/ttySC1, right channel).
 
-Ports are opened only by `ask` (run by the root helper tci-detect when TCI is
-switched on or Detect again is pressed). `keep` and `choose` open nothing.
-Every open goes through serialport.open_port, which clears DTR and RTS at
-once, and the only bytes ever written are a radio profile's ID_COMMAND: never
-a mode, a frequency or TX.
+Run by the root helper radio, for the Radio tab's Detect and when TCI or
+Varanny is switched on with no radio saved. Every open goes through
+serialport.open_port, which clears DTR and RTS at once, and the only bytes
+ever written are a radio profile's ID_COMMAND: never a mode, a frequency or
+TX.
 
-Command line (stdout: the picked radio as KEY=VALUE lines):
-  python3 -m link705tci.detect ask --radios DIR --pin P --found FILE [--skip PORT]...
-  python3 -m link705tci.detect keep --radios DIR --saved ENVFILE
-  python3 -m link705tci.detect choose --radios DIR --found FILE --pin P|auto
-  (each also takes --root R and --serial-dir D). Exit 0 picked, 3 no radio,
-  1 an error.
+LINK705_SOUNDS, when set (a computer, never a card), names a file of the sound
+devices there are, in place of /proc/asound and /sys: a radio's sound device is
+then its one device, and none when it has another number of them.
+
+Command line (stdout: the first radio recognised as KEY=VALUE lines):
+  python3 -m link705tci.detect ask --radios DIR [--skip PORT]... [--root R]
+  [--serial-dir D]
+Exit 0 found, 3 no radio, 1 an error, 2 wrong use.
 """
 import argparse
-import dataclasses
 import errno
-import json
 import os
 import re
+import stat
 import sys
 import time
 from dataclasses import dataclass
@@ -31,6 +32,8 @@ from . import serialport
 
 SERIAL_DIR = "/dev/serial/by-id"
 HAT_SOUND = "DigirigZero"
+CARD_ID = r"[A-Za-z0-9_-]+"
+SOUNDS_LIMIT = 65536
 MAX_READ = 256
 MAX_DRAIN = 1024
 ENV_OK = re.compile(r"^[A-Za-z0-9 ._+/:,=@-]*$")
@@ -116,9 +119,63 @@ def _usb_label(name):
     return re.sub(r"-if\d+$", "", label)
 
 
+def _read_plain(path, limit):
+    """Up to limit + 1 bytes of the plain file at the whole path, opened folder
+    by folder from / with no link followed and never waited for."""
+    parts = [p for p in path.split("/") if p]
+    if not path.startswith("/") or not parts:
+        raise OSError("not a whole path to a file")
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in parts[:-1]:
+            nxt = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        f = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    finally:
+        os.close(fd)
+    try:
+        if not stat.S_ISREG(os.fstat(f).st_mode):
+            raise OSError("not a plain file")
+        data = b""
+        while len(data) <= limit:
+            more = os.read(f, limit + 1 - len(data))
+            if not more:
+                break
+            data += more
+        return data
+    finally:
+        os.close(f)
+
+
+def listed_sounds():
+    """The sound devices of the file LINK705_SOUNDS names, each one's id to
+    (device, label); None when it is not set. file_sounds in
+    deploy/helpers/radio-config.py reads it the same way: change both."""
+    path = os.environ.get("LINK705_SOUNDS")
+    if path is None:
+        return None
+    try:
+        data = _read_plain(path, SOUNDS_LIMIT)
+    except (OSError, ValueError):
+        return {}
+    if len(data) > SOUNDS_LIMIT:
+        return {}
+    out = {}
+    for line in data.split(b"\n"):
+        try:
+            fields = line.decode("utf-8").split("\t")
+        except UnicodeDecodeError:
+            continue
+        if (len(fields) == 3 and re.fullmatch(CARD_ID, fields[0]) and fields[0] not in out
+                and all(0 < len(text) <= 255 and text.isprintable() for text in fields[1:])):
+            out[fields[0]] = (fields[1], fields[2])
+    return out
+
+
 def candidates(root="", serial_dir=SERIAL_DIR):
-    """(candidates in precedence order, notes)."""
-    cands, notes = [], []
+    """The ports a radio can be on, in precedence order. The hat's count only with its sound card."""
+    cands = []
     try:
         names = sorted(os.listdir(serial_dir))
     except OSError:
@@ -128,13 +185,11 @@ def candidates(root="", serial_dir=SERIAL_DIR):
     hat_ports = [(f"{root}/dev/ttySC{i}", place)
                  for i, place in ((0, "radio A"), (1, "radio B"))
                  if os.path.exists(f"{root}/dev/ttySC{i}")]
-    if hat_ports:
-        if os.path.exists(f"{root}/proc/asound/{HAT_SOUND}"):
-            for port, place in hat_ports:
-                cands.append(Candidate(port, place, f"Digirig Zero · Radio {place[-1]}"))
-        else:
-            notes.append("Digirig Zero sound card missing")
-    return cands, notes
+    sounds = listed_sounds()
+    if (os.path.exists(f"{root}/proc/asound/{HAT_SOUND}") if sounds is None else HAT_SOUND in sounds):
+        for port, place in hat_ports:
+            cands.append(Candidate(port, place, f"Digirig Zero · Radio {place[-1]}"))
+    return cands
 
 
 USB_DEV = re.compile(r"^\d+-[\d.]+$")
@@ -181,7 +236,11 @@ def known_gps(port, root=""):
 
 
 def pair_sound(tty, root=""):
-    """The ALSA card id on the same USB device as this tty, else on the same hub, else ""."""
+    """The ALSA card id on the same USB device as this tty, else on the same hub, else "".
+    With LINK705_SOUNDS: the file's one id, "" when it has another number."""
+    sounds = listed_sounds()
+    if sounds is not None:
+        return next(iter(sounds)) if len(sounds) == 1 else ""
     name = os.path.basename(tty)
     tty_dev = f"{root}/sys/class/tty/{name}/device"
     if not os.path.exists(tty_dev):
@@ -297,8 +356,7 @@ def _port_ok(port):
     return bool(PORT_OK.fullmatch(port))
 
 
-def detect(profiles, cands, may_open, root="", opener=None,
-           skip=frozenset()):
+def detect(profiles, cands, root="", opener=None, skip=frozenset()):
     """One Found per candidate, in order."""
     out = []
     skip_real = {os.path.realpath(s) for s in skip}
@@ -324,9 +382,6 @@ def detect(profiles, cands, may_open, root="", opener=None,
                 f.profile, f.how, f.detail, f.baud = named.id, "usb-name", "", named.default_baud
                 pid = named.id
         if not pid:
-            if not may_open:
-                f.detail = "not asked"
-                continue
             asked = [p for p in profiles if p.hat] if hat else profiles
             pid, how, detail, baud = ask(c.port, asked, opener)
             f.profile, f.how, f.detail, f.baud = pid, how, detail, baud
@@ -343,18 +398,12 @@ def detect(profiles, cands, may_open, root="", opener=None,
     return out
 
 
-def pick(found, pin):
-    """The first confirmed radio (Automatic: pin ""), or the pinned one; else None."""
-    ok = [f for f in found if f.how in ("usb-name", "answered") and f.profile]
-    if not pin:
-        return ok[0] if ok else None
-    prof, sep, port = pin.partition("@")
-    if not sep:
-        return None
-    return next((f for f in ok if f.profile == prof and f.port == port), None)
+def pick(found):
+    """The first radio recognised, or None."""
+    return next((f for f in found if f.how in ("usb-name", "answered") and f.profile), None)
 
 
-def env_for(f, p, pin):
+def env_for(f, p):
     env = {
         "TCI_RADIO": p.id, "CAT_DRIVER": p.tci_driver, "CAT_DEVICE": f.port,
         "CAT_BAUD": str(f.baud or p.default_baud),
@@ -362,7 +411,6 @@ def env_for(f, p, pin):
         "HAMLIB_DIGL": p.hamlib_digl,
         "TCI_AUDIO_DEVICE": f"plughw:CARD={f.sound},DEV=0" if f.sound else "",
         "TCI_AUDIO_CHANNEL": f.channel or "mono", "TCI_DEVICE_NAME": p.name,
-        "TCI_PIN": pin, "TCI_FOUND_HOW": f.how,
     }
     for k, v in env.items():
         if not ENV_OK.fullmatch(v):
@@ -370,45 +418,7 @@ def env_for(f, p, pin):
     return env
 
 
-def keep(saved, profiles, root="", serial_dir=SERIAL_DIR):
-    """The radio to serve without opening anything, or None."""
-    dev = saved.get("CAT_DEVICE", "")
-    if saved.get("TCI_RADIO") and dev and os.path.exists(dev):
-        out = dict(saved)
-        out["TCI_FOUND_HOW"] = "kept"
-        return out
-    pin = saved.get("TCI_PIN", "")
-    pin_prof, _, pin_port = pin.partition("@")
-    by_id = {p.id: p for p in profiles}
-    if pin and not (pin_prof in by_id and by_id[pin_prof].usb_name):
-        return None
-    cands, _ = candidates(root, serial_dir)
-    usb = [c for c in cands if c.place == "usb"]
-    for f in detect(profiles, usb, False, root):
-        if f.how != "usb-name":
-            continue
-        if pin and not (f.profile == pin_prof and f.port == pin_port):
-            continue
-        return env_for(f, by_id[f.profile], pin)
-    return None
-
-
 # --- command line ------------------------------------------------------------------
-
-def _read_env(path):
-    env = {}
-    try:
-        with open(path) as f:
-            for line in f.read().splitlines():
-                if line.startswith("#"):
-                    continue
-                key, sep, value = line.partition("=")
-                if sep:
-                    env[key] = value
-    except FileNotFoundError:
-        pass
-    return env
-
 
 def _emit(env):
     if env is None:
@@ -418,54 +428,19 @@ def _emit(env):
     return 0
 
 
-def _pin(value):
-    return "" if value in ("", "auto") else value
-
-
-def _write_json(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
-
-
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="link705tci.detect")
-    ap.add_argument("cmd", choices=["ask", "keep", "choose"])
+    ap = argparse.ArgumentParser(prog="link705tci.detect", allow_abbrev=False)
+    ap.add_argument("cmd", choices=["ask"])
     ap.add_argument("--radios", required=True)
     ap.add_argument("--root", default="")
     ap.add_argument("--serial-dir", default=SERIAL_DIR)
-    ap.add_argument("--pin", default="")
-    ap.add_argument("--found")
-    ap.add_argument("--saved")
     ap.add_argument("--skip", action="append", default=[])
     args = ap.parse_args(argv)
     try:
         profiles = load_profiles(args.radios)
-        by_id = {p.id: p for p in profiles}
-        pin = _pin(args.pin)
-        if args.cmd == "ask":
-            if not args.found:
-                raise ValueError("ask needs --found FILE")
-            cands, notes = candidates(args.root, args.serial_dir)
-            found = detect(profiles, cands, True, args.root,
-                           skip=frozenset(args.skip))
-            _write_json(args.found, {"at": int(time.time()),
-                                     "found": [dataclasses.asdict(f) for f in found],
-                                     "notes": notes})
-            f = pick(found, pin)
-            return _emit(env_for(f, by_id[f.profile], pin) if f else None)
-        if args.cmd == "keep":
-            if not args.saved:
-                raise ValueError("keep needs --saved ENVFILE")
-            return _emit(keep(_read_env(args.saved), profiles, args.root, args.serial_dir))
-        if not args.found:
-            raise ValueError("choose needs --found FILE")
-        with open(args.found) as fh:
-            data = json.load(fh)
-        found = [Found(**d) for d in data["found"]]
-        f = pick(found, pin)
-        return _emit(env_for(f, by_id[f.profile], pin) if f else None)
+        cands = candidates(args.root, args.serial_dir)
+        f = pick(detect(profiles, cands, args.root, skip=frozenset(args.skip)))
+        return _emit(env_for(f, next(p for p in profiles if p.id == f.profile)) if f else None)
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"detect: {e}", file=sys.stderr)
         return 1

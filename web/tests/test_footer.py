@@ -87,11 +87,11 @@ def test_a_directory_in_place_of_the_file_is_no_version(card, tmp_path):
     assert footer_of(app_with(card, tmp_path).get("/"))[1] == "AC8L ©2026"
 
 
-def test_the_repositorys_version_passes_the_programs_check():
+def test_the_repositorys_version_passes_the_programs_check(card):
     from link705web.app import CARD_VERSION_RE
     first = (REPO / "VERSION").read_bytes().split(b"\n")[0].decode("ascii")
     assert CARD_VERSION_RE.fullmatch(first), first
-    assert first == "1.5-beta3"
+    assert footer_of(app_with(card, REPO / "VERSION").get("/"))[1] == f"ver {first} AC8L ©2026"
 
 
 def test_the_callsign_and_year_are_constants_of_the_program():

@@ -31,7 +31,7 @@
     <th>Sound</th>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page of a card on 1.5-beta6: the TCI Server switched on with TCIBridge (beta) chosen, the qFT8 Bridge, Varanny, Tailscale, the Time server and Updates switched off, GPS switched on and waiting for a fix; below them the address (covered), password and bridge name to enter in qFT8, the fields for a password and a bridge name of your own, and the reboot, shut down and factory reset buttons"></a></td>
+    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page of a card on 1.5-beta8: the TCI Server switched on with TCIBridge (beta) chosen, the qFT8 Bridge, Varanny, Hamlib Streaming (Experimental), Tailscale, the Time server and Updates switched off, GPS switched on and waiting for a fix; below them the address (covered), password and bridge name to enter in qFT8, the fields for a password and a bridge name of your own, and the reboot, shut down and factory reset buttons"></a></td>
     <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="190" alt="The Wi-Fi page of a card that is a Wi-Fi Client: the switch between Access Point and Wi-Fi Client, the networks found nearby with the fields for a network's name and password, and the saved networks"></a></td>
     <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page of a card with the Digirig Zero hat: what the levels mean, the hat's box with Radio A and Radio B each at the TX-500MP's 75 % to the radio and 13 % from it, and qFT8's own transmit level"></a></td>
   </tr>
@@ -963,8 +963,8 @@ AC8L/Hamlib; they are not part of Hamlib. With this mode on, the card runs
 `rigctld` built from that branch, for the radio saved on the
 [Radio tab](#the-radio-for-tci-and-varanny). A program then has the radio's CAT and audio through one connection to the card:
 control over TCP, the audio over UDP. It is for trying Hamlib's streaming with
-the card's radios before Hamlib 5.0 is released. **It has not been tried on a
-radio yet.**
+the card's radios before Hamlib 5.0 is released. **Receive has been tried on a
+TX-500MP; transmitting through it has not been tried on a radio yet.**
 
 1. Plug the radio into the card: a USB radio into a USB port, or a radio with
    cables, such as the TX-500MP, on the Digirig Zero hat's Radio A or Radio B.
@@ -980,7 +980,14 @@ the card's `rigctld`, because the protocol of the streams may still change. The
 commit is the one in
 [`deploy/hamlib-stream.source`](deploy/hamlib-stream.source). The program uses
 Hamlib's model 2 (NET rigctl) with the card's address and port, for example
-`link705.local:4532`.
+`192.168.1.50:4532`.
+
+**In 1.5-beta8, give the program the card's IPv4 address, not its name.** With
+the name (`link705.local`) a program on a Mac gets the CAT connection and no
+audio: the name gives the computer an IPv6 address first, Hamlib asks for the
+audio there, and the card's server takes the audio only from the address the
+CAT connection came from, which was the IPv4 one. The card's Main page shows
+its IPv4 address beside its name.
 
 **Try it** with Hamlib's own test program, `rigstreamtest`. On your computer:
 
@@ -989,8 +996,8 @@ git clone https://github.com/AC8L/Hamlib.git
 cd Hamlib
 git checkout <the commit in deploy/hamlib-stream.source>
 ./bootstrap && ./configure && make
-tests/rigstreamtest -m 2 -r link705.local:4532 --list-streams
-tests/rigstreamtest -m 2 -r link705.local:4532 -t audio_rx -s 48000 -c 1 -d 10 -w receive.wav
+tests/rigstreamtest -m 2 -r 192.168.1.50:4532 --list-streams
+tests/rigstreamtest -m 2 -r 192.168.1.50:4532 -t audio_rx -s 48000 -c 1 -d 10 -w receive.wav
 ```
 
 The first command lists the streams the card offers, `audio_rx` and
@@ -1296,7 +1303,8 @@ for programs built from the same Hamlib. The sound card audio source and the
 guard in that build are this project's additions, not part of Hamlib. It serves the radio saved on the
 Radio tab, is announced on the network by Bonjour and refuses CW. The card
 builds it from a second Hamlib of its own; the one that TCI and Varanny use is
-unchanged. It has not been tried on a radio yet. A card on 1.3 or later updates
+unchanged. Receive has been tried on a TX-500MP, transmitting has not; a
+program has to be given the card's IPv4 address, not its name. A card on 1.3 or later updates
 to it from its Update tab (with **Betas** switched on).
 
 **1.5-beta7.** The TCI Server always tells a program the card's own name,

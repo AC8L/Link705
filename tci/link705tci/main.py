@@ -17,10 +17,6 @@ the environment (/etc/link705/tci.env):
                     (the Digirig Zero hat: radio A left, radio B right)
   TCI_DEVICE_NAME   the radio's name, for the log (clients are told the
                     card's name instead: card_device below)
-  TCI_DEVICE_AS     for trials, not in tci.env: what clients are told as TCI's
-                    device in place of the card's name (RadioMail 2.1.0 lists
-                    only a server that says OpenX6X00). Given to the unit by
-                    hand, in a drop-in; empty or missing: the card's name
   TCI_BIND          the address to listen on; empty: every address (clients
                     from outside the local network are refused in any case)
   TCI_PORT          default 40001
@@ -72,7 +68,6 @@ class Config:
     rigctld_port: int
     audio_device: str
     device_name: str
-    device_as: str
     bind: str
     port: int
     max_tx: float
@@ -142,17 +137,12 @@ def config(env):
     channel = env.get("TCI_AUDIO_CHANNEL", "").strip() or "mono"
     if channel not in ("mono", "left", "right"):
         raise ConfigError(f"TCI_AUDIO_CHANNEL must be mono, left or right, not {channel!r}")
-    device_as = env.get("TCI_DEVICE_AS", "").strip()
-    if device_as and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+-]{0,31}", device_as):
-        raise ConfigError("TCI_DEVICE_AS must be 1 to 32 letters, digits, spaces or . _ + -, "
-                          f"the first a letter or a digit, not {device_as!r}")
     return Config(
         driver=driver, cat_device=device, cat_baud=baud,
         rigctld_port=_number(env, "RIGCTLD_PORT", 4532, 1, 65535),
         hamlib_digu=digu, hamlib_digl=digl,
         audio_device=sound, channel=channel, ptt=_ptt(env),
         device_name=env.get("TCI_DEVICE_NAME", "").strip() or "radio",
-        device_as=device_as,
         bind=env.get("TCI_BIND", "").strip(),
         port=_number(env, "TCI_PORT", 40001, 1, 65535),
         max_tx=float(_number(env, "TCI_MAX_TX_SECONDS", 180, 1, 600)),
@@ -193,8 +183,11 @@ def card_device(ask=ask_avahi):
 
 
 def device_for(c):
-    """What the server tells clients: the trial name when one is given, else the card's."""
-    return c.device_as or card_device
+    """What the server tells clients: the card's own name, always. Until
+    1.5-beta6 a TCI_DEVICE_AS in the unit's environment gave another name, for
+    RadioMail builds that listed only device:OpenX6X00; RadioMail 2.1.1 lists
+    the card by its own name, and a TCI_DEVICE_AS left behind is not read."""
+    return card_device
 
 
 def make_cat(c):
@@ -242,9 +235,6 @@ def main():
     if c.driver == "lab599":
         try:
             log.info("radio: %s, ID %s", c.device_name, cat.identify())
-            if c.device_as:
-                log.info("clients are told device:%s (TCI_DEVICE_AS), not the card's name",
-                         c.device_as)
         except CatError as e:
             log.error("link705-tci: %s", e)
             return 1

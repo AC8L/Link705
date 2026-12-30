@@ -131,19 +131,15 @@ def test_without_link705_name_avahi_is_asked_as_before(monkeypatch):
     assert asked == [True]
 
 
-def test_a_trial_name_takes_the_place_of_the_cards_name():
-    """TCI_DEVICE_AS, given to the unit by hand: RadioMail 2.1.0 (13) lists only a
-    server that says device:OpenX6X00."""
-    assert main.config(env()).device_as == ""
-    assert main.config(env(TCI_DEVICE_AS=" OpenX6X00 ")).device_as == "OpenX6X00"
-    assert main.device_for(main.config(env(TCI_DEVICE_AS="OpenX6X00"))) == "OpenX6X00"
-    assert main.device_for(main.config(env())) is main.card_device
-
-
-@pytest.mark.parametrize("bad", ["a;trx:0,true", "a,b", "a:b", "x" * 33, "-x", "ä"])
-def test_a_trial_name_that_would_break_a_tci_line_is_refused(bad):
-    with pytest.raises(main.ConfigError):
-        main.config(env(TCI_DEVICE_AS=bad))
+def test_clients_are_always_told_the_cards_own_name():
+    """TCI_DEVICE_AS (1.4.1 to 1.5-beta6) told clients another name, for
+    RadioMail builds that listed only device:OpenX6X00. RadioMail 2.1.1 lists
+    the card by its own name, so there is no other name to give: one left in
+    a unit's drop-in is ignored, whatever it holds, and the server starts."""
+    for left_over in ("OpenX6X00", " OpenX6X00 ", "a;trx:0,true", "x" * 33, ""):
+        c = main.config(env(TCI_DEVICE_AS=left_over))
+        assert not hasattr(c, "device_as")
+        assert main.device_for(c) is main.card_device
 
 
 # The PTT method

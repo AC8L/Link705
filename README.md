@@ -754,7 +754,9 @@ switches the other off.
 While TCI is on, the card also announces the server on the network (Bonjour,
 service type `_tci._tcp`, as "Link705 on <card name>"), the way radios with a
 TCI server of their own do. A program that looks for TCI servers finds the
-card by itself; in any other, type the address as above.
+card by itself; in any other, type the address as above. The server tells the
+program the card's own name, `link705` or `link705-<card name>`, and
+RadioMail 2.1.1 lists the card under that name.
 
 A few things to know:
 
@@ -1185,6 +1187,12 @@ very welcome. Other 64-bit Raspberry Pi boards will probably work but have
 not been tried.
 
 ## Status
+
+**1.5-beta7.** The TCI Server always tells a program the card's own name,
+`link705` or `link705-<card name>`. A setting for trials that could give
+another name (`TCI_DEVICE_AS`, for RadioMail builds that listed only an
+OpenX6X00 radio) is removed; one left on a card does nothing. RadioMail 2.1.1
+finds the card's TCI Server by itself and lists it under the card's name.
 
 **1.5-beta6.** A new tab, **Radio**, holds the radio that the TCI Server and
 Varanny serve: its model from Hamlib's list, the CAT port, the baud rate, the

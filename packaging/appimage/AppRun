@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# What the AppImage's runtime starts: launch.py with the bundled Python, which
+# loads nothing of the owner's own Python and nothing of the current folder.
+set -eu
+unset CDPATH
+# Not $APPDIR: another AppImage may have left its own there.
+here=$(dirname "$(readlink -f "$0")")
+for name in ${!PYTHON@}; do unset "$name"; done
+# -I is for launch.py; these are for the Python programs it starts.
+export PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+exec "$here/usr/lib/link705/python/bin/python3" -I "$here/launch.py" "$@"

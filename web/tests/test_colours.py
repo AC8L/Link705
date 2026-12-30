@@ -47,10 +47,18 @@ def test_the_style_sheet_has_the_icons_colours():
 
 
 def test_no_template_holds_an_inline_style_or_a_script():
+    """The one script there is is a file of the pages' own, loaded by the
+    Radio tab (the filter of its model list and its status line): nothing is
+    written into a page, which the pages' rule for a browser does not allow."""
+    import re
     for path in (WEB / "templates").glob("*.html"):
         text = path.read_text().lower()
         assert "style=" not in text, path.name
-        assert "<script" not in text, path.name
+        scripts = re.findall(r"<script.*?</script>", text, re.S)
+        assert text.count("<script") == len(scripts), path.name
+        assert scripts == (["""<script src="{{ url_for('static', filename='radio.js') }}" defer></script>"""]
+                           if path.name == "radio.html" else []), path.name
+        assert not re.search(r"\son[a-z]+=", text), path.name
 
 
 def test_the_strip_takes_the_pages_colours():

@@ -12,6 +12,9 @@ HAMLIB_DIGL): Hamlib's PKTUSB and PKTLSB by default, but on the QMX+
 and PKTUSB sends MD9;, where the radio gave no decodable signal (bench,
 2026-12-17). A data mode named None is not offered.
 
+With ptt=False (the PTT method NONE: VOX, or keyed by hand) rigctld is never
+asked for PTT nor told it; `tx` is what key() and unkey() last set.
+
 The connection is anything with sendall(bytes) and recv(n) (a socket with a
 timeout); recv returning b"" means rigctld closed it.
 """
@@ -39,8 +42,10 @@ def mode_maps(digu="PKTUSB", digl="PKTLSB"):
 
 
 class Rigctl:
-    def __init__(self, conn, digu="PKTUSB", digl="PKTLSB"):
+    def __init__(self, conn, digu="PKTUSB", digl="PKTLSB", ptt=True):
         self.conn = conn
+        self.ptt = ptt
+        self._keyed = False          # used only without PTT
         self._buf = b""
         self._to, self._from, self.modes = mode_maps(digu, digl)
 
@@ -73,7 +78,7 @@ class Rigctl:
         try:
             freq = int(float(self._command("get_freq")["Frequency"]))
             hamlib = self._command("get_mode")["Mode"]
-            tx = self._command("get_ptt")["PTT"] != "0"
+            tx = self._command("get_ptt")["PTT"] != "0" if self.ptt else self._keyed
         except (KeyError, ValueError) as e:
             raise CatError(f"rigctld's answer is not understood: {e}") from e
         return Status(freq=freq, tx=tx, mode=self._from.get(hamlib, hamlib.lower()))
@@ -88,10 +93,14 @@ class Rigctl:
         self._command(f"set_mode {hamlib} 0")
 
     def key(self):
-        self._command("set_ptt 1")
+        if self.ptt:
+            self._command("set_ptt 1")
+        self._keyed = True
 
     def unkey(self):
-        self._command("set_ptt 0")
+        if self.ptt:
+            self._command("set_ptt 0")
+        self._keyed = False
 
 
 class RigctlLink:
@@ -102,10 +111,10 @@ class RigctlLink:
     again, so a rigctld that the unit restarted is found again.
     """
 
-    def __init__(self, connect, digu="PKTUSB", digl="PKTLSB"):
+    def __init__(self, connect, digu="PKTUSB", digl="PKTLSB", ptt=True):
         self.connect = connect
         self._rig = None
-        self._data = (digu, digl)
+        self._data = (digu, digl, ptt)
         self.modes = mode_maps(digu, digl)[2]
 
     def _call(self, name, *args):

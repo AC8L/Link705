@@ -19,7 +19,7 @@
 # be published: this repository's commit e-mail address, private keys,
 # captures and recordings, and pictures that carry where, when or with what
 # they were taken (scripts/image-metadata.py). Any find stops the sync with
-# nothing copied.
+# nothing copied, and so does a picture that could not be checked.
 #
 # Without --commit the changes are left staged in PUBLIC_DIR to look at. With
 # --commit they are committed ("Sync from private <sha>"), with --push also
@@ -31,7 +31,7 @@
 set -euo pipefail
 
 # The public part. Directories are copied whole, less PRIVATE.
-PUBLIC="README.md LICENSE .gitignore .github install.sh Makefile VERSION go.mod go.sum cmd internal deploy web tci scripts image third_party docs/pi-setup.md docs/development.md docs/screenshots 3DPrints"
+PUBLIC="README.md LICENSE .gitignore .github install.sh Makefile VERSION go.mod go.sum cmd internal deploy web tci station packaging scripts image third_party docs/pi-setup.md docs/development.md docs/packages.md docs/screenshots 3DPrints"
 # Within PUBLIC, what stays private: bench debugging aids (one names the
 # bench radio's USB serial number) and Mac-only capture helpers.
 PRIVATE="scripts/capture-iphone.sh scripts/capture-mac.sh scripts/debug-watch.sh scripts/usb-cat-watch.sh"
@@ -85,18 +85,44 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 git -C "$priv" archive --format=tar "$sha" -- $PUBLIC | tar -x -C "$tmp"
 for p in $PRIVATE; do rm -rf "${tmp:?}/$p"; done
 
+# The pictures. The check exits 0 for nothing found and 1 with what it found;
+# anything else means that they were not all looked at.
+check="$priv/scripts/image-metadata.py"
+unchecked() { die "refused, nothing copied: the pictures could not be checked ($1)${2:+:
+$2}"; }
+work=$(mktemp -d); trap 'rm -rf "$tmp" "$work"' EXIT
+rc=0; exts=$(python3 -I "$check" --extensions 2>"$work/err") || rc=$?
+[ "$rc" = 0 ] && [ -n "$exts" ] || unchecked "python3 image-metadata.py --extensions, exit $rc" "$(cat "$work/err")"
+names=(); an_ext='^[.][A-Za-z0-9]+$'
+while IFS= read -r e; do
+  [[ "$e" =~ $an_ext ]] || unchecked "image-metadata.py --extensions gave what is not a list of extensions" "$exts"
+  names+=(-o -iname "*$e")
+done <<<"$exts"
+(cd "$tmp" && find . -type f \( "${names[@]:1}" \) -print0) > "$work/list" || unchecked "find failed"
+pictures=(); found=; remedy=
+while IFS= read -r -d '' f; do pictures+=("$f"); done < "$work/list"
+if [ "${#pictures[@]}" -gt 0 ]; then
+  rc=0; found=$(cd "$tmp" && python3 -I "$check" "${pictures[@]}" 2>"$work/err") || rc=$?
+  case "$rc:${found:+found}" in
+    0: | 1:found) cat "$work/err" >&2 ;;
+    *) unchecked "image-metadata.py, exit $rc" "$(cat "$work/err")${found:+
+$found}" ;;
+  esac
+  # With a finding the check's last line says what to do about it.
+  [ -z "$found" ] || remedy=$(tail -n 1 "$work/err")
+fi
+
 # Nothing that must not be published.
 bad=$(cd "$tmp" && {
   [ -z "$priv_email" ] || grep -r -I -l -F -i -- "$priv_email" . || true
   grep -r -I -l -E -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' . || true
   find . -type f \( -name '*.pcap' -o -name '*.pcapng' -o -name '*.wav' -o -name 'nmea*.log' \
     -o -name '*.env' -o -name 'id_*' -o -name '*.nmconnection' \) -print
-  find . -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' \
-    -o -iname '*.webp' -o -iname '*.tif' -o -iname '*.tiff' -o -iname '*.heic' -o -iname '*.heif' \
-    -o -iname '*.dng' \) -print0 | xargs -0 python3 -I "$priv/scripts/image-metadata.py" || true
+  [ -z "$found" ] || printf '%s\n' "$found"
 } | sort -u)
 [ -z "$bad" ] || die "refused, nothing copied: these must not be published:
-$bad"
+$bad${remedy:+
+$remedy}"
 # TCIBridge's checksum of all zeros stands for a release that is not published
 # yet: a card with it can install nothing from its TCI tab.
 if grep -q -E '^0{64}([[:space:]]|$)' "$tmp/deploy/tcibridge.sha256" 2>/dev/null; then

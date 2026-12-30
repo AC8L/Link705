@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Link705
+Exec=xdg-open http://localhost:8705
+TryExec=xdg-open
+Icon=network-wireless
+Terminal=false
+Categories=Network;HamRadio;

@@ -30,18 +30,23 @@ Tailscale on the card ships in version 1.1. It passed its tests (`make test`) an
 - `internal/probe/` - the logic behind benchprobe
 - `internal/config/` - JSON config loading
 - `deploy/` - systemd units for `link705d`, the qFT8 bridge, the web pages, the boot-time network choice, and the qFT8 download and removal (started from the qFT8 page, never at boot), and example settings for `link705d` and the bridge; the bridge's launcher (`qft8-bridge-run.sh`), the card's own name for the bridge, `link705`, used while none is set (`bridge-name-default.sh`, installed as `bridge-name-default`), pre-start check, return to receive and levels for a radio the card looks after (`qft8-bridge-radio.sh`), and the card's default sound levels for a USB sound device the owner has not saved (`qft8-bridge-levels.sh`, installed as `bridge-levels`; run before every start of the bridge and, through the udev rule `link705-sound-defaults.rules` and `link705-sound-defaults.service`, when such a device appears); the sudo rule for the pages; `remount`; the read-only card's lists; the version of qFT8 the card was tested with and its checksum (`qft8.version`, `qft8.sha256`), and the same for Tailscale (`tailscale.version`, `tailscale.sha256`, installed in `/usr/local/share/link705/`)
-- `deploy/helpers/` - the small programs behind the pages, for modes, power, the bridge's password and name, the radio settings and ports, Wi-Fi, the sound levels, the network choice at boot, installing, updating, going back to an earlier and removing qFT8, the factory reset, the SSH login of a card flashed from the image, the card's state, and opening and closing the read-only card. The pages run sixteen of them as root through sudo (`card-state`, `set-mode`, `power`, `bridge-password`, `bridge-name`, `wifi`, `qft8-fetch`, `sound`, `factory-reset`, `ssh-login`, `tailscale`, `gps`, `update`, `tci-save`, `tci-detect`, `varanny-save`); `radio-save` and `find-ports` belong to the Initialize page and come back into the sudo rule with it, once the IC-705 emulator is built; the others are run by a unit (`net-choose`), by other helpers (`bridge-once`, the shared `card-lib.sh`; `tailscale-bind`, below), by a unit and by `tailscale off` (`tailscale-watch`: `link705-tailscale-watch.service` runs it, and `tailscale off` runs it once), by the `make` targets (`card-run`), by the unit of the TCI server (`tci-run`, `tci-precheck`) or of Varanny (`varanny-run`, `varanny-precheck`, and `varanny-modem` and `varanny-cat`, which Varanny starts), by the installer (`readonly-fstab`), or by the installer and the factory reset (`under-clean`, which removes what the first boot left on the SD card under the in-memory mounts, the logs from before the card became read-only and NetworkManager's state; root only, not in the sudo rule)
+- `deploy/helpers/` - the small programs behind the pages, for modes, power, the bridge's password and name, the saved radio, the emulator's radio settings and ports, Wi-Fi, the sound levels, the network choice at boot, installing, updating, going back to an earlier and removing qFT8, the factory reset, the SSH login of a card flashed from the image, the card's state, and opening and closing the read-only card. The pages run sixteen of them as root through sudo (`card-state`, `set-mode`, `power`, `bridge-password`, `bridge-name`, `wifi`, `qft8-fetch`, `sound`, `factory-reset`, `ssh-login`, `tailscale`, `gps`, `update`, `radio`, `varanny-save`, `tcibridge`); `radio-save` and `find-ports` belong to the Initialize page and come back into the sudo rule with it, once the IC-705 emulator is built; the others are run by the launchers and other helpers (`radio-config`, the saved radio's rules and conversions), by a unit (`net-choose`), by other helpers (`bridge-once`, the shared `card-lib.sh`; `tailscale-bind`, below), by a unit and by `tailscale off` (`tailscale-watch`: `link705-tailscale-watch.service` runs it, and `tailscale off` runs it once), by the `make` targets (`card-run`), by the unit of the TCI server (`tci-run`, `tci-precheck`) or of Varanny (`varanny-run`, `varanny-precheck`, and `varanny-modem` and `varanny-cat`, which Varanny starts), by the installer (`readonly-fstab`), or by the installer and the factory reset (`under-clean`, which removes what the first boot left on the SD card under the in-memory mounts, the logs from before the card became read-only and NetworkManager's state; root only, not in the sudo rule)
 - `card-state`'s report, besides the modes, qFT8, the radio and the network: `bridge.name`, `bridge.name_own` and `bridge.name_set` (the bridge's name in effect, the card's own, whether one is set), `network.mdns` (the name avahi answers to, or null), `ssh` (the SSH page's "SSH login" box on a card flashed from the image: `offered`, true when the image named the login it manages in `/etc/link705/ssh-login`, which the first boot writes; `user`; `on`, whether `ssh.service` is active; `generated`, whether that login has a password of its own, after which `ssh-login generate` is refused until a factory reset), and `default_login` with `default_login_user` (true and the user's name while a card flashed from an image up to 1.0-Beta2 still has that image's public SSH password: the first boot of those images recorded the user and the password's hash in `/etc/link705/default-login`, root only, and `card-state` compares that hash with the user's in `/etc/shadow`; the hash itself is never reported; images from 1.0 on ship with SSH off and no password, and write no such file)
-- `deploy/radios/` - one file per radio model (`tx500mp.model`): baud rates, the return-to-receive and ID commands, the sound card and its controls, qFT8's radio type
+- `deploy/radios/` - one file per radio model the card knows (`tx500mp.model`, `qmx.model`): a profile is found by its `HAMLIB_MODEL` and carries the radio's digital mode names (`HAMLIB_DIGU`, `HAMLIB_DIGL`) and XARA's drive (`XARA_DRIVE_DB`, `XARA_DRIVE_MAX_DB`), and what Detect needs to know the radio (USB name or ID command, baud rate, sound card); also the return-to-receive command, the sound card's controls and qFT8's radio type. A radio without a profile is served all the same, with `PKTUSB` and `PKTLSB` and no drive above 0 dB
+- The saved radio (the Radio tab; its design is `docs/2026-12-28-radio-tab-design.md` in the maintainer's working tree): `/etc/link705/radio.json`, whose rules and conversions are all in `deploy/helpers/radio-config.py` (to the launchers' `KEY=VALUE` lines, to and from TCIBridge's `config.json`, from the detector's answer). The root helper `radio` (`radio.sh`: `save`, `detect`) and `tcibridge save` write it, and `install-card.sh` makes it on a card that updates. The pages run `radio save` and `radio detect` through sudo, each named in the sudo rule, and draw the tab from `card-state`'s `radio_tab` part (what `radio-config choices` prints)
 - `web/` - the card's web pages (Main, Wi-Fi, Sound, qFT8, Tailscale while its switch is on, SSH on a card flashed from the image or joined to Tailscale, and Initialize once the emulator is built), a Flask program in `web/link705web/`, with their tests in `web/tests/`
 - `scripts/` - the card installer (`install-card.sh`), the qFT8 installer (`install-qft8.sh`: a new version is written to the card before `current` is switched to it, `current` is switched through a new link and a rename so that it is never missing, and a version installed again that is whole on the card is left alone), the bridge's settings updater, the CAT watcher, capture and debugging scripts, and the shell tests
-- Varanny (version 1.4; its design is `docs/2026-12-21-varanny-design.md` in the maintainer's working tree): `deploy/helpers/varanny-run.sh` (the launcher of `link705-varanny.service`: finds the radio as `tci-run` does, waits for a callsign and a radio, writes Varanny's settings into `/run/link705-varanny` and runs Varanny), `varanny-modem.sh` (starts XARA), `varanny-cat.sh` (starts rig control: `rigctld` for a Hamlib radio, `python3 -m link705tci.rigctld` for the TX-500MP), `varanny-precheck.sh` and `varanny-save.sh` (the callsign, run as root through sudo by the Varanny tab), with `deploy/varanny.env.example`, `deploy/varanny-asound.conf` (the ALSA devices of the Digirig Zero hat's two radios, given to XARA alone) and the unit `deploy/link705-varanny.service`. Each helper's header comment is its full description. The radio is TCI's (`/etc/link705/tci.env`, `tci-detect`), and `set-mode` has a fifth mode, `varanny`.
+- Varanny (version 1.4; its design is `docs/2026-12-21-varanny-design.md` in the maintainer's working tree): `deploy/helpers/varanny-run.sh` (the launcher of `link705-varanny.service`: takes the saved radio as `tci-run` does, waits for a callsign and a radio, writes Varanny's settings into `/run/link705-varanny` and runs Varanny), `varanny-modem.sh` (starts XARA), `varanny-cat.sh` (starts rig control: `rigctld` for a Hamlib radio, `python3 -m link705tci.rigctld` for the TX-500MP), `varanny-precheck.sh` and `varanny-save.sh` (the callsign, run as root through sudo by the Varanny tab), with `deploy/varanny.env.example`, `deploy/varanny-asound.conf` (the ALSA devices of the Digirig Zero hat's two radios, given to XARA alone) and the unit `deploy/link705-varanny.service`. Each helper's header comment is its full description. The radio is the saved one, as TCI's (`/etc/link705/radio.json`), and `set-mode` has a fifth mode, `varanny`.
 - `tci/link705tci/rigctld.py` - Varanny's rig control: Hamlib's rigctld network protocol over the card's own TX-500MP driver, or in front of Hamlib's own `rigctld` for a Hamlib radio (never a CW mode, unkeys on disconnect, on a 60-second key-down and on exit); its tests are in `tci/tests/`
 - `third_party/xara/` - the XaraNext 1.3.0 source archives (MIT) and the card's patches to them (`patches/`: the drive option for the QMX+), with their sums, and a README on replacing them; `scripts/build-xara.sh` builds XARA from them in a Debian 13 arm64 container (offline, features `alsa` and `registered`) into `bin/linux-arm64/xara`
-- `scripts/fetch-varanny.sh` - downloads the Varanny release named in `deploy/varanny.version` (0.3.5, islandmagic/varanny, MIT) once into `downloads/`, checks it against `deploy/varanny.sha256` and unpacks `bin/linux-arm64/varanny`
+- `scripts/build-varanny.sh` - builds Varanny (0.3.5, islandmagic/varanny, MIT) from the commit `deploy/varanny.source` names, in the golang arm64 container `deploy/build-images.conf` names (`GOLANG=`), into `bin/linux-arm64/varanny`. Its Go modules are pinned by that commit's `go.sum`. It refuses a program that is not aarch64, needs a library beyond libc's own, or does not give the pinned version. To move the pin: `COMMIT=` and `VERSION=` in `deploy/varanny.source`, the commit in `deploy/licenses/THIRD-PARTY-LICENSES.txt`, and the pinned lines in `scripts/build-varanny_test.sh`. The Go that builds it must be exactly the `toolchain` version, in the container and on the Pi
+- The three build scripts (`build-hamlib.sh`, `build-xara.sh`, `build-varanny.sh`) take the same words: without one they build in a container, with `--native` on this arm64 machine (what the container and `install.sh` run), and with `--check` they only say whether the output is up to date (exit 0) or not (exit 3). `BUILD_JOBS` limits how many jobs a build runs. `--target` before these words builds for an install package instead of the card (`linux-arm64`, `linux-amd64` or `darwin-arm64`), into `bin/packages/<target>/`
 - `deploy/licenses/` - the licences of XARA (`xara-LICENSE`) and Varanny (`varanny-LICENSE`), which go with their programs
+- `station/` - the program that serves the pages and runs TCI or Varanny on an ordinary Linux computer or a Mac, with its tests; no card gets it (see "The install packages")
+- `packaging/` - what the install packages are built with: the scripts all of them share in `common/`, each kind's own in `deb/`, `appimage/` and `mac/`, and in `release/` what puts them into a release; no card gets it
 - `docs/` - Pi setup and these notes (in the maintainer's working tree also design specs, plans, bench results and a capture checklist, which are not published)
 - `image/` - the SD card image builder (`build-image.sh`, `docker-build.sh`), the stock image it starts from (`base-image.conf`) and the card's first-boot step
+- `scripts/pinned-go.sh`, `scripts/pinned-image.sh` - say which Go and which container images the builds use (see "What is pinned")
 - `install.sh` - installs or updates Link705 on a running Raspberry Pi OS Lite (64-bit) card
 - `downloads/` - the qFT8 archive, fetched by `make bridge-fetch`; not committed
 
@@ -120,28 +125,152 @@ Four units in `deploy/`: `link705-tailscaled` (tailscaled, from `/opt/tailscale/
 
 A second TCI server, chosen on the TCI tab: Chris Olson AC9KH's TCIBridge (BSD 3-Clause). The design is `docs/2026-12-26-tcibridge-beta-design.md` (in the maintainer's working tree). In short:
 
-- **One unit, two servers.** `link705-tci.service` stays the only TCI unit. The choice is a drop-in, `/etc/systemd/system/link705-tci.service.d/tcibridge.conf` (a copy of `deploy/link705-tci-tcibridge.conf`), which replaces the unit's start and stop commands with `tcibridge-run`. A card without the drop-in runs the card's own server exactly as before. `set-mode tci` checks `tcibridge-run check` in place of the card's precheck, and runs no detection, when the drop-in is there.
+- **One unit, two servers.** `link705-tci.service` stays the only TCI unit. The choice is a drop-in, `/etc/systemd/system/link705-tci.service.d/tcibridge.conf` (a copy of `deploy/link705-tci-tcibridge.conf`), which replaces the unit's start and stop commands with `tcibridge-run`. A card without the drop-in runs the card's own server exactly as before. `set-mode tci` checks `tcibridge-run check` in place of the card's precheck when the drop-in is there. With either server it runs the detection (`radio detect --if-none`) only when no radio is saved.
 - **The program is not in the image.** `tcibridge start-install` (the tab's Install) starts `link705-tcibridge-fetch.service`, which downloads `link705-tcibridge-<version>-arm64.tar.gz` from the release `v<version>` of `AC8L/TCIBridge`, checks it against the card's pin and unpacks it with `tcibridge-unpack` (only plain files and folders, all inside the one folder) to `/opt/link705-tcibridge/<version>/`, with `current` pointing at it.
 - **The pin.** `deploy/tcibridge.version` and `deploy/tcibridge.sha256` name the one build a card of this version installs. A new TCIBridge build reaches cards only with a card release that changes both; the tab then offers Update.
-- **The build** is made in the fork (`AC8L/TCIBridge`, branch `link705`) by `link705/build-bundle.sh`, in Debian 13 for arm64: `tci-bridge` (his 1.0.6, `M USB 0` for the TX-500MP, and `TCIBRIDGE_SERIAL_DIR`) with `rigctl` and `rigctld` of a Hamlib that has the TX-500MP as model 2060, the library linked into them, so the card's Debian Hamlib is not touched. A tag `v<version>` on that branch makes the release (its workflow). To make a new one: tag, wait for the release, put its version and the release file's SHA-256 into the two pin files, bump `VERSION`.
-- **What his program meets on the card** (`tcibridge-run` sets its `PATH`): the stand-ins in `/usr/local/lib/link705/tcibridge-bin/` under the names he looks up. `rigctld` is the filter (`deploy/tcibridge-bin/rigctld.py`), installed as `rigctld-tx500mp` too, the name his program looks up first for model 2060: only whole lines of the forms TCIBridge sends are passed on (`f`, `m`, `t`, `F <hertz>`, `M <mode> <passband>`, `T <0-3>`, and `L <level> <value>` for radios other than Hamlib models 2050 and 2060), one command a line; CW and CW-R refused for every radio; for 2050 and 2060 the PTT always by CAT; RTS and DTR held off; the radio put in receive when the filter starts, and unkeyed at `TCI_MAX_TX_SECONDS`, when the keying connection closes and when the filter ends, tried again every second until `rigctld` answers `RPRT 0`. A TCIBridge version that sends another line needs its form added to the filter (`FORMS`, `LEVELS`) and a test in `web/tests/test_tcibridge_filter.py`. **The pin of all zeros** in `deploy/tcibridge.sha256` stands for a release that is not published yet: the helper says so, and `scripts/sync-public.sh` refuses to sync it. `arecord` and `aplay` give Radio A or Radio B its own side of the hat's sound card; `amixer` and `avahi-publish-service` do nothing (the Sound page's levels and the card's own announcement stay).
+- **The build** is made in the fork (`AC8L/TCIBridge`, branch `link705`) by `link705/build-bundle.sh`, in Debian 13 for arm64: `tci-bridge` (his 1.0.6, `M USB 0` for the TX-500MP, and `TCIBRIDGE_SERIAL_DIR`) with `rigctl` and `rigctld` of a Hamlib that has the TX-500MP as model 2060, the library linked into them. The card does not use that copy: it runs TCIBridge with its own Hamlib ("Hamlib on the card"). A tag `v<version>` on that branch makes the release (its workflow). To make a new one: tag, wait for the release, put its version and the release file's SHA-256 into the two pin files, bump `VERSION`.
+- **What his program meets on the card** (`tcibridge-run` sets its `PATH`): the stand-ins in `/usr/local/lib/link705/tcibridge-bin/` under the names he looks up. `rigctld` is the filter (`deploy/tcibridge-bin/rigctld.py`), in front of the card's own `rigctld`, installed as `rigctld-tx500mp` too, the name his program looks up first for model 2060: only whole lines of the forms TCIBridge sends are passed on (`f`, `m`, `t`, `F <hertz>`, `M <mode> <passband>`, `T <0-3>`, and `L <level> <value>` for radios other than Hamlib models 2050 and 2060), one command a line; CW and CW-R refused for every radio; for 2050 and 2060 the PTT always by CAT; RTS and DTR held off; the radio put in receive when the filter starts, and unkeyed at `TCI_MAX_TX_SECONDS`, when the keying connection closes and when the filter ends, tried again every second until `rigctld` answers `RPRT 0`. A TCIBridge version that sends another line needs its form added to the filter (`FORMS`, `LEVELS`) and a test in `web/tests/test_tcibridge_filter.py`. **The pin of all zeros** in `deploy/tcibridge.sha256` stands for a release that is not published yet: the helper says so, and `scripts/sync-public.sh` refuses to sync it. `arecord` and `aplay` give Radio A or Radio B its own side of the hat's sound card; `amixer` and `avahi-publish-service` do nothing (the Sound page's levels and the card's own announcement stay).
 - **Ports.** His page lists a folder; on the card it is `/run/link705-tci/ports` (`TCIBRIDGE_SERIAL_DIR`), kept by `tcibridge-ports`: a link for every entry of `/dev/serial/by-id`, and `Digirig_Zero-Radio_A` and `Digirig_Zero-Radio_B` for the hat.
-- **Settings.** His page saves `config.json` in `/run/link705-tci/tcibridge/`. `link705-tcibridge-save.path` sees the change and `tcibridge save` (root) copies it to `/etc/link705/tcibridge.json` after `tcibridge-config check` has read it as untrusted input (the folder belongs to the user the server runs as). At a start with nothing in `/run`, `tcibridge-run` takes the saved copy; with none, the radio the card's own server last found.
+- **Settings.** The card's saved radio. At every start `tcibridge-run` writes `config.json` in `/run/link705-tci/tcibridge/` from `radio.json` (`radio-config to-tcibridge`). His page saves the same file; `link705-tcibridge-save.path` sees the change and `tcibridge save` (root) writes `radio.json` from it, after `radio-config from-tcibridge` has read it as untrusted input (the folder belongs to the user the server runs as). With no radio saved, the settings `tcibridge-run` writes name none (`{"rigctld_port": 4532}`): `tcibridge save` does not make a saved radio from those.
 - **The pages** run only `tcibridge start-install`, `remove`, `use-link705` and `use-tcibridge` (the sudo rules name the four). `card-state` has a `tcibridge` part (`installed`, `version`, `pinned`, `chosen`, the install's progress, `rig`, `port`, `present`).
-- **Update and factory reset.** `install-card.sh` installs all of the above and replaces a drop-in that is in place with the new release's; it never touches the program or the saved settings. The factory reset calls `tcibridge reset`.
+- **Update and factory reset.** `install-card.sh` installs all of the above and replaces a drop-in that is in place with the new release's; it never touches the program. The factory reset calls `tcibridge reset`; the saved radio is its own step.
 
-**How to test.** `scripts/tcibridge_test.sh`, `tcibridge-run_test.sh`, `tcibridge-ports_test.sh`, `tcibridge-audio_test.sh`, `tcibridge-unit_test.sh` and the additions to `set-mode_test.sh`, `install-card_test.sh`, `factory-reset_test.sh` and `helpers-env_test.sh`; `web/tests/test_tcibridge.py` (the pages), `test_tcibridge_filter.py` (the filter, with a pretend `rigctld`), `test_tcibridge_config.py` and the `tcibridge` tests of `test_card_state.py`. None needs TCIBridge or a radio. The built file itself is checked on a pretend TX-500MP in a container: `bench/2026-12-26-tcibridge-beta/run-check.sh <folder with the built file>` (in the maintainer's working tree).
+**How to test.** `scripts/tcibridge_test.sh`, `tcibridge-run_test.sh`, `tcibridge-ports_test.sh`, `tcibridge-audio_test.sh`, `tcibridge-unit_test.sh` and the additions to `set-mode_test.sh`, `install-card_test.sh`, `factory-reset_test.sh` and `helpers-env_test.sh`; `web/tests/test_tcibridge.py` (the pages), `test_tcibridge_filter.py` (the filter, with a pretend `rigctld`), `test_radio_config.py` and the `tcibridge` tests of `test_card_state.py`. None needs TCIBridge or a radio. The built file itself is checked on a pretend TX-500MP in a container: `bench/2026-12-26-tcibridge-beta/run-check.sh <folder with the built file>` (in the maintainer's working tree).
+
+## Hamlib on the card
+
+The card has one Hamlib, and every service uses it: the card's TCI server, Varanny's rig control, the return to receive, and TCIBridge. It is Sardar's fork, `AC8L/Hamlib` (the branch of Hamlib pull request 2441), which has the TX-500MP as model 2060; no Hamlib release has it yet. Debian's `libhamlib-utils` is no longer installed. No copy of Hamlib's source is in this repository.
+
+- **The pin** is `deploy/hamlib.source`: two lines, `REPO=https://...` and `COMMIT=` with 40 hexadecimal digits.
+- **The build** is `scripts/build-hamlib.sh [OUT]` (default `bin/hamlib-arm64/`). In a Debian 13 arm64 container (Docker) it fetches that one commit, builds `rigctl` and `rigctld` with the library linked into each, and writes `models.txt` (one `<number><TAB><Maker Model>` line a model), `COPYING` and `COPYING.LIB` beside them. It refuses programs that are not aarch64 and a Hamlib whose list lacks `2060 Lab599 TX-500MP`. It needs the network, and does nothing when `OUT` already holds a build of this `hamlib.source`, this `build-images.conf` and this script (`OUT/.stamp`). `make build` and `image/docker-build.sh` run it. With today's pin the build takes about 35 seconds on the build machine, `rigctl` and `rigctld` are about 11.9 MB each, and the list has 322 models.
+- **On the card:** the stage and the update file carry `hamlib/`; `install-card.sh` puts the programs in `/usr/local/lib/link705/hamlib/`, the list in `/usr/local/share/link705/hamlib-models.txt` (the Radio tab's list) and the licences in `/usr/local/share/link705/licenses/`. `install.sh` builds it on the Pi with the same script (`--native`), with XARA and Varanny: see "A card set up with the installer" in `docs/pi-setup.md`; the measurements behind its job count, swap file and free space are in the comment of `plan_programs` in `install.sh`. A stage without `hamlib/` leaves the card's Hamlib as it is; a card that has none serves only the TX-500MP by TCI and Varanny.
+- **To move the pin:** put the new commit (and repository, if it changes) in `deploy/hamlib.source`, in the Hamlib paragraph of `deploy/licenses/THIRD-PARTY-LICENSES.txt`, and in `scripts/build-hamlib_test.sh`, which holds the pinned lines. Then `bash scripts/build-hamlib.sh`, `make test`, and bump `VERSION` (a card gets something new).
+- **Back to Hamlib's own:** once the TX-500MP is in a Hamlib release, the build is to use Hamlib's repository at that release, by the same steps.
+
+With this Hamlib the QMX+ (model 2057, `QRPLabs QMX`) has not been tried on the radio [to be confirmed on the bench].
+
+## The install packages
+
+Link705 for a Linux computer without a card: a deb and an AppImage, both experimental. What a person who installs one needs is in [packages.md](packages.md). The Mac package is not built yet: the scripts in `packaging/mac/` only say "not yet".
+
+What is where:
+
+- `station/` - the program that serves the pages and runs TCI or Varanny on a computer
+- `web/link705web/editions.py` - which pages and parts each edition has: the card's, and the one for the deb and the AppImage
+- `packaging/common/` - what every kind shares: the programs, the tree, the pinned sources, the licence list
+- `packaging/deb/` - the Debian package, its service and its tests
+- `packaging/appimage/` - the AppImage, its launcher, its runtime and its tests
+- `packaging/mac/` - the place of the Mac package
+- `packaging/release/` - the sources kept with the packages, the release's files and checksums, and the packages' part of the release notes
+
+- **The programs**: `packaging/common/build-programs.sh TARGET OUT` builds Varanny, XARA, Hamlib and `benchprobe` from pinned source. For the Mac it says "not yet" (exit 3) while there is no `packaging/mac/varanny-macos.patch`. The AppImage needs three more folders beside these, and its `build.sh` makes them: `python/` and `pylib/` with `packaging/common/build-python.sh`, and `tools/` (ALSA's programs) with `packaging/appimage/build-alsa-tools.sh`.
+- **The tree**: `packaging/common/stage.sh TARGET KIND PROGRAMS DEST [VERSION_TEXT]` makes the folder a package installs (`HOME` below), with the card's own launchers, TCI server and pages, and the station. The kind is `deb`, `appimage` or `mac`; the version is `VERSION`'s unless a text is given.
+- **The pages** are the card's, without the parts that manage a card.
+
+### To build a package
+
+Three commands, from the top of the repository: the programs, the package, its test. The deb for arm64:
+
+```
+packaging/common/build-programs.sh linux-arm64 bin/packages/linux-arm64
+packaging/deb/build.sh linux-arm64 bin/packages/linux-arm64 dist/packages
+packaging/deb/test.sh dist/packages/link705-<VERSION>-linux-arm64.deb
+```
+
+The AppImage for arm64, from the same programs:
+
+```
+packaging/common/build-programs.sh linux-arm64 bin/packages/linux-arm64
+packaging/appimage/build.sh linux-arm64 bin/packages/linux-arm64 dist/packages
+packaging/appimage/test.sh dist/packages/link705-<VERSION>-linux-aarch64.AppImage
+```
+
+For a PC the target is `linux-amd64`, in the folder's name too, and the files are `link705-<VERSION>-linux-amd64.deb` and `link705-<VERSION>-linux-x86_64.AppImage`. `<VERSION>` is the text of the file `VERSION`.
+
+- **They need** Docker, `git`, `curl` and the network. They run on Linux and on a Mac. The programs are built in containers of the target's machine type: on another type Docker has to emulate it.
+- **`build-programs.sh`** does nothing when the folder is up to date.
+- **`test.sh`** tests a package only on a machine of the package's own type (exit 2 on another). It runs the deb in Debian 12, Debian 13 and Ubuntu 24.04, and the AppImage in Ubuntu 22.04 as well. Names after the file choose the systems: `BOOKWORM`, `TRIXIE`, `NOBLE`, and for the AppImage `JAMMY`. The deb's containers are privileged, because systemd runs in them. Without a name the AppImage is also run on the computer itself, when that is a Linux with what the steps need.
+- **No radio on that computer.** The tests switch TCI and Varanny on, and opening a radio's serial port can key it. So they look for a USB serial port before they start the station, and fail when they see one. Unplug the radio and every other USB serial device before you start them.
+
+### Where each pin is
+
+The rows that a package shares with the card are also in "What is pinned" below.
+
+| Pinned | Where |
+| --- | --- |
+| Hamlib, Varanny, XARA | `deploy/hamlib.source`, `deploy/varanny.source`, `third_party/xara/SHA256SUMS`: the card's own |
+| Go | `go.mod`, `deploy/go.sha256`, `GOLANG` in `deploy/build-images.conf`, and the three `go-*` lines of `packaging/common/sources.conf`, all one version |
+| Rust, CPython, the Python packages' archives, Hamlib's build tools for the Mac | `packaging/common/sources.conf` |
+| Flask, Waitress and their parts | `packaging/common/requirements.txt`, and their `py-*` lines in `sources.conf` |
+| setuptools, which builds one of those parts and is in no package | `packaging/common/requirements-build.txt`, and its `py-*` line in `sources.conf` |
+| alsa-utils, the AppImage runtime, libfuse, squashfuse, squashfs-tools | `packaging/appimage/sources.conf` |
+| Build and test containers | `deploy/build-images.conf`, `packaging/appimage/images.conf`, `packaging/deb/test/images.conf` |
+| The workflows' actions | the commit in each `uses:` line |
+| **Not pinned** | the distribution's packages inside a build or test container (Alpine's, for the AppImage's runtime, are linked into it), Apple's compiler and SDK |
+
+### To move a pin
+
+Only for a reason, which the commit message gives: a security fix, a fault, a system that needs it.
+
+1. Put the new version, address and SHA-256 in its line. Check the sum against the project's own signature or list. Go, the Python packages, and the images of Debian 13 and Ubuntu 22.04 stand in more than one place, and `make test` fails while those disagree. The images of Debian 12 and Ubuntu 24.04 stand in two files each, which no test compares: change both.
+2. Bring the licences up to date: the version in `packaging/common/THIRD-PARTY-LICENSES.txt`, and the licence text if it changed (`packaging/common/licenses/`, `packaging/appimage/licenses/`). A pin the card shares (Hamlib, Varanny) also needs `deploy/licenses/` and the test lines that name it: see [What is pinned](#what-is-pinned).
+3. `make test`, then build and test each package that uses it.
+4. Bump `VERSION`.
+
+The pins the card shares also change what a card gets: rule 7 of "Releases and the Update tab: house rules" applies.
+
+### The station
+
+The station has not been tried on an ordinary Linux computer yet (1.5-beta6).
+
+The station is one command, with `HOME/lib/station` on `PYTHONPATH`:
+
+```
+python3 -m link705station serve --home DIR --settings DIR --run DIR [--lifeline FD]
+python3 -m link705station rx    --home DIR --settings DIR --run DIR
+```
+
+Start it in a folder that only root can write and that holds no Python modules, which is `/` for every package; the package's own folder is root's only in the deb. `python3 -m` looks for modules in the current folder first.
+
+`serve` serves the pages on `127.0.0.1:8705` (on the network only with `PAGES_LISTEN=network` in `station.conf`) and runs the service that was on last, until SIGTERM, SIGINT, SIGHUP (the terminal it was started in closed) or the end of the lifeline, a pipe held by whoever started it. `nohup` does not keep it running: a closed terminal is a clean stop, with the radio returned to receive. `rx` returns the radio last served to receive, once. They exit with:
+
+| Exit | `serve` | `rx` |
+| --- | --- | --- |
+| 0 | a clean stop: the service has ended, and the radio was returned to receive or none was on record | the radio was returned to receive, or none was on record |
+| 1 | a failure. Also a stop that went wrong: **the radio may not be in receive**, or something may still run: also when the record of what ran (`runner.json` in the run folder) cannot be removed. `rx` is then worth another try | it failed, a service still runs, or something may still run |
+| 2 | wrong use | wrong use |
+| 3 | another program has the port; nothing was started | |
+
+Switching TCI or Varanny on opens no serial port when no radio is saved: the service starts and waits for one, and the pages point to the Radio tab. The card looks for a radio then; on a computer another device may be on a port, and opening it can key a radio or restart a board. Only Detect on the Radio tab asks the ports.
+
+`GET /station` tells Link705 from another program on that port: it answers `{"name": "link705", "kind": "deb", "version": "1.5"}`, with the package's own kind and version. The card's pages do not have this address.
 
 ## Targets
 
-- `make test` - run all tests: the shell tests, the pages' tests and the Go tests
-- `make test-web` - only the pages' tests (makes `.venv/` with Flask and pytest the first time)
-- `make test-linux` - the shell tests in a Debian container, where `flock` is real (this Mac has none); needs Docker and is not part of `make test`. It does not pass as a whole yet: older tests assume a Mac or a non-root user. The lock test in it passes.
-- `make build` - cross-build for linux/arm64 into `bin/linux-arm64/`, and build XARA (`scripts/build-xara.sh`, needs Docker) and fetch Varanny (`scripts/fetch-varanny.sh`, needs the network the first time) into the same directory, so the image, the update file and `make card-install` carry them
+- `make test` - run all tests: the shell tests, the pages' tests, the TCI server's, the station's and the Go tests
+- `make test-sh` - only the shell tests, those of the install packages (`packaging/*/*_test.sh`) included
+- `make test-docs` - only the shell tests that read documentation: the card's name in the guides (`scripts/bridge-name_test.sh`), the pictures' metadata (`scripts/image-metadata_test.sh`) and the design of the install packages (`packaging/common/stage_test.sh`; where the design is not in the repository, as in the public one, it is left out and said)
+- `make test-web` - only the pages' tests
+- `make test-tci` - only the TCI server's tests
+- `make test-station` - only the station's tests
+- `make venv` - make `.venv/` with Flask, Waitress and pytest, or complete it when one of them is missing; the three targets above do this first
+- `make test-linux` - the shell tests (`make test-sh`) in the pinned Debian image, where `flock` is real (this Mac has none). They run on a copy of the repository, as an ordinary user. It needs Docker and the network, takes about 15 minutes on an arm64 Mac, and is not part of `make test`
+- `make build` - cross-build for linux/arm64 into `bin/linux-arm64/` with the pinned Go (see "What is pinned"), and build XARA (`scripts/build-xara.sh`) and Varanny (`scripts/build-varanny.sh`) into the same directory and Hamlib (`scripts/build-hamlib.sh`), all three from source in Docker containers, so the image, the update file and `make card-install` carry them (Hamlib goes to `bin/hamlib-arm64/`)
 - `make image` - build the SD card image into `dist/` in Docker (`image/docker-build.sh`)
 - `make sync-public` - copy the public part of the maintainer's working tree to the public repository (`scripts/sync-public.sh`)
 
-Pictures: a photo straight from a phone carries where, when and with what it was taken. Commit only a copy made for the web, resized and without that metadata; the originals stay out of git (`.gitignore` names phone file names, HEIC, HEIF and DNG). `scripts/image-metadata.py FILE...` names what a picture carries (GPS position, camera, lens, serial number, date taken, author); `make test` runs it over every picture git tracks, and `scripts/sync-public.sh` refuses to copy anything while one carries it.
+Pictures: a photo straight from a phone carries where, when and with what it was taken. Commit only a copy made for the web, resized and without that metadata; the originals stay out of git (`.gitignore` names phone file names, HEIC, HEIF and DNG). `scripts/image-metadata.py FILE...` names what a picture carries. `make test` and the workflow run it over every picture git tracks (`scripts/image-metadata_test.sh`), and `scripts/sync-public.sh` copies nothing while a picture carries any of it or could not be checked.
+
+- **It reads** JPEG, PNG, WebP and TIFF, and searches a GIF for the words of an XMP packet.
+- **It refuses these fields:**
+  - in EXIF and in a TIFF's own tags: any GPS tag but the GPS block's version; the make and model of the camera; make, model and serial number of the lens; the serial number and owner of the camera; `DateTime`, `DateTimeOriginal` and `DateTimeDigitized`; `Artist`, `XPAuthor` and `Copyright`; an IPTC block; tags in a SubIFD
+  - in XMP: `GPSLatitude`, `GPSLongitude`, `tiff:Make`, `tiff:Model`, `DateTimeOriginal`, `photoshop:DateCreated`, `xmp:CreateDate`, `dc:creator`, `exifEX:LensModel`, `aux:SerialNumber`
+  - in a JPEG's Photoshop block: an IPTC part that is not empty
+  - in a PNG's text fields: `Author`, `Creation Time`, and a raw metadata profile
+- **It refuses these files whole:** HEIC, HEIF and DNG; formats it cannot read (AVIF, JPEG XL, JPEG 2000, HIF, BMP, PSD and the cameras' raw files); a file that is not what its name says; anything behind the end of a JPEG, PNG or WebP. A picture that is damaged or cut short counts as not checked.
+- **It does not read** EXIF fields that are not named above, such as `HostComputer`, `Software` and `ImageDescription`; a camera's MakerNote; a JPEG's comments and the other parts of its Photoshop block, or that block in a TIFF; XMP in UTF-16, or with a word split between two segments; a PNG's other text fields and its `tIME`; a GIF's comments; SVG, PDF and films; what can be seen in the picture itself.
+
+When a picture is refused, turn it upright first, then export a copy without metadata; the copy loses the camera's note of which side is up too. `jpegtran -copy none in.jpg > out.jpg` for a JPEG, or `cwebp in.jpg -o out.webp` for a WebP. Do not use `sips`: it carries dates and authors over into other fields.
 
 - `make card-install` - set up the card from a stock Raspberry Pi OS Lite system, or bring it up to date; safe to run again, also on a read-only card (`PI ?= pi@link705.local`; a card with this version answers at `<bridge name>.local`, so `make PI=pi@<bridge-name>.local card-install`)
 - `make deploy` - build, install `link705d` and `benchprobe` on the Pi and restart `link705d` if it is running
@@ -160,12 +289,46 @@ qFT8 bridge:
 
 Varanny:
 
-- `make use-varanny` - switch Varanny on as the Main page's switch does (`set-mode varanny`), which stops the other modes and finds the radio
+- `make use-varanny` - switch Varanny on as the Main page's switch does (`set-mode varanny`), which stops the other modes and, when no radio is saved, looks for one
 - `make varanny-logs` - follow Varanny's journal on the Pi
 
-The tests for it are `scripts/build-xara_test.sh`, `fetch-varanny_test.sh`, `varanny-save_test.sh`, `varanny-run_test.sh`, `varanny-launch_test.sh` (modem and rig control) and `varanny-unit_test.sh`, with fake programs on `PATH` as for TCI; none opens a serial port. `make test` runs them.
+The tests for it are `scripts/build-xara_test.sh`, `build-varanny_test.sh`, `varanny-save_test.sh`, `varanny-run_test.sh`, `varanny-launch_test.sh` (modem and rig control) and `varanny-unit_test.sh`, and `install_test.sh` for the builds on the Pi, with fake programs on `PATH` as for TCI; none opens a serial port. `make test` runs them.
 
 See `docs/pi-setup.md` for the Pi, the card's pages, the read-only card, the bench session and the qFT8 bridge.
+
+## What is pinned
+
+Every build uses the exact versions below, kept in this repository. One changes only when a commit changes it, for a reason that the commit gives. What only the install packages use is in "Where each pin is" above.
+
+| What | Where it is pinned | How |
+| --- | --- | --- |
+| Go | `go.mod` (the `toolchain` line), `deploy/go.sha256`, `GOLANG` in `deploy/build-images.conf`, the `go-*` lines of `packaging/common/sources.conf` | exact version everywhere; the archive `install.sh` downloads by SHA-256, the builds' container by digest. The workflow's Go, from `setup-go`, and the one `make build` fetches are pinned by version only here (Go's own checksum database checks the second) |
+| The container images of the builds | `deploy/build-images.conf` | digest |
+| The container image of the Linux programs of the install packages (Ubuntu 22.04) | `UBUNTU` in `deploy/build-images.conf` | digest |
+| What the programs of the install packages are built with and from: Go, Rust, CPython, the Python packages of the AppImage and the Mac package, and for Hamlib on the Mac m4, pkgconf, autoconf, automake and libtool | `packaging/common/sources.conf` | version, address and SHA-256, checked at every use (`packaging/common/fetch-source.sh`). Go, Rust and CPython: the checksum the project publishes; the Python packages: PyPI's. m4, autoconf, automake and libtool: computed from an archive whose GNU signature was good. pkgconf: the checksum GitHub shows for the file in the project's release; the project itself publishes neither a checksum nor a signature |
+| The actions of the workflows | `.github/workflows/build-image.yml`, `.github/workflows/packages.yml` | commit |
+| The stock Raspberry Pi OS image | `image/base-image.conf` | date and SHA-256 |
+| Hamlib | `deploy/hamlib.source` | commit |
+| XARA and its Rust crates | `third_party/xara/SHA256SUMS` | archives in this repository, SHA-256 |
+| Varanny | `deploy/varanny.source` | commit; its Go modules by that commit's `go.sum`; built with the pinned Go |
+| The Digirig Zero driver | `deploy/digirig-zero/sources.conf` | commit and SHA-256 |
+| Link705's Go modules | `go.mod`, `go.sum` | version and checksum |
+| qFT8, Tailscale, TCIBridge (installed by the card or by hand) | `deploy/<name>.version`, `deploy/<name>.sha256` | version and SHA-256 |
+
+**Not pinned:** the packages of Debian and Raspberry Pi OS. These are the C and Rust compilers in the build containers and on the Pi, and the packages the card gets. They are those of the release, Debian 13, on the day of the build, not exact versions. So two builds of one commit on different days can differ. The same holds for the programs built for the install packages. The Ubuntu 22.04 build container is pinned by its digest, but the packages `apt` installs in it (the C compiler, the ALSA headers, and for Hamlib autoconf, automake and libtool) are those of that release on the day of the build. On a Mac, Apple's compiler and SDK are those of whatever Xcode or Command Line Tools the Mac or the workflow's macOS 15 machine has. The tests are not pinned to the last detail either: the workflow runs on GitHub's Ubuntu 24.04 machines with their packages, and takes the newest Python 3.13, pytest, and what Flask needs. None of the Python packages goes on a card.
+
+**To move Go**, change four places in one commit:
+
+1. `go.mod`: the `toolchain` line. (The `go` line is the oldest Go the source builds with. It is not the pin.)
+2. `deploy/go.sha256`: the SHA-256 and name of `<toolchain>.linux-arm64.tar.gz`, from `https://go.dev/dl/?mode=json&include=all`.
+3. `deploy/build-images.conf`: `GOLANG=golang:<version>-trixie@sha256:<digest>`.
+4. `packaging/common/sources.conf`: the lines `go-linux-arm64`, `go-linux-amd64` and `go-darwin-arm64`, each with the version, the address and the SHA-256 from the same list as in step 2.
+
+`scripts/pins_test.sh`, part of `make test`, fails when the four do not name one version. `make build` and `make test` use the `toolchain` version whatever Go is installed: the `go` command downloads it once, checked by Go's checksum database. `install.sh` and `image/docker-build.sh` refuse pins that do not agree. The workflow gives `setup-go` the version from the `toolchain` line, because that action reads only the `go` line itself.
+
+**To move an image**, take the digest of the whole multi-platform image, the `Digest:` line of `docker buildx imagetools inspect debian:trixie`, and put it in `deploy/build-images.conf`. XARA, Hamlib and Varanny are then built again. **To move an action**, put the commit of the new release on every line that names the action, in both workflow files, with the release as the comment: `gh api repos/actions/checkout/git/ref/tags/v4.4.0`. If the answer's type is `tag`, follow it to its commit. **To move Hamlib**, see "Hamlib on the card"; for XARA, `third_party/xara/README.md`; for Varanny, the line on `scripts/build-varanny.sh` under "Layout".
+
+A moved pin that changes what a card gets needs a new `VERSION`, as any such change does.
 
 ## A test image before a public release
 
@@ -177,6 +340,14 @@ The image workflow (`.github/workflows/build-image.yml`) also runs in a private 
 4. Flash the `.img.xz` with Raspberry Pi Imager (Choose OS, Use custom) and try the card.
 5. When it is as wanted, merge, then sync to the public repository (`make sync-public`). In `AC8L/Link705` a pull request to `main` builds an image and its merge makes the release; that image carries no label.
 
+The install packages are not built with it. For those, start the workflow by hand with the input `packages` on. The run then also has these artifacts, kept as long as the image:
+
+- `link705-packages-<TARGET>`: the packages for `linux-arm64` or `linux-amd64`, tested
+- `link705-package-sources-<TARGET>`: the sources they were built from
+- `link705-release-files`: what a release would hold besides the image and the update file, with the `SHA256SUMS` of all of them and the packages' part of the release notes
+
+`gh run download <run id> --name link705-packages-linux-arm64` fetches one of them.
+
 A pull request that changes only documentation builds no test image, in a private repository as in the public one: see "What builds nothing, and what is not released" below.
 
 `image/build-image.sh --build-label LABEL` is the option behind this: 1 to 16 of `A-Z a-z 0-9 . _ -`. A release build does not use it.
@@ -185,26 +356,52 @@ A pull request that changes only documentation builds no test image, in a privat
 
 From 1.3 every card in the field updates itself from `AC8L/Link705`'s release page (design: `docs/2026-12-18-card-update-design.md`, in the maintainer's working tree). Every change to `main` there has to keep that working. These are the rules, for every pull request:
 
-1. **The update file is made for you.** Every merge to public `main` that brings a new `VERSION` runs `.github/workflows/build-image.yml`, which builds the image, the update file `link705-<VERSION>-update.tar.gz` (`scripts/make-update-file.sh` over `scripts/stage-card.sh`'s tree) and `SHA256SUMS`, and publishes all three as the release `v<VERSION>-build.<n>`. A pull request adds nothing for this, and must not remove, rename or move any of it.
-2. **Bump `VERSION` in every pull request to public `main` that changes what a card gets.** A card is offered only a version newer than its own, and a merge that leaves `VERSION` as it was makes no release (below): without the bump the change reaches no card and no image. A pull request that is documentation only, or that changes nothing a card gets, does not bump it. The form is `N[.N[.N[.N]]]`, optionally `-beta<k>` (k 1 to 99, lower case): `1.3-beta3`, `1.3`, `1.3.1`. `make test` checks it. Order: `1.3-beta2 < 1.3-beta3 < 1.3 < 1.3.1`. A version with `beta` becomes a pre-release, which GitHub never makes "Latest".
+1. **The update file is made for you.** Every merge to public `main` that brings a new `VERSION` runs `.github/workflows/build-image.yml`, which builds the image, the update file `link705-<VERSION>-update.tar.gz` (`scripts/make-update-file.sh` over `scripts/stage-card.sh`'s tree) and `SHA256SUMS`, and publishes all three as the release `v<VERSION>-build.<n>`. After them come the install packages: the two debs, the two AppImages and `link705-<VERSION>-package-sources.tar.gz`, the source of their GPL and LGPL parts. `SHA256SUMS` has the card's lines first, then one for each of these. A pull request adds nothing for this, and must not remove, rename or move any of the card's three.
+2. **Bump `VERSION` in every pull request to public `main` that changes what a card gets.** A card is offered only a version newer than its own, and a merge that leaves `VERSION` as it was makes no release (below): without the bump the change reaches no card and no image. A pull request that is documentation only, or that changes nothing a card or a package gets, does not bump it. A merge that changes only a package also needs a new `VERSION`, or no release holds the change; the cards are then offered an update that brings them nothing new. The form is `N[.N[.N[.N]]]`, optionally `-beta<k>` (k 1 to 99, lower case): `1.3-beta3`, `1.3`, `1.3.1`. `make test` checks it. Order: `1.3-beta2 < 1.3-beta3 < 1.3 < 1.3.1`. A version with `beta` becomes a pre-release, which GitHub never makes "Latest".
 3. **The old card installs the new file.** The `update.sh` already on a card downloads the new release and runs the new file's own `scripts/install-card.sh`. So what the cards in the field expect stays fixed: the tag form, the file's name, its line in `SHA256SUMS`, the tar layout (contents at the top level, `scripts/install-card.sh` in it), and `MANIFEST`'s `version`, `commit`, `raspios` and `kernels`. A change to any of them needs a version that understands both, released first.
 4. **`install-card.sh` is the update.** It runs over a working card and must keep everything the owner set: Wi-Fi, qFT8 and its password, Tailscale, `/etc/link705`, the mode. Anything a feature puts on the card must be installed by it, not only by `image/build-image.sh`, or a card that updates never gets it.
 5. **A new stored setting needs a default for a card that updates** (it has no file yet: decide what that means, as the Updates switch reads "off"), **a factory reset step** (factory reset equals a fresh flash), **and a sudo rule** if the pages change it.
 6. **A new Raspberry Pi OS needs a fresh flash.** When the image's base OS changes, `MANIFEST` says so and the cards refuse the update with "this release needs a fresh flash". Say so in the release.
 7. **Before a public merge:** `make test` green, then, where the change touches the card, install it on a bench card (`make card-install`, or `make update-file` and the Update tab) over the previous version and check it comes up with its settings kept.
 
+### The workflow's jobs
+
+`.github/workflows/build-image.yml` has seven:
+
+- **What changed** decides whether there is anything to build (next part).
+- **Tests**: the Go tests, the pages', the TCI server's and the station's.
+- **Shell tests** (`test-sh`): `make test-sh` on Ubuntu 24.04. For a pull request that is documentation only it runs `make test-docs` instead.
+- **Build image** starts when "Tests" and "Shell tests" have both passed.
+- **Packages** starts then too, and calls `.github/workflows/packages.yml`. In `AC8L/Link705` it runs whenever the image is built: for a pull request to `main`, a push to `main` with a new `VERSION`, and a run by hand. In a private repository it runs only when started by hand with the input `packages` on.
+- **Release files** starts when the image and the packages are done, wherever the packages are built. It puts together what the release holds besides the card's files: the packages, their sources, `SHA256SUMS` and the packages' part of the notes (`packaging/release/release-files.sh`), and attaches them as `link705-release-files`. It fails when a package that should be there is missing, or its source. A kind that is "not yet" is not asked for.
+- **Release**: only in `AC8L/Link705`, for a push to `main`, after "Release files". It checks every file against `SHA256SUMS` and publishes them. When a package job failed, there is no release: see "When a package job fails" below.
+
+`packages.yml` has a job each for Linux arm64, Linux amd64 and the Mac. Each builds the programs, then builds and tests each kind of package, and attaches the packages and their sources to the run (`link705-packages-<target>`, `link705-package-sources-<target>`), kept as long as the image. A target or a kind that is "not yet" passes, attaches nothing, and is named in the run's summary. These jobs have not run on GitHub yet (1.5-beta5).
+
 ### What builds nothing, and what is not released
 
 Two cases, decided by the workflow's first job, "What changed". Its "Tests" and "Build image" checks then show as skipped, which the branch protection counts as passed, so the pull request can be merged.
 
-**A pull request that is documentation only** runs no tests and builds no image, in the public repository and in a private one. Documentation is what the workflow's tests do not read and no card gets:
+**A pull request that is documentation only** builds no image and releases nothing, in the public repository and in a private one. Of the tests only those that read documentation run (`make test-docs`, in the job "Shell tests"; Sardar, 2026-12-29). Documentation is what no card gets and no other of the workflow's tests reads:
 
 - `README.md` and `LICENSE` at the top of the repository (and `CLAUDE.md`, where a working tree has one)
 - everything under `docs/` (the guides and the pictures)
 - everything under `3DPrints/` (the enclosures)
 
-`scripts/docs-only.sh` holds the list and `scripts/docs-only_test.sh` tests it. One other file in the pull request, and everything runs as usual. A file that a card gets or the workflow's tests read must never be added to the list: a `README.md` further down (`deploy/` goes on the card whole) is not on it.
+`scripts/docs-only.sh` holds the list and `scripts/docs-only_test.sh` tests it. One other file in the pull request, and everything runs as usual. A file that a card gets, or that any other of the workflow's tests reads, must never be added to the list: a `README.md` further down (`deploy/` goes on the card whole) is not on it. A new test that reads documentation goes into `make test-docs` too.
+
+`LICENSE` is on the list although every package holds that file (`packaging/common/stage.sh` puts it there). So a pull request that changes only `LICENSE` builds no package, and the new text reaches the packages with the next release.
 
 **A merge to `main` that leaves `VERSION` as it was** runs no tests, builds no image and makes no release. A card is offered only a version newer than its own, so there is nothing to release, and the pull request's run has already tested the merged result. So one version is one release: the latest release stays the one the cards update to. This covers documentation, and also a change that no card gets (the workflow, a test, a tool for the maintainer): its pull request is tested and builds a test image, its merge publishes nothing.
 
 When the job cannot tell (git cannot compare, the job fails), everything runs. `scripts/build-workflow_test.sh` runs the deciding step in a made-up repository.
+
+### When a package job fails
+
+The release waits: none goes out with a part missing. Look at the job in the run.
+
+- **A passing fault**, such as a download that failed: "Re-run failed jobs" on the run's page, within a day, because the files of a merge are kept one day. Later, "Re-run all jobs". Both make the same release.
+- **A real fault:** mend it in a new pull request with a new `VERSION`. The version that was not released is skipped.
+- **An urgent fix for the cards** that cannot wait for the package: in `AC8L/Link705`, under Settings, Secrets and variables, Actions, Variables, make `RELEASE_WITHOUT_PACKAGES` with the value `true`, then "Re-run failed jobs", or "Re-run all jobs" when more than a day has passed. The release goes out with what there is, and its notes name only that. **Delete the variable afterwards**, or the next release does not wait either. Packages are never added to a release later: its `SHA256SUMS` is final.
+
+Before a merge, look at "Release files" in the pull request's run: it has done everything but the publishing. If it shows as skipped, a job before it failed, or the change is documentation only. A package job that failed there will hold the release.

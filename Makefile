@@ -26,27 +26,50 @@ CARD_INSTALL_DIR = /var/tmp/link705-install
 # writable). Use it as: ssh $(PI) '$(CARD_RUN) sudo $$r <command>'.
 CARD_RUN = r=/usr/local/lib/link705/card-run; [ -x $$r ] || r=;
 
-.PHONY: test test-sh test-web test-tci test-linux build card-install deploy logs probe bridge-fetch bridge-install \
+.PHONY: test test-sh test-docs venv test-web test-tci test-station test-linux build card-install deploy logs probe bridge-fetch bridge-install \
 	use-bridge use-link705d use-tci use-varanny tci-logs varanny-logs bridge-logs bridge-password bridge-cat image update-file sync-public
 
-test: test-sh test-web test-tci
-	go test ./...
+# The Go programs are built and tested with exactly the Go of go.mod's
+# toolchain line, whatever Go is installed: go fetches that one once if it has
+# to, checked by Go's checksum database.
+PINNED_GO = v=$$(bash scripts/pinned-go.sh) && GOTOOLCHAIN=$$v
 
-# The pages' tests need Flask and pytest, kept in a virtual environment.
-test-web:
-	test -x .venv/bin/pytest || { python3 -m venv .venv && .venv/bin/pip install -q -r web/requirements-dev.txt; }
+test: test-sh test-web test-tci test-station
+	$(PINNED_GO) go test ./...
+
+# The Python tests need Flask, Waitress and pytest, kept in a virtual
+# environment. It is made, or completed, when one of them is missing.
+venv:
+	.venv/bin/python -c 'import flask, waitress, pytest' 2>/dev/null || { python3 -m venv .venv && .venv/bin/pip install -q -r web/requirements-dev.txt; }
+
+test-web: venv
 	.venv/bin/pytest -q web/tests
 
 # The TCI server's tests: the standard library and pytest only.
-test-tci:
-	test -x .venv/bin/pytest || { python3 -m venv .venv && .venv/bin/pip install -q -r web/requirements-dev.txt; }
+test-tci: venv
 	.venv/bin/pytest -q tci/tests
 
+# The station's tests: the program the install packages run.
+test-station: venv
+	.venv/bin/pytest -q station/tests
+
+# The tests that read documentation: the card's name in the guides, the
+# pictures' metadata, and the design of the install packages. test-sh runs them
+# too; the workflow runs them alone for a pull request that is documentation
+# only. A new test that reads documentation goes here too.
+test-docs:
+	bash scripts/bridge-name_test.sh
+	bash scripts/image-metadata_test.sh
+	bash packaging/common/stage_test.sh
+
 test-sh:
+	for t in packaging/*/*_test.sh; do bash $$t || exit 1; done
 	bash scripts/stage-card_test.sh
 	bash scripts/make-update-file_test.sh
 	bash scripts/build-xara_test.sh
-	bash scripts/fetch-varanny_test.sh
+	bash scripts/build-hamlib_test.sh
+	bash scripts/build-varanny_test.sh
+	bash scripts/install_test.sh
 	bash scripts/sync-public_test.sh
 	bash scripts/install-qft8_test.sh
 	bash scripts/qft8-bridge-run_test.sh
@@ -63,9 +86,7 @@ test-sh:
 	bash scripts/set-mode_test.sh
 	bash scripts/tci-run_test.sh
 	bash scripts/tci-unit_test.sh
-	bash scripts/tci-save_test.sh
 	bash scripts/tci-announce_test.sh
-	bash scripts/tci-detect_test.sh
 	bash scripts/tcibridge-audio_test.sh
 	bash scripts/tcibridge-ports_test.sh
 	bash scripts/tcibridge-run_test.sh
@@ -93,6 +114,7 @@ test-sh:
 	bash scripts/under-clean_test.sh
 	bash scripts/bridge-once_test.sh
 	bash scripts/radio-save_test.sh
+	bash scripts/radio_test.sh
 	bash scripts/find-ports_test.sh
 	bash scripts/wifi_test.sh
 	bash scripts/net-choose_test.sh
@@ -102,23 +124,31 @@ test-sh:
 	bash scripts/bridge-name_test.sh
 	bash scripts/ssh-login_test.sh
 	bash scripts/mdns-name_test.sh
+	bash scripts/pins_test.sh
+	bash scripts/pinned-go_test.sh
+	bash scripts/docker-build_test.sh
 	bash scripts/build-image_test.sh
 	bash scripts/build-workflow_test.sh
+	bash scripts/packages-workflow_test.sh
 	bash scripts/docs-only_test.sh
 	bash scripts/image-metadata_test.sh
+	bash scripts/licenses_test.sh
 
-# The shell tests on Linux, in a Debian container, where flock is real (this
-# Mac has none, so card-lock_linux_test.sh skips here). The repository is
-# mounted read-only and copied inside, so nothing is written back. Not part
-# of make test: it needs Docker.
+# The shell tests on Linux, in the Debian image of the builds, where flock is
+# real (this Mac has none, so card-lock_linux_test.sh skips here). The repository is
+# mounted read-only and copied inside, so nothing is written back. The tests run
+# as an ordinary user, since root passes checks that a user fails, and the other
+# way round; --init reaps the processes a test leaves to its parent, or they
+# stay as zombies and pass for running. Not part of make test: it needs Docker.
 test-linux:
-	docker run --rm -v "$(CURDIR)":/src:ro debian:trixie bash -c \
-		'apt-get update -qq && apt-get install -y -qq --no-install-recommends make bash util-linux python3 >/dev/null && cp -a /src /work && cd /work && make test-sh'
+	image=$$(bash scripts/pinned-image.sh DEBIAN) && docker run --rm --init -v "$(CURDIR)":/src:ro "$$image" bash -c \
+		'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends make bash util-linux python3 procps git perl rsync xz-utils >/dev/null && useradd -m tester && cp -a /src /work && chown -R tester: /work && cd /work && runuser -u tester -- make test-sh'
 
 build:
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux-arm64/ ./cmd/...
+	$(PINNED_GO) CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux-arm64/ ./cmd/...
 	bash scripts/build-xara.sh
-	bash scripts/fetch-varanny.sh
+	bash scripts/build-hamlib.sh
+	bash scripts/build-varanny.sh
 
 # Installs everything on the card, or brings it up to date: the programs, the
 # helpers, the web pages, the units, the settings files if missing, and the

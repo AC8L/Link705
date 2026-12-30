@@ -29,7 +29,8 @@
 # CAT port (the QMX+'s -if00) is never a source, whatever the owner chose, and
 # no source of any kind (u-blox, QMX+ second port, chosen) is listed,
 # or handed to gpsd by hotplug, when it is the port a radio is set to
-# (config.json, tci.env, qft8-bridge.env); unreadable settings list none.
+# (config.json, radio.json, qft8-bridge.env); unreadable settings list none, but
+# a damaged radio.json is no radio saved.
 # Tests set LINK705_ROOT (prefix of /etc, /dev, /run) and LINK705_SYS (of /sys);
 # LINK705_SHARE holds the Avahi and dnsmasq files the switches install.
 set -u
@@ -251,8 +252,10 @@ do_timeserver_on() {
 }
 
 # radio_settings: radio_devs = the CAT ports set in config.json (cat_device),
-# tci.env (CAT_DEVICE) and qft8-bridge.env (QFT8_CAT_DEVICE), one word each. Fails when a file that exists cannot
-# be read or parsed.
+# radio.json (the Radio tab's serial_port) and qft8-bridge.env
+# (QFT8_CAT_DEVICE), one word each. Fails when a file that exists cannot be
+# read or parsed; but a damaged radio.json is no radio saved, as it is for the
+# services that serve it.
 radio_devs=""
 radio_settings() {
   local v
@@ -265,12 +268,12 @@ v = d.get("cat_device") if isinstance(d, dict) else None
 print(v if isinstance(v, str) else "")' "$etc/config.json" 2>/dev/null) || return 1
     radio_devs=$v
   fi
-  if [ -e "$etc/tci.env" ] || [ -L "$etc/tci.env" ]; then
-    [ -f "$etc/tci.env" ] && [ -r "$etc/tci.env" ] || return 1
-    v=$(sed -n 's/^CAT_DEVICE=//p' "$etc/tci.env") || return 1
-    v=$(printf '%s\n' "$v" | tail -n 1)
-    radio_devs="$radio_devs $v"
-  fi
+  v=$("$LINK705_LIB/radio-config" get "$etc/radio.json" serial_port 2>/dev/null)
+  case $? in
+    0) radio_devs="$radio_devs $v" ;;
+    1|3) ;;
+    *) return 1 ;;
+  esac
   # The bridge's radio (radio-save writes QFT8_CAT_DEVICE here).
   if [ -e "$etc/qft8-bridge.env" ] || [ -L "$etc/qft8-bridge.env" ]; then
     [ -f "$etc/qft8-bridge.env" ] && [ -r "$etc/qft8-bridge.env" ] || return 1
@@ -302,17 +305,18 @@ chosen_port_check() {
 # radio_conflict <by-id name> <resolved device>: 0 if the port is a radio's
 # (or cannot be shown not to be), with the reason in radio_why. No exit and
 # no message: gps devices asks it at every start and drops such a port
-# silently; gps port refuses with the reason. Fails closed.
+# silently; gps port refuses with the reason. Fails closed, but for a damaged
+# radio.json (radio_settings).
 radio_why=""; radio_state=""
 radio_conflict() {
   local n=$1 t=$2 other ot
   is_qmx_cat "$n" && { radio_why="$n is the QMX+'s CAT port"; return 0; }
   case "$n" in ttySC*) radio_why="$n is a radio's port"; return 0 ;; esac
   case "${t##*/}" in ttySC*) radio_why="$n is a radio's port"; return 0 ;; esac
-  # The radios the card is set to: config.json's cat_device, tci.env's
-  # CAT_DEVICE, qft8-bridge.env's QFT8_CAT_DEVICE. A file that is there but
+  # The radios the card is set to: config.json's cat_device, radio.json's
+  # serial_port, qft8-bridge.env's QFT8_CAT_DEVICE. A file that is there but
   # cannot be read or parsed counts as a conflict: a missing one means no
-  # radio is chosen there.
+  # radio is chosen there, and so does a damaged radio.json.
   if [ -z "$radio_state" ]; then
     if radio_settings; then radio_state=ok; else radio_state=bad; fi
   fi

@@ -1,0 +1,59 @@
+#!/bin/sh
+# After the package's files are removed. A removal keeps the settings and the
+# user; a purge deletes both. Neither keeps the running files.
+set -e
+root=${DPKG_ROOT:-}
+
+reload() {
+  if [ -d "$root/run/systemd/system" ]; then
+    systemctl --system daemon-reload || :
+  fi
+}
+
+# The running files, which the unit keeps when it stops: prerm has stopped it.
+# Where that failed they stay, since a station that still runs returns the radio
+# to receive by the record in them. No answer of systemctl counts as running.
+delete_running_files() {
+  if [ -d "$root/run/systemd/system" ]; then
+    doing=$(systemctl show -p ActiveState --value link705.service) || return 0
+    case "$doing" in inactive|failed) ;; *) return 0 ;; esac
+  fi
+  # Without a slash at the end: of a link, the link alone is removed.
+  rm -rf "$root/run/link705-station" || :
+}
+
+# Only this package's own user. A computer that install.sh has set up since then
+# runs its services as the same user, and keeps it.
+delete_user() {
+  if [ -e "$root/usr/local/share/link705/version" ]; then return 0; fi
+  entry=$(getent passwd link705) || return 0
+  home=$(echo "$entry" | cut -d: -f6)
+  if [ "$home" != /var/lib/link705-station ]; then return 0; fi
+  # userdel, since adduser may be gone by now. It can delete the group too.
+  if ! userdel link705; then
+    echo "link705: the user link705 could not be deleted." >&2
+  elif getent group link705 > /dev/null && ! groupdel link705; then
+    echo "link705: the group link705 could not be deleted." >&2
+  fi
+}
+
+case "${1:-}" in
+  remove)
+    delete_running_files
+    reload
+    ;;
+  purge)
+    # Without a slash at the end: of a link, the link alone is removed.
+    rm -rf "$root/var/lib/link705-station"
+    delete_running_files
+    deb-systemd-helper purge link705.service || :
+    delete_user
+    reload
+    ;;
+  upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+    ;;
+  *)
+    echo "link705: postrm does not know '${1:-}'." >&2
+    exit 1
+    ;;
+esac

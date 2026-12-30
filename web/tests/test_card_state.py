@@ -90,12 +90,30 @@ class Card:
             "username": "SECRET-USER", "password": "SECRET-PASS"}))
         self.lib = tmp / "lib"
         self.lib.mkdir()
+        # The real radio-config: it opens no port and reads only this root.
+        self.script("radio-config", 'exec "%s" -I "%s" "$@"\n'
+                    % (sys.executable, REPO / "deploy/helpers/radio-config.py"))
         self.set_ap("Link-705", "abcdefgh")
 
     def fake(self, name, body):
         p = self.fakes / name
         p.write_text("#!/bin/sh\nD=%s\n%s" % (self.fakes, body))
         p.chmod(0o755)
+
+    def script(self, name, body):
+        """A helper in the card's helper directory (LINK705_LIB)."""
+        write(self.lib / name, "#!/bin/sh\n" + body).chmod(0o755)
+
+    def saved_radio(self, **kw):
+        """radio.json, the TX-500MP on the hat's Radio B unless kw say otherwise,
+        with the hat's sound card there."""
+        cards = self.root / "proc/asound"
+        (cards / "card1").mkdir(parents=True, exist_ok=True)
+        if not (cards / "DigirigZero").is_symlink():
+            (cards / "DigirigZero").symlink_to("card1")
+        radio = dict(SAVED, **kw)
+        write(self.root / "etc/link705/radio.json", json.dumps(radio))
+        return radio
 
     def state(self, name, text):
         (self.fakes / name).write_text(text)
@@ -123,14 +141,15 @@ class Card:
         p = self.fakes / "calls"
         return p.read_text().splitlines() if p.exists() else []
 
-    def run(self, *args, path=None, timeout=60, monotonic=None):
-        r = self.run_raw(*args, path=path, timeout=timeout, monotonic=monotonic)
+    def run(self, *args, path=None, timeout=60, monotonic=None, env=None):
+        r = self.run_raw(*args, path=path, timeout=timeout, monotonic=monotonic, more=env)
         assert r.returncode == 0, r.stderr
         assert r.stderr == ""
         return json.loads(r.stdout)
 
-    def run_raw(self, *args, path=None, timeout=60, monotonic=None):
-        """The run itself (subprocess.CompletedProcess, text), unchecked."""
+    def run_raw(self, *args, path=None, timeout=60, monotonic=None, more=None):
+        """The run itself (subprocess.CompletedProcess, text), unchecked. more:
+        further settings of its environment."""
         env = {
             "PATH": path if path is not None else "%s:/usr/bin:/bin" % self.fakes,
             "LINK705_ROOT": str(self.root),
@@ -140,6 +159,7 @@ class Card:
         }
         if monotonic is not None:
             env["LINK705_MONOTONIC"] = str(monotonic)
+        env.update(more or {})
         return subprocess.run([sys.executable, str(SCRIPT), *args], env=env, capture_output=True,
                               text=True, timeout=timeout)
 
@@ -149,15 +169,18 @@ def card(tmp_path):
     return Card(tmp_path)
 
 
+SAVED = {"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "serial_port": "/dev/ttySC1",
+         "baud_rate": 9600, "ptt_type": "RIG", "audio_device": "DigirigZero"}
 TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network",
        "default_login", "default_login_user", "ssh", "tailscale", "tci", "tcibridge", "varanny", "gps", "timeserver",
-       "update"}
+       "update", "radio_tab", "rig_status"}
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
     "modes": {"bridge", "emulator", "tci", "varanny", "bridge_error", "emulator_error", "tci_error",
               "varanny_error"},
-    "tci": {"model", "cat_device", "cat_baud", "chosen", "pin", "how", "channel", "place",
-            "found", "found_at", "notes"},
+    "tci": {"name", "cat_device", "cat_baud", "chosen", "place"},
+    "radio_tab": {"saved", "ports", "sounds", "problem"},
+    "rig_status": {"text", "word", "name", "service"},
     "varanny": {"call", "modem", "port", "vara_port", "rig_port", "ui_port", "installed", "waiting", "radio"},
     "bridge": {"name", "name_own", "name_set", "has_password", "tx_volume"},
     "qft8": {"installed", "fetch", "fetch_reason", "version", "previous", "tested", "latest",
@@ -280,7 +303,7 @@ def test_ports(card):
     # a device that has no by-id name is listed through by-path
     other = card.port(card.by_path, "platform-xhci-hcd.0-usb-0:1.4:1.0-port0", "ttyUSB2")
     card.config(cat_device=cat)
-    write(card.root / "etc/link705/tci.env", "CAT_DEVICE=/dev/serial/by-id/usb-gone-if00\n")
+    card.saved_radio(serial_port="/dev/serial/by-id/usb-gone-if00")
     ports = card.run()["ports"]
     paths = [p["path"] for p in ports]
     assert len(ports) == 5
@@ -320,11 +343,13 @@ def test_gps_radio_ports_name_every_radio_port_and_its_device(card):
     qmx = card.port(card.by_id, "usb-QMX-if00", "ttyACM2")
     bridge = card.port(card.by_id, "usb-BRIDGE-if00-port0", "ttyUSB3")
     card.config(cat_device=cat)
-    write(card.root / "etc/link705/tci.env", "CAT_DEVICE=%s\n" % qmx)
+    card.saved_radio(serial_port=qmx)
+    write(card.root / "etc/link705/tci.env", "CAT_DEVICE=/dev/old\n")      # before 1.5-beta4
     write(card.root / "etc/link705/qft8-bridge.env", "QFT8_CAT_DEVICE=%s\n" % bridge)
     got = set(card.run()["gps"]["radio_ports"])
     assert {cat, qmx, bridge} <= got
     assert {str(card.dev / d) for d in ("ttyUSB0", "ttyACM2", "ttyUSB3")} <= got
+    assert "/dev/old" not in got
     # with GPS off too: the tab is not there then, but the part keeps one shape
     assert card.run()["gps"]["switch"] is False
 
@@ -910,98 +935,179 @@ def test_tci_mode_and_its_error(card):
     assert card.run()["modes"]["tci"] == "active"
 
 
-TCI_EMPTY = {"model": "", "cat_device": "", "cat_baud": None, "chosen": False, "pin": "",
-             "how": "", "channel": "", "place": "usb", "found": [], "found_at": None, "notes": []}
+TCI_EMPTY = {"name": "", "cat_device": "", "cat_baud": None, "chosen": False, "place": "usb"}
+SERVING = ("TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\nCAT_BAUD=115200\n"
+           "HAMLIB_MODEL=2057\nTCI_DEVICE_NAME=QRP Labs QMX+\nCAT_PTT=RIG\n")
+QMX_SERVED = {"name": "QRP Labs QMX+", "cat_device": "/dev/serial/by-id/usb-QMX", "cat_baud": 115200,
+              "chosen": True, "place": "usb"}
 
 
-def test_tci_settings(card):
-    assert card.run()["tci"] == TCI_EMPTY
-    write(card.root / "etc/link705/tci.env",
-          "# comment\nTCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\n"
-          "CAT_BAUD=115200\nTCI_AUDIO_DEVICE=plughw:CARD=Transceiver,DEV=0\nTCI_PORT=40001\n")
-    assert card.run()["tci"] == dict(TCI_EMPTY, model="qmx", cat_device="/dev/serial/by-id/usb-QMX",
-                                     cat_baud=115200, chosen=True)
-    write(card.root / "etc/link705/tci.env", "TCI_RADIO=\nCAT_DRIVER=\nTCI_PORT=40001\n")
-    assert card.run()["tci"]["chosen"] is False
+@pytest.mark.parametrize("part, serving", [("tci", "run/link705-tci/serving"),
+                                           ("varanny", "run/link705-varanny/serving")])
+def test_the_radio_served_is_the_serving_files_by_its_name(card, part, serving):
+    def served():
+        s = card.run()
+        return s["tci"] if part == "tci" else s["varanny"]["radio"]
+    assert served() == TCI_EMPTY
+    card.saved_radio()
+    # Its port is not there: waited for, not served.
+    assert served() == TCI_EMPTY
+    write(card.root / "dev/ttySC1", "")
+    # Not written yet (just switched on or saved): the saved radio, which is the one to be served.
+    b = {"name": "Lab599 TX-500MP", "cat_device": "/dev/ttySC1", "cat_baud": 9600, "chosen": True,
+         "place": "radio B"}
+    assert served() == b
+    write(card.root / serving, SERVING)
+    assert served() == QMX_SERVED
+    # A model no profile of the card knows is served by its name all the same.
+    write(card.root / serving, SERVING.replace("TCI_RADIO=qmx", "TCI_RADIO=").replace("QRP Labs QMX+", "Icom IC-7300"))
+    assert served() == dict(QMX_SERVED, name="Icom IC-7300")
+    # The record of no radio served, and an empty one, are no radio: not the saved one.
+    for none in ("TCI_RADIO=\nCAT_DRIVER=\nCAT_DEVICE=\nCAT_BAUD=\nTCI_DEVICE_NAME=\n", ""):
+        write(card.root / serving, none)
+        assert served() == TCI_EMPTY
 
 
-def test_tci_prefers_the_serving_file(card):
-    write(card.root / "etc/link705/tci.env",
-          "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\nCAT_BAUD=115200\n"
-          "TCI_PIN=1234\n")
-    write(card.root / "run/link705-tci/serving",
-          "TCI_RADIO=tx500mp\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/ttySC1\nCAT_BAUD=9600\n"
-          "TCI_AUDIO_CHANNEL=right\nTCI_PIN=\nTCI_FOUND_HOW=answered the ID command\n")
-    t = card.run()["tci"]
-    assert t["model"] == "tx500mp" and t["cat_device"] == "/dev/ttySC1" and t["cat_baud"] == 9600
-    assert t["chosen"] is True and t["pin"] == "" and t["channel"] == "right"
-    assert t["how"] == "answered the ID command" and t["place"] == "radio B"
+def test_the_radio_keys_of_an_old_tci_env_are_no_radio(card):
+    write(card.root / "etc/link705/tci.env", SERVING + "TCI_PIN=auto\nTCI_FOUND_HOW=kept\n")
+    s = card.run()
+    # No serving record and no radio.json: no served radio, and no port of a radio anywhere.
+    assert s["tci"] == TCI_EMPTY and s["varanny"]["radio"] == TCI_EMPTY
+    assert s["radio_tab"]["saved"] == {}
+    assert s["ports"] == [] and "/dev/serial/by-id/usb-QMX" not in s["gps"]["radio_ports"]
+
+
+def test_a_saved_radio_that_cannot_be_served_is_not_named_as_served(card):
+    card.saved_radio(audio_device="")
+    s = card.run()
+    assert s["tci"] == TCI_EMPTY and s["radio_tab"]["problem"] == "no sound card is set"
+    assert s["radio_tab"]["saved"]["rig_model"] == 2060
+
+
+def test_a_saved_usb_radio_is_waited_for_unplugged_and_not_served_without_its_sound_card(card):
+    port = "/dev/serial/by-id/usb-QRP_Labs_QMX-if00"
+    card.saved_radio(rig_model=2057, serial_port=port, audio_device="Transceiver")
+    s = card.run()                                  # its port and its sound card are gone
+    assert s["tci"] == TCI_EMPTY and s["varanny"]["radio"] == TCI_EMPTY
+    assert s["radio_tab"]["saved"]["serial_port"] == port and s["radio_tab"]["problem"] == ""
+    write(card.root / port[1:], "")                 # the port alone
+    s = card.run()
+    assert s["tci"] == TCI_EMPTY and s["radio_tab"]["problem"] == "the sound card Transceiver is not there"
 
 
 def test_tci_serving_file_that_is_not_a_plain_small_file_gives_no_radio(card):
-    env = ("TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\nCAT_BAUD=115200\n")
-    write(card.root / "etc/link705/tci.env", env)
+    card.saved_radio()
     serving = card.root / "run/link705-tci/serving"
     serving.parent.mkdir(parents=True, exist_ok=True)
     target = card.root / "target"
-    write(target, "TCI_RADIO=evil\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/evil\nCAT_BAUD=9600\n")
+    write(target, SERVING)
     serving.symlink_to(target)
-    t = card.run()["tci"]
-    assert t["chosen"] is False and t["model"] == "" and t["cat_device"] == ""
+    assert card.run()["tci"] == TCI_EMPTY
     serving.unlink()
     os.mkfifo(serving)
-    t = card.run()["tci"]                      # must not hang
-    assert t["chosen"] is False and t["model"] == ""
+    assert card.run()["tci"] == TCI_EMPTY      # must not hang
     serving.unlink()
-    write(serving, "TCI_RADIO=evil\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/evil\nCAT_BAUD=9600\n"
-          + "#" * 5000)
-    t = card.run()["tci"]
-    assert t["chosen"] is False and t["model"] == ""
-
-
-def test_tci_serving_file_with_no_radio_means_no_radio_not_tci_env(card):
-    write(card.root / "etc/link705/tci.env",
-          "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\nCAT_BAUD=115200\n"
-          "TCI_PIN=qmx@/dev/serial/by-id/usb-QMX\n")
-    write(card.root / "run/link705-tci/serving",
-          "TCI_RADIO=\nCAT_DRIVER=\nCAT_DEVICE=\nCAT_BAUD=\nHAMLIB_MODEL=\nTCI_AUDIO_DEVICE=\n"
-          "TCI_AUDIO_CHANNEL=\nTCI_PIN=qmx@/dev/serial/by-id/usb-QMX\nTCI_FOUND_HOW=\n")
-    t = card.run()["tci"]
-    assert t["chosen"] is False and t["model"] == "" and t["cat_device"] == ""
-    assert t["pin"] == "qmx@/dev/serial/by-id/usb-QMX"
-    write(card.root / "run/link705-tci/serving", "")
-    t = card.run()["tci"]
-    assert t["chosen"] is False and t["model"] == ""
+    write(serving, SERVING + "#" * 5000)
+    assert card.run()["tci"] == TCI_EMPTY
 
 
 def test_tci_place_of_hat_ports(card):
     for dev, place in (("/dev/ttySC0", "radio A"), ("/dev/ttySC1", "radio B"),
                        ("/dev/serial/by-id/usb-X", "usb"), ("", "usb")):
-        write(card.root / "etc/link705/tci.env", "CAT_DRIVER=lab599\nCAT_DEVICE=%s\n" % dev)
+        write(card.root / "run/link705-tci/serving", "CAT_DRIVER=lab599\nCAT_DEVICE=%s\n" % dev)
         assert card.run()["tci"]["place"] == place
 
 
-def test_tci_found_list_is_read_and_checked(card):
-    good = {"port": "/dev/ttySC0", "place": "radio A", "label": "TX-500MP", "profile": "tx500mp",
-            "how": "id", "detail": "x", "baud": 9600, "sound": "hw:1", "channel": "left"}
-    data = {"at": 1766000000, "found": [
-        good, "text", {"port": "/dev/ttyUSB0"}, dict(good, label=5), dict(good, port="/dev/ttySC1")],
-        "notes": ["one", 2, "three"]}
-    write(card.root / "var/lib/link705/tci-found.json", json.dumps(data))
-    t = card.run()["tci"]
-    keep = ("port", "place", "label", "profile", "how", "detail")
-    assert t["found"] == [{k: good[k] for k in keep}, {k: dict(good, port="/dev/ttySC1")[k] for k in keep}]
-    assert t["found_at"] == 1766000000 and t["notes"] == ["one", "three"]
-    write(card.root / "var/lib/link705/tci-found.json", json.dumps({"at": True, "found": {}, "notes": "x"}))
-    t = card.run()["tci"]
-    assert t["found"] == [] and t["found_at"] is None and t["notes"] == []
+# The Radio tab: what radio-config choices prints.
+
+NO_TAB = {"saved": {}, "ports": [], "sounds": [], "problem": ""}
 
 
-def test_tci_found_garbage_is_empty(card):
-    for text in ("not json", "[1]", "null", ""):
-        write(card.root / "var/lib/link705/tci-found.json", text)
-        t = card.run()["tci"]
-        assert t["found"] == [] and t["found_at"] is None and t["notes"] == []
+def test_radio_tab_is_what_radio_config_prints(card):
+    assert card.run()["radio_tab"] == NO_TAB
+    radio = card.saved_radio()
+    for n in (0, 1):
+        write(card.root / ("dev/ttySC%d" % n), "")
+    assert card.run()["radio_tab"] == {
+        "saved": radio, "problem": "",
+        "ports": [{"value": "/dev/ttySC0", "label": "/run/link705-tci/ports/Digirig_Zero-Radio_A"},
+                  {"value": "/dev/ttySC1", "label": "/run/link705-tci/ports/Digirig_Zero-Radio_B"}],
+        "sounds": [{"value": "DigirigZero", "label": "DigirigZero (plughw:DigirigZero,0)"}]}
+    write(card.root / "etc/link705/radio.json", "not json")
+    assert card.run()["radio_tab"]["saved"] == {}
+
+
+# The Radio tab's "Rig Status": the word of the program that holds the radio,
+# or TCIBridge's own words.
+
+NO_RIG = {"text": "", "word": "", "name": "", "service": ""}
+
+
+def test_rig_status_is_empty_while_nothing_serves_a_radio(card):
+    assert card.run()["rig_status"] == NO_RIG
+    # The record of no radio served (TCI is waiting for one) is none either.
+    write(card.root / "run/link705-tci/serving", "TCI_RADIO=\nCAT_DRIVER=\nCAT_DEVICE=\nTCI_DEVICE_NAME=\n")
+    assert card.run()["rig_status"] == NO_RIG
+
+
+@pytest.mark.parametrize("service", ["tci", "varanny"])
+def test_rig_status_is_the_word_beside_the_serving_file(card, service):
+    folder = card.root / ("run/link705-%s" % service)
+    write(folder / "serving", SERVING)
+    served = {"text": "", "word": "", "name": "QRP Labs QMX+", "service": service}
+    # Served, and its program has recorded nothing yet.
+    assert card.run()["rig_status"] == served
+    for word in ("connected", "disconnected"):
+        write(folder / "rig-status", word + "\n")
+        assert card.run()["rig_status"] == dict(served, word=word)
+    # Anything but the two words is no word: another word, a long file, a link.
+    for text in ("ok\n", "connected\ndisconnected\n", "connected " * 20):
+        write(folder / "rig-status", text)
+        assert card.run()["rig_status"] == served
+    (folder / "rig-status").unlink()
+    write(card.tmp / "elsewhere", "connected\n")
+    (folder / "rig-status").symlink_to(card.tmp / "elsewhere")
+    assert card.run()["rig_status"] == served
+
+
+def test_rig_status_names_the_radio_by_printable_characters_only(card):
+    write(card.root / "run/link705-tci/serving", SERVING.replace("QRP Labs QMX+", "A\x1b[31mB" + "c" * 200))
+    name = card.run()["rig_status"]["name"]
+    assert name == ("A[31mB" + "c" * 200)[:100]
+
+
+def test_rig_status_alone_is_printed_without_running_anything(card):
+    write(card.root / "run/link705-tci/serving", SERVING)
+    write(card.root / "run/link705-tci/rig-status", "connected\n")
+    r = card.run_raw("--rig-status", path=str(card.fakes))
+    assert (r.returncode, r.stderr) == (0, "")
+    assert json.loads(r.stdout) == {"rig_status": {"text": "", "word": "connected", "name": "QRP Labs QMX+",
+                                                    "service": "tci"}}
+    assert card.calls() == []
+
+
+def test_radio_tab_skips_the_port_chosen_on_the_gps_tab(card):
+    out = card.tmp / "args"
+    card.script("radio-config", 'printf "%%s|" "$@" > "%s"\necho \'{"saved": {}, "ports": [], "sounds": [], "problem": ""}\'\n' % out)
+    card.run()
+    file = card.root / "etc/link705/radio.json"
+    # The ports are labelled as TCIBridge's page lists them on a card.
+    asked = "choices|%s|--root|%s|--ports-dir|/run/link705-tci/ports|" % (file, card.root)
+    assert out.read_text() == asked
+    write(card.root / "etc/link705/gps.env", "GPS_PORT=/dev/serial/by-id/usb-GPS-if00\n")
+    card.run()
+    assert out.read_text() == asked + "--skip|/dev/serial/by-id/usb-GPS-if00|"
+
+
+@pytest.mark.parametrize("body", ["exit 1\n", "echo not json\n", "echo '[1]'\n", "echo '{\"saved\": []}'\n", None])
+def test_radio_tab_is_empty_when_radio_config_cannot_be_run(card, body):
+    if body is None:
+        (card.lib / "radio-config").unlink()
+    else:
+        card.script("radio-config", body)
+    s = card.run()
+    check_shape(s)
+    assert s["radio_tab"] == NO_TAB
 
 
 def test_varanny_mode_and_its_error(card):
@@ -1031,26 +1137,17 @@ def test_varanny_part_of_a_card_with_no_file(card):
 def test_varanny_part_with_a_call_and_a_radio_in_serving(card):
     varanny_env(card, "# comment\nVARANNY_CALL=AC8L-7\nVARANNY_PORT=9001\nVARA_PORT=9002\n"
                       "VARANNY_RIG_PORT=9003\nXARA_UI_PORT=9004\nOTHER=1\n")
-    write(card.root / "etc/link705/tci.env", "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/x\n")
     write(card.root / "run/link705-varanny/serving",
           "TCI_RADIO=tx500mp\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/ttySC0\nCAT_BAUD=9600\n"
-          "TCI_AUDIO_CHANNEL=left\nTCI_PIN=p\nTCI_FOUND_HOW=named\n")
-    write(card.root / "var/lib/link705/tci-found.json", json.dumps({"at": 5, "found": [], "notes": ["n"]}))
+          "TCI_DEVICE_NAME=Lab599 TX-500MP\n")
     v = card.run()["varanny"]
     assert v["call"] == "AC8L-7" and (v["port"], v["vara_port"], v["rig_port"], v["ui_port"]) == (9001, 9002, 9003, 9004)
-    assert v["radio"] == dict(TCI_EMPTY, model="tx500mp", cat_device="/dev/ttySC0", cat_baud=9600,
-                              chosen=True, pin="p", how="named", channel="left", place="radio A",
-                              found_at=5, notes=["n"])
+    assert v["radio"] == {"name": "Lab599 TX-500MP", "cat_device": "/dev/ttySC0", "cat_baud": 9600,
+                          "chosen": True, "place": "radio A"}
     # Varanny's own serving file wins; TCI's is not looked at.
-    write(card.root / "run/link705-tci/serving", "TCI_RADIO=evil\nCAT_DRIVER=lab599\nCAT_DEVICE=/dev/e\n")
-    assert card.run()["varanny"]["radio"]["model"] == "tx500mp"
-    assert card.run()["tci"]["model"] == "evil"
-
-
-def test_varanny_radio_falls_back_to_tci_env_without_a_serving_file(card):
-    write(card.root / "etc/link705/tci.env", "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/x\n")
-    r = card.run()["varanny"]["radio"]
-    assert r["model"] == "qmx" and r["chosen"] is True
+    write(card.root / "run/link705-tci/serving", SERVING)
+    s = card.run()
+    assert s["varanny"]["radio"]["name"] == "Lab599 TX-500MP" and s["tci"]["name"] == "QRP Labs QMX+"
 
 
 def test_varanny_waiting_is_passed_on_only_when_it_is_a_known_word(card):
@@ -1110,8 +1207,10 @@ def test_models_carry_usb_name_and_hat(card):
     assert ms["y"]["usb_name"] == "" and ms["y"]["hat"] is False
 
 
-def test_the_tci_port_is_listed_while_unplugged(card):
-    write(card.root / "etc/link705/tci.env", "CAT_DRIVER=hamlib\nCAT_DEVICE=%s/usb-QMX-if00\n" % card.by_id)
+def test_the_saved_radios_port_is_listed_while_unplugged(card):
+    card.saved_radio(serial_port="%s/usb-QMX-if00" % card.by_id)
+    # Waiting for it: the serving file names no radio.
+    write(card.root / "run/link705-tci/serving", "CAT_DRIVER=\nCAT_DEVICE=\n")
     ports = card.run()["ports"]
     assert [p["path"] for p in ports] == ["%s/usb-QMX-if00" % card.by_id]
     assert ports[0]["present"] is False
@@ -1247,7 +1346,7 @@ def test_saved_port_present_means_the_path_exists(card):
     card.port(card.by_id, "usb-A-if00-port0", "ttyUSB0")
     (card.dev / "ttyUSB5").touch()
     card.config(cat_device=str(card.dev / "ttyUSB5"))
-    write(card.root / "etc/link705/tci.env", "CAT_DEVICE=%s\n" % (card.dev / "nope"))
+    card.saved_radio(serial_port=str(card.dev / "nope"))
     ports = card.run()["ports"]
     assert [(p["path"].split("/")[-1], p["present"]) for p in ports[1:]] == [
         ("ttyUSB5", True), ("nope", False)]
@@ -2855,8 +2954,9 @@ TB_DROPIN = "etc/systemd/system/link705-tci.service.d/tcibridge.conf"
 
 def tb_install(card, version=TB_V):
     home = card.root / "opt/link705-tcibridge" / version
-    for f in ("tci-bridge", "hamlib/bin/rigctl", "hamlib/bin/rigctld"):
-        write(home / f, "x").chmod(0o755)
+    write(home / "tci-bridge", "x").chmod(0o755)
+    for f in ("rigctl", "rigctld"):                 # the card's own Hamlib
+        write(card.lib / "hamlib" / f, "x").chmod(0o755)
     link = card.root / "opt/link705-tcibridge/current"
     if link.is_symlink():
         link.unlink()
@@ -2868,13 +2968,21 @@ def test_tcibridge_on_a_card_without_it(card):
     assert card.run()["tcibridge"] == TB_EMPTY
 
 
-def test_tcibridge_installed_needs_its_three_programs(card):
+def test_tcibridge_saved_settings_are_nothing_of_it_on_the_card(card):
+    # "tcibridge remove" refuses a card that has only these: the page must not offer it.
+    write(card.root / "etc/link705/tcibridge.json", json.dumps(TB_CONFIG))
+    card.saved_radio()
+    assert card.run()["tcibridge"] == TB_EMPTY
+
+
+def test_tcibridge_installed_needs_its_program_and_the_cards_hamlib(card):
     home = tb_install(card)
     t = card.run()["tcibridge"]
     assert t["installed"] is True and t["version"] == TB_V and t["present"] is True and t["chosen"] is False
-    (home / "hamlib/bin/rigctld").chmod(0o644)
-    assert card.run()["tcibridge"]["installed"] is False
-    (home / "hamlib/bin/rigctld").chmod(0o755)
+    for f in ("rigctl", "rigctld"):
+        (card.lib / "hamlib" / f).chmod(0o644)
+        assert card.run()["tcibridge"]["installed"] is False, f
+        (card.lib / "hamlib" / f).chmod(0o755)
     (home / "tci-bridge").unlink()
     t = card.run()["tcibridge"]
     assert t["installed"] is False and t["present"] is True
@@ -2927,9 +3035,12 @@ TB_CONFIG = {"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "baud_rate": 9600
              "serial_port": "/run/link705-tci/ports/Digirig_Zero-Radio_B"}
 
 
-def test_tcibridge_radio_comes_from_the_running_settings_then_the_saved_ones(card):
+def test_tcibridge_radio_comes_from_its_running_settings_alone(card):
     write(card.root / TB_DROPIN, "[Service]\n")
     write(card.root / "etc/link705/tcibridge.json", json.dumps(TB_CONFIG))
+    t = card.run()["tcibridge"]
+    assert (t["rig"], t["port"]) == ("", "")
+    write(card.root / "run/link705-tci/tcibridge/config.json", json.dumps(TB_CONFIG))
     t = card.run()["tcibridge"]
     assert (t["rig"], t["port"]) == ("Lab599 TX-500MP", "/dev/ttySC1")
     write(card.root / "run/link705-tci/tcibridge/config.json", json.dumps(
@@ -2966,16 +3077,17 @@ def test_tcibridge_settings_are_not_read_through_a_link(card):
 
 
 def test_with_tcibridge_chosen_the_tci_part_names_only_its_port(card):
-    # The card's own choice in tci.env is not what is served; the GPS page
-    # still has to know which port the radio is on.
-    write(card.root / "etc/link705/tci.env",
-          "TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\nCAT_BAUD=115200\nTCI_PIN=auto\n")
-    write(card.root / "etc/link705/tcibridge.json", json.dumps(TB_CONFIG))
-    assert card.run()["tci"]["model"] == "qmx"          # not chosen: the card's own server
+    # The card's own server serves nothing; the GPS page still has to know
+    # which port the radio is on.
+    card.saved_radio(serial_port="/dev/ttySC0")
+    write(card.root / "dev/ttySC0", "")
+    config = write(card.root / "run/link705-tci/tcibridge/config.json", json.dumps(TB_CONFIG))
+    assert card.run()["tci"]["name"] == "Lab599 TX-500MP"          # not chosen: the card's own server
     write(card.root / TB_DROPIN, "[Service]\n")
-    t = card.run()["tci"]
-    assert t == dict(TCI_EMPTY, cat_device="/dev/ttySC1", cat_baud=9600, place="radio B")
-    write(card.root / "etc/link705/tcibridge.json", "{}")
+    s = card.run()
+    assert s["tci"] == dict(TCI_EMPTY, cat_device="/dev/ttySC1", cat_baud=9600, place="radio B")
+    assert {"/dev/ttySC0", "/dev/ttySC1"} <= set(s["gps"]["radio_ports"])
+    config.write_text("{}")
     assert card.run()["tci"] == TCI_EMPTY
 
 
@@ -2995,3 +3107,107 @@ def test_tcibridge_fallback_when_its_part_fails(card):
                          env=env, timeout=60)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout)["tcibridge"] == TB_EMPTY
+
+
+# The Radio tab's "Rig Status" while TCIBridge runs: its own words, asked of
+# its own page on the card.
+
+def tb_running(card):
+    write(card.root / TB_DROPIN, "[Service]\n")
+    write(card.root / "run/link705-tci/tcibridge/config.json", json.dumps(TB_CONFIG))
+
+
+def answering(body, head=b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+              close=True):
+    """A page on a port of this computer that answers one request so: (port,
+    what it was asked, a call that ends it)."""
+    import socket
+    import threading
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    srv.settimeout(20)
+    asked = []
+
+    def serve():
+        try:
+            conn, _ = srv.accept()
+        except OSError:
+            return
+        with conn:
+            conn.settimeout(5)
+            try:
+                asked.append(conn.recv(4096))
+                conn.sendall(head + body)
+                if not close:
+                    conn.recv(1)            # holds the connection until the asker goes
+            except OSError:
+                pass
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+
+    def end():
+        srv.close()
+        t.join(10)
+    return srv.getsockname()[1], asked, end
+
+
+def test_rig_status_is_tcibridges_own_words_while_it_runs(card):
+    tb_running(card)
+    # A word of the card's own server left beside it does not count.
+    write(card.root / "run/link705-tci/rig-status", "connected\n")
+    port, asked, end = answering(b'{"status":"Connected (Lab599 TX-500MP)","config":{}}')
+    try:
+        s = card.run("--rig-status", env={"LINK705_TCIBRIDGE_PORT": str(port)})
+    finally:
+        end()
+    assert s == {"rig_status": {"text": "Connected (Lab599 TX-500MP)", "word": "", "name": "", "service": "tci"}}
+    assert asked[0].startswith(b"GET /api/status HTTP/1.0\r\n")
+
+
+def test_rig_status_reads_an_answer_whose_connection_stays_open(card):
+    tb_running(card)
+    port, _, end = answering(b'{"status":"Disconnected from rig"}', close=False)
+    try:
+        s = card.run("--rig-status", env={"LINK705_TCIBRIDGE_PORT": str(port)})
+    finally:
+        end()
+    assert s["rig_status"]["text"] == "Disconnected from rig"
+
+
+@pytest.mark.parametrize("head,body", [
+    (b"HTTP/1.1 404 Not Found\r\n\r\n", b'{"status":"Connected (X)"}'),
+    (b"HTTP/1.1 200 OK\r\n\r\n", b"not json"),
+    (b"HTTP/1.1 200 OK\r\n\r\n", b'["status"]'),
+    (b"HTTP/1.1 200 OK\r\n\r\n", b'{"status":7}'),
+    (b"HTTP/1.1 200 OK\r\n\r\n", b'{"status":""}'),
+    (b"HTTP/1.1 200 OK\r\n\r\n", b'{"status":"a\\u001bb"}'),
+    (b"HTTP/1.1 200 OK\r\n\r\n", b'{"status":"' + b"x" * 201 + b'"}'),
+    (b"HTTP/1.1 200 OK\r\n\r\n", b'{"status":"ok","more":"' + b"x" * 9000 + b'"}'),
+])
+def test_rig_status_takes_no_other_answer_of_tcibridge(card, head, body):
+    tb_running(card)
+    port, _, end = answering(body, head)
+    try:
+        s = card.run("--rig-status", env={"LINK705_TCIBRIDGE_PORT": str(port)})
+    finally:
+        end()
+    assert s == {"rig_status": {"text": "", "word": "", "name": "", "service": "tci"}}
+
+
+def test_rig_status_without_an_answer_of_tcibridge(card):
+    tb_running(card)
+    import socket
+    with socket.socket() as probe:               # a port nothing listens on
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    s = card.run("--rig-status", env={"LINK705_TCIBRIDGE_PORT": str(port)})
+    assert s == {"rig_status": {"text": "", "word": "", "name": "", "service": "tci"}}
+
+
+def test_tcibridge_chosen_but_not_running_is_not_asked(card):
+    write(card.root / TB_DROPIN, "[Service]\n")
+    write(card.root / "run/link705-varanny/serving", SERVING)
+    write(card.root / "run/link705-varanny/rig-status", "connected\n")
+    assert card.run()["rig_status"] == {"text": "", "word": "connected", "name": "QRP Labs QMX+",
+                                        "service": "varanny"}

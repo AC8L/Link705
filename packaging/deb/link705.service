@@ -1,0 +1,57 @@
+[Unit]
+Description=Link705: the settings pages, and the TCI server or Varanny for one radio
+Documentation=https://github.com/AC8L/Link705
+# Varanny announces itself on the network once, at its start. The TCI server is
+# announced through avahi-daemon, once at each start too.
+Wants=network-online.target
+After=network-online.target avahi-daemon.service
+
+[Service]
+# An ordinary system user. The radio's CAT port and sound device belong to the
+# groups dialout and audio, which it is in. Nothing here runs as root.
+User=link705
+Group=link705
+WorkingDirectory=/usr/lib/link705
+# /var/lib/link705-station: the settings. /run/link705-station: the record of
+# the radio that is served.
+StateDirectory=link705-station
+StateDirectoryMode=0700
+RuntimeDirectory=link705-station
+RuntimeDirectoryMode=0700
+# Kept over a restart and a stop: a radio that could not be returned to receive
+# stays on record there, for the rx after the station has died and for the rx
+# before the next start, also that of a new version. The package's removal
+# deletes it.
+RuntimeDirectoryPreserve=yes
+Environment=PYTHONPATH=/usr/lib/link705/lib/station
+# Each line is in the journal at once.
+Environment=PYTHONUNBUFFERED=1
+# The radio is returned to receive before every start and after every stop, so
+# that it is never left transmitting when the station dies. Both are needed:
+# when every process of the unit is killed at once (systemctl kill -s KILL),
+# the ExecStopPost command can be killed too, and the ExecStartPre of the
+# automatic restart reaches the radio. A failure is ignored (cable out, radio
+# off).
+ExecStartPre=-/usr/bin/python3 -m link705station rx --home /usr/lib/link705 --settings /var/lib/link705-station --run /run/link705-station
+ExecStart=/usr/bin/python3 -m link705station serve --home /usr/lib/link705 --settings /var/lib/link705-station --run /run/link705-station
+ExecStopPost=-/usr/bin/python3 -m link705station rx --home /usr/lib/link705 --settings /var/lib/link705-station --run /run/link705-station
+# A stop sends TERM to the station alone, which stops its runner in order, in
+# at most 42 seconds. When the station itself dies, systemd kills the rest at
+# once, the runner included, so ExecStopPost is what returns the radio to
+# receive.
+KillMode=mixed
+TimeoutStopSec=60
+# Not after exit 2, wrong use, or 3, the pages' port is taken: neither gets
+# better by trying again.
+Restart=on-failure
+RestartSec=2
+RestartPreventExitStatus=2 3
+# The station writes to its two folders and to /tmp only. There is no
+# PrivateDevices: it needs the serial port and the sound device.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

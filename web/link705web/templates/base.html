@@ -17,8 +17,13 @@
 {% if head %}
 {% if tab or tabs %}<nav class="tabs">
   <a href="/"{% if tab == "main" %} class="on" aria-current="page"{% endif %}>Main</a>
+  {% if "wifi" in edition.tabs %}
   <a href="/wifi"{% if tab == "wifi" %} class="on" aria-current="page"{% endif %}>Wi-Fi</a>
+  {% endif %}
+  {% if "sound" in edition.tabs %}
   <a href="/sound"{% if tab == "sound" %} class="on" aria-current="page"{% endif %}>Sound</a>
+  {% endif %}
+  {% if radio_tab_on or tab == "radio" %}<a href="/radio"{% if tab == "radio" %} class="on" aria-current="page"{% endif %}>Radio</a>{% endif %}
   {% if tci_tab or tab == "tci" %}<a href="/tci"{% if tab == "tci" %} class="on" aria-current="page"{% endif %}>TCI</a>{% endif %}
   {% if varanny_tab or tab == "varanny" %}<a href="/varanny"{% if tab == "varanny" %} class="on" aria-current="page"{% endif %}>Varanny</a>{% endif %}
   {% if emulator_ready %}<a href="/initialize"{% if tab == "initialize" %} class="on" aria-current="page"{% endif %}>Initialize</a>{% endif %}

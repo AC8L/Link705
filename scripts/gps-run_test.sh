@@ -12,7 +12,7 @@ ok() { echo "ok - $1"; }
 # A fake gpsd that records its arguments, one per line.
 cat > "$tmp/gpsd" <<EOT
 #!/bin/sh
-for a in "\$@"; do echo "\$a"; done > "$tmp/args"
+for a in "\$@"; do printf '%s\\n' "\$a"; done > "$tmp/args"
 EOT
 # A fake gps whose devices output is set per test.
 cat > "$tmp/gps" <<EOT

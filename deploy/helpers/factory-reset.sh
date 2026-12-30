@@ -42,8 +42,8 @@
 #      half-written <file>.XXXXXX leftovers (overwritten) of
 #      qft8-bridge.env, config.json, bridge-password.env, sound-saved,
 #      wifi-mode, tailscale, radio-check, tci.env, varanny.env and
-#      tcibridge.json removed; the
-#      found radios (/var/lib/link705/tci-found.json) and the TCI server's
+#      radio.json removed; the saved radio
+#      (/etc/link705/radio.json) and the TCI server's
 #      announcement (/etc/avahi/services/link705-tci.service) removed; Varanny's
 #      settings (/etc/link705/varanny.env) replaced by the factory copy (the
 #      callsign goes) and the owner's /etc/link705/xara removed with every
@@ -91,9 +91,9 @@
 #      counted and the reset goes on.
 #  7b. TCIBridge (beta), the second TCI server of the TCI tab (tcibridge
 #      reset, which does the work): the choice (the TCI unit's drop-in), the
-#      program under /opt/link705-tcibridge, the radio saved from its page
-#      (/etc/link705/tcibridge.json) and its download removed, so that TCI is
-#      the card's own server again. A card with nothing of it is fine (exit
+#      program under /opt/link705-tcibridge, its settings file of a release
+#      before 1.5-beta4 (/etc/link705/tcibridge.json) and its download removed, so
+#      that TCI is the card's own server again. A card with nothing of it is fine (exit
 #      0); a failure is counted and the reset goes on.
 #   8. the SSH login of a card made from the image, as the image ships it
 #      (ssh-login reset, which tells the cards apart: a card set up with the
@@ -564,7 +564,7 @@ remove_file "$etc/radio-check" || r=1
 # (Every file of these names is removed or replaced here or later, so an
 # overwritten leftover that is another name of the file itself does no harm.)
 if ! linked_dir "$etc"; then
-  for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env tcibridge.json; do
+  for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env radio.json; do
     for f in "$etc/$n".??????; do
       [ -e "$f" ] || [ -L "$f" ] || continue
       remove_file "$f" wipe || r=1
@@ -573,11 +573,10 @@ if ! linked_dir "$etc"; then
 fi
 factory qft8-bridge.env.example "$settings" 644 root:root || r=1
 factory config.example.json "$config" 640 root:link705 || r=1
-# The TCI server's settings: its radio chosen on the TCI tab goes.
+# The saved radio (the Radio tab's): a fresh card has none.
+remove_file "$etc/radio.json" || r=1
+# The TCI server's settings.
 factory tci.env.example "$etc/tci.env" 644 root:root || r=1
-# The radios tci-detect found are the card's own state; a fresh install has
-# none. (The serving file is in /run, which is memory.)
-remove_file "$LINK705_ROOT/var/lib/link705/tci-found.json" || r=1
 # The TCI server's announcement on the network (tci-announce). Step 1's
 # standby has taken it away already; this is for one that outlived it.
 remove_file "$LINK705_ROOT/etc/avahi/services/link705-tci.service" || r=1
@@ -668,8 +667,8 @@ fi
 step "$r" "GPS and the time server switched off, their files removed" "GPS and the time server were not switched off completely"
 
 # 7b. TCIBridge (beta), the second TCI server of the TCI tab: tcibridge reset
-# removes the choice (the TCI unit's drop-in), the program, the radio saved
-# from its page and its download. The TCI unit is stopped (standby). Its own
+# removes the choice (the TCI unit's drop-in), the program, an old settings
+# file and its download. The TCI unit is stopped (standby). Its own
 # words go to the output; a failure is counted and the reset goes on.
 tb_said=$("$LINK705_LIB/tcibridge" reset 7>&- 8>&- </dev/null 2>&1)
 tb_rc=$?

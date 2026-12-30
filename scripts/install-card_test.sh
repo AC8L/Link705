@@ -4,15 +4,21 @@
 # "make card-install" lays it out on the Pi. Nothing outside $tmp is touched,
 # and no program that changes a running system is called.
 set -u
+# A caller that ignores SIGPIPE (GitHub's runner does) hands that on to every
+# child, and a shell cannot put back a signal that was ignored when it
+# started. The cases below take a reader away and expect what a terminal
+# gives, a writer ended by SIGPIPE, so the script starts again with SIGPIPE as
+# it is by default.
+[ -n "${LINK705_TEST_SIGPIPE-}" ] || LINK705_TEST_SIGPIPE=1 exec perl -e '$SIG{PIPE} = "DEFAULT"; exec @ARGV or die "exec: $!\n"' "$BASH" "$0" ${1+"$@"}
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/.."
-tmp="$(mktemp -d)"
-# Everything below is removed with rm -rf "$tmp": it must be a new directory, never /.
-case "$tmp" in ''|/) echo "FAIL: mktemp -d gave '$tmp'; not running" >&2; exit 1 ;; esac
-[ -d "$tmp" ] || { echo "FAIL: mktemp -d gave '$tmp', which is not a directory; not running" >&2; exit 1; }
-trap 'rm -rf "$tmp"' EXIT
+# A whole path without links: radio-config follows none.
 fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
+tmp="$(mktemp -d)" && [ -d "$tmp" ] && tmp="$(cd "$tmp" && pwd -P)" || fail "there is no temporary folder"
+# Everything below is removed with rm -rf "$tmp": never /.
+case "$tmp" in ''|/) fail "mktemp -d gave '$tmp'; not running" ;; esac
+trap 'rm -rf "$tmp"' EXIT
 
 lib=usr/local/lib/link705
 share=usr/local/share/link705
@@ -29,6 +35,8 @@ printf 'link705d stand-in\n' > "$src/bin/link705d"
 printf 'benchprobe stand-in\n' > "$src/bin/benchprobe"
 printf 'xara stand-in\n' > "$src/bin/xara"
 printf 'varanny stand-in\n' > "$src/bin/varanny"
+mkdir -p "$src/hamlib"
+for f in rigctl rigctld models.txt COPYING COPYING.LIB; do printf '%s stand-in\n' "$f" > "$src/hamlib/$f"; done
 cp -R "$repo/deploy" "$src/deploy"
 cp -R "$repo/web/link705web" "$src/web/link705web"
 mkdir -p "$src/tci" && cp -R "$repo/tci/link705tci" "$src/tci/link705tci" && rm -rf "$src/tci/link705tci/__pycache__"
@@ -111,6 +119,13 @@ want usr/local/bin/benchprobe 755 "$src/bin/benchprobe"
 # Varanny and XARA, the programs of the Varanny mode.
 want usr/local/bin/xara 755 "$src/bin/xara"
 want usr/local/bin/varanny 755 "$src/bin/varanny"
+# Sardar's Hamlib, the model list and its licences.
+want "$lib/hamlib/rigctl" 755 "$src/hamlib/rigctl"
+want "$lib/hamlib/rigctld" 755 "$src/hamlib/rigctld"
+want "$lib/hamlib" 755
+want "$share/hamlib-models.txt" 644 "$src/hamlib/models.txt"
+want "$share/licenses/hamlib-COPYING" 644 "$src/hamlib/COPYING"
+want "$share/licenses/hamlib-COPYING.LIB" 644 "$src/hamlib/COPYING.LIB"
 for f in "$repo"/deploy/helpers/*; do
   b=$(basename "$f")
   case "$b" in
@@ -195,7 +210,7 @@ want "$share/tcibridge.sha256" 644 "$repo/deploy/tcibridge.sha256"
 want "$lib/tcibridge" 755 "$repo/deploy/helpers/tcibridge.sh"
 want "$lib/tcibridge-run" 755 "$repo/deploy/helpers/tcibridge-run.sh"
 want "$lib/tcibridge-ports" 755 "$repo/deploy/helpers/tcibridge-ports.sh"
-want "$lib/tcibridge-config" 755 "$repo/deploy/helpers/tcibridge-config.py"
+want "$lib/radio-config" 755 "$repo/deploy/helpers/radio-config.py"
 want "$lib/tcibridge-unpack" 755 "$repo/deploy/helpers/tcibridge-unpack.py"
 want etc/systemd/system/link705-tcibridge-fetch.service 644 "$repo/deploy/link705-tcibridge-fetch.service"
 want etc/systemd/system/link705-tcibridge-save.service 644 "$repo/deploy/link705-tcibridge-save.service"
@@ -317,11 +332,12 @@ printf '%s\n' "$rules" | grep -q -x "$ts_prefix" && fail "sudo: a line names the
 for v in reset save lock-ssh ssh-filter filter up restore set-name install remove start-remove update; do
   printf '%s\n' "$rules" | grep -q -E "/tailscale $v( |\$)" && fail "sudo: a line names tailscale $v"
 done
-# The other helpers are bare paths (each checks its own arguments), with one
-# exception: Detect again, whose one argument is fixed here (it opens the ports).
-detect_rule='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tci-detect --again'
-[ "$(printf '%s\n' "$rules" | grep -c -x -F "$detect_rule")" = 1 ] || fail "sudo: the tci-detect --again rule is not there exactly once"
-printf '%s\n' "$rules" | grep -F 'tci-detect' | grep -v -x -F "$detect_rule" | grep -q . && fail "sudo: a line names tci-detect in another form"
+# The other helpers are bare paths (each checks its own arguments).
+# The radio helper's two verbs: save with the tab's values, detect with nothing.
+ra_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/radio'
+ra_rules=$(printf '%s\n' "$rules" | grep -E '/radio( |$)')
+ra_want=$(printf '%s\n' "$ra_prefix save *" "$ra_prefix detect")
+[ "$ra_rules" = "$ra_want" ] || fail "sudo: the radio helper's lines are not exactly its two: $ra_rules"
 # The update helper's lines are fixed the same way: check, start, on, off,
 # betas-on and betas-off, no other.
 up_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update'
@@ -335,13 +351,13 @@ tb_rules=$(printf '%s\n' "$rules" | grep -E '/tcibridge( |$)')
 tb_want=$(for v in start-install remove use-link705 use-tcibridge; do echo "$tb_prefix $v"; done)
 [ "$tb_rules" = "$tb_want" ] || fail "sudo: the tcibridge helper's lines are not exactly its four verbs: $tb_rules"
 printf '%s\n' "$rules" | grep -q -E '/tcibridge-(run|ports|config|unpack)' && fail "sudo: a line names one of TCIBridge's inner helpers"
-others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|gps|update|tcibridge)( |$)' | grep -v -x -F "$detect_rule")
-[ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 12 ] || fail "sudo: not twelve other rules: $others"
+others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|gps|update|tcibridge|radio)( |$)')
+[ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 11 ] || fail "sudo: not eleven other rules: $others"
 printf '%s\n' "$others" | grep -v -q -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$' &&
   fail "sudo: a line of another form: $(printf '%s\n' "$others" | grep -v -E '^link705web ALL=\(root\) NOPASSWD: /usr/local/lib/link705/[a-z0-9-]+$')"
 names=$(printf '%s\n' "$others" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
-[ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login tci-save varanny-save wifi " ] || fail "sudo: helpers named: $names"
-for n in $names tailscale tci-detect update tcibridge; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
+[ "$names" = "bridge-name bridge-password card-state factory-reset power qft8-fetch set-mode sound ssh-login varanny-save wifi " ] || fail "sudo: helpers named: $names"
+for n in $names tailscale update tcibridge radio; do [ -x "$root/$lib/$n" ] || fail "sudo: $n is not in the tree"; done
 # The real visudo, if the machine has one (the fake is first on PATH).
 real_visudo=$(PATH=${PATH#"$tmp/bin:"} command -v visudo 2>/dev/null || true)
 if [ -n "$real_visudo" ]; then
@@ -350,7 +366,7 @@ if [ -n "$real_visudo" ]; then
 else
   echo "skip - visudo is not on this machine: the sudoers file was not checked with it"
 fi
-ok "the sudo rule: twelve lines of the one form, tci-detect with exactly --again, the tcibridge helper with exactly four verbs, the update helper with its six verbs, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+ok "the sudo rule: eleven lines of the one form, the radio helper with exactly save * and detect, the tcibridge helper with exactly four verbs, the update helper with its six verbs, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
 
 # --- GPS: the sudo lines (Task 6) ---
 gps_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps'
@@ -460,9 +476,9 @@ for cj in '{"gps_device": ""}' '{"gps_device": 5}' '{}' 'not json {'; do
   [ "$rc" -eq 0 ] || fail "gps_device_migrated_once: '$cj': exit $rc: $(cat "$tmp/err")"
   [ ! -e "$rootm/etc/link705/gps.env" ] || fail "gps_device_migrated_once: '$cj': a gps.env was made"
 done
-# a gps_device that is the radio's own CAT port (cat_device, tci.env, the bridge's) is not carried over
+# a gps_device that is the radio's own CAT port (cat_device, radio.json, the bridge's) is not carried over
 for radio_in in 'config.json|{"cat_device": "/dev/serial/by-id/usb-cp-if00", "gps_device": "/dev/serial/by-id/usb-cp-if00"}' \
-  'tci.env|CAT_DEVICE=/dev/serial/by-id/usb-cp-if00' 'qft8-bridge.env|QFT8_CAT_DEVICE=/dev/serial/by-id/usb-cp-if00'; do
+  'radio.json|{"serial_port": "/dev/serial/by-id/usb-cp-if00"}' 'qft8-bridge.env|QFT8_CAT_DEVICE=/dev/serial/by-id/usb-cp-if00'; do
   rootm="$tmp/rootm4"; fresh "$rootm"; mkdir -p "$rootm/etc/link705" "$rootm/dev/serial/by-id"
   : > "$rootm/dev/ttyUSB0"; ln -s ../../ttyUSB0 "$rootm/dev/serial/by-id/usb-cp-if00"
   printf '{"gps_device": "/dev/serial/by-id/usb-cp-if00"}\n' > "$rootm/etc/link705/config.json"
@@ -544,12 +560,12 @@ echo 'an earlier release wrote this' > "$tbd/tcibridge.conf"; chmod 600 "$tbd/tc
 echo 'his program' > "$tb/opt/link705-tcibridge/1.0.6-link705.1/tci-bridge"; chmod 755 "$tb/opt/link705-tcibridge/1.0.6-link705.1/tci-bridge"
 ln -s 1.0.6-link705.1 "$tb/opt/link705-tcibridge/current"
 printf '{\n  "rig_model": 2060\n}\n' > "$tb/etc/link705/tcibridge.json"
-kept_before=$(listing "$tb/opt/link705-tcibridge"; shasum -a 256 < "$tb/etc/link705/tcibridge.json")
+kept_before=$(listing "$tb/opt/link705-tcibridge")
 install "$tb"
 [ "$rc" -eq 0 ] || fail "tcibridge: second run: exit $rc: $(cat "$tmp/err")"
 cmp -s "$repo/deploy/link705-tci-tcibridge.conf" "$tbd/tcibridge.conf" || fail "tcibridge: a drop-in in place was not replaced by this release's: $(cat "$tbd/tcibridge.conf")"
 [ "$(mode "$tbd/tcibridge.conf")" = 644 ] || fail "tcibridge: the drop-in has mode $(mode "$tbd/tcibridge.conf")"
-[ "$(listing "$tb/opt/link705-tcibridge"; shasum -a 256 < "$tb/etc/link705/tcibridge.json")" = "$kept_before" ] || fail "tcibridge: the program or its saved settings changed"
+[ "$(listing "$tb/opt/link705-tcibridge")" = "$kept_before" ] || fail "tcibridge: the program changed"
 [ "$(readlink "$tb/opt/link705-tcibridge/current")" = 1.0.6-link705.1 ] || fail "tcibridge: current no longer names the version"
 before=$(listing "$tb")
 install "$tb"
@@ -558,7 +574,7 @@ install "$tb"
 rm -f "$tbd/tcibridge.conf"; echo elsewhere > "$tmp/elsewhere.conf"; ln -s "$tmp/elsewhere.conf" "$tbd/tcibridge.conf"
 install "$tb"
 [ -L "$tbd/tcibridge.conf" ] && [ "$(cat "$tmp/elsewhere.conf")" = elsewhere ] || fail "tcibridge: a drop-in that is a link was replaced or written through"
-ok "TCIBridge chosen: the drop-in in place becomes this release's (644), the program, its current link and its saved settings are untouched, a third run changes nothing; a drop-in that is a link is left alone"
+ok "TCIBridge chosen: the drop-in in place becomes this release's (644), the program and its current link are untouched, a third run changes nothing; a drop-in that is a link is left alone"
 
 # --- a second run ---
 listing "$root" > "$tmp/list.1"
@@ -773,6 +789,31 @@ recipe_ci=$(awk '$1 == "card-install:" { on = 1; next } on && /^\t/ { print; nex
 case "$recipe_ci" in *'scripts/stage-card.sh'*) ;; *) fail "card-install does not stage (VERSION included) with stage-card.sh";; esac
 ok "a missing VERSION stops the installer before anything is installed; card-install stages it with stage-card.sh"
 
+# --- Hamlib: its five files come together or not at all ---
+for f in rigctl rigctld models.txt COPYING COPYING.LIB; do
+  mv "$src/hamlib/$f" "$tmp/$f.away"
+  rooth="$tmp/rooth-$f"; fresh "$rooth"
+  install "$rooth"
+  mv "$tmp/$f.away" "$src/hamlib/$f"
+  [ "$rc" -eq 1 ] || fail "no hamlib/$f: exit $rc, not 1"
+  grep -q "hamlib/$f is missing" "$tmp/err" || fail "no hamlib/$f: the file is not named: $(cat "$tmp/err")"
+  [ -n "$(ls -A "$rooth/usr" 2>/dev/null)" ] && fail "no hamlib/$f: files were installed all the same: $(ls -R "$rooth/usr")"
+done
+ok "a stage with only some of Hamlib's five files is refused (exit 1), naming a missing one, before anything is written"
+
+mv "$src/hamlib" "$tmp/hamlib.away"
+rooth="$tmp/rooth"; fresh "$rooth"
+mkdir -p "$rooth/$lib/hamlib"; printf 'rigctld of an earlier install\n' > "$rooth/$lib/hamlib/rigctld"
+install "$rooth"
+mv "$tmp/hamlib.away" "$src/hamlib"
+[ "$rc" -eq 0 ] || fail "no hamlib/: exit $rc: $(cat "$tmp/err")"
+grep -q -x "Hamlib's programs are not in this install: the TCI Server and Varanny serve only the TX-500MP on a card that does not have them already." "$tmp/out" ||
+  fail "no hamlib/: not said: $(cat "$tmp/out")"
+[ "$(cat "$rooth/$lib/hamlib/rigctld")" = 'rigctld of an earlier install' ] || fail "no hamlib/: the card's rigctld was changed"
+[ ! -e "$rooth/$share/hamlib-models.txt" ] || fail "no hamlib/: a model list was made"
+[ -e "$rooth/usr/local/bin/link705d" ] && [ -e "$rooth/$share/version" ] || fail "no hamlib/: the rest was not installed"
+ok "a stage without hamlib/ installs everything else, says so in one line, and leaves the card's Hamlib as it was"
+
 # --- Varanny: its two programs come together or not at all; the settings are made once and kept ---
 # One of the two without the other is refused, naming the missing one.
 for prog in xara varanny; do
@@ -786,32 +827,33 @@ for prog in xara varanny; do
 done
 ok "a stage with only one of bin/xara and bin/varanny is refused (exit 1), naming the missing one, before anything is written"
 
-# A stage made the way install.sh makes it: the Go programs only, staged by
-# stage-card.sh, no xara and no varanny. Everything else installs, one line
+# A stage put together without Varanny's programs: the Go programs only, staged
+# by stage-card.sh, no xara and no varanny. Everything else installs, one line
 # says so, and the programs already on the card are left as they are.
 mkdir -p "$tmp/gobin"
 for p in link705d benchprobe capdump; do printf '%s stand-in\n' "$p" > "$tmp/gobin/$p"; done
 bash "$repo/scripts/stage-card.sh" "$repo" "$tmp/stage-go" "$tmp/gobin" >/dev/null || fail "setup: stage-card.sh failed"
-[ ! -e "$tmp/stage-go/bin/xara" ] && [ ! -e "$tmp/stage-go/bin/varanny" ] || fail "setup: the install.sh stage has xara or varanny"
+[ ! -e "$tmp/stage-go/bin/xara" ] && [ ! -e "$tmp/stage-go/bin/varanny" ] || fail "setup: the stage without them has xara or varanny"
 rootn="$tmp/rootn"; fresh "$rootn"
 mkdir -p "$rootn/usr/local/bin"
 printf 'xara of an earlier install\n' > "$rootn/usr/local/bin/xara"; chmod 755 "$rootn/usr/local/bin/xara"
 bash "$tmp/stage-go/scripts/install-card.sh" --files-only --root "$rootn" >"$tmp/out" 2>"$tmp/err"; rc=$?
-[ "$rc" -eq 0 ] || fail "install.sh stage: exit $rc: $(cat "$tmp/err")"
+[ "$rc" -eq 0 ] || fail "a stage without Varanny: exit $rc: $(cat "$tmp/err")"
 [ "$(grep -c "Varanny's programs" "$tmp/out" "$tmp/err" | awk -F: '{ n += $2 } END { print n }')" -eq 1 ] ||
-  fail "install.sh stage: not said in one line: $(cat "$tmp/out" "$tmp/err")"
+  fail "a stage without Varanny: not said in one line: $(cat "$tmp/out" "$tmp/err")"
 grep -q "Varanny's programs (varanny and xara) are not in this install: Varanny stays off on a card that does not have them already" "$tmp/out" ||
-  fail "install.sh stage: the line: $(grep "Varanny" "$tmp/out")"
-[ "$(cat "$rootn/usr/local/bin/xara")" = 'xara of an earlier install' ] || fail "install.sh stage: the xara on the card was changed"
-[ ! -e "$rootn/usr/local/bin/varanny" ] || fail "install.sh stage: a varanny was made"
+  fail "a stage without Varanny: the line: $(grep "Varanny" "$tmp/out")"
+[ "$(cat "$rootn/usr/local/bin/xara")" = 'xara of an earlier install' ] || fail "a stage without Varanny: the xara on the card was changed"
+[ ! -e "$rootn/usr/local/bin/varanny" ] || fail "a stage without Varanny: a varanny was made"
 for f in usr/local/bin/link705d "$lib/varanny-run" "$lib/varanny-precheck" etc/systemd/system/link705-varanny.service etc/link705/varanny.env \
   "$share/varanny.env.example" "$share/varanny-asound.conf" "$share/licenses/xara-LICENSE" "$share/licenses/varanny-LICENSE" "$share/version"; do
-  [ -e "$rootn/$f" ] || fail "install.sh stage: $f is missing"
+  [ -e "$rootn/$f" ] || fail "a stage without Varanny: $f is missing"
 done
-ok "a stage made as install.sh makes it (no xara, no varanny) installs the rest, says so in one line, and leaves the xara on the card as it was"
+ok "a stage without Varanny's programs (no xara, no varanny) installs the rest, says so in one line, and leaves the xara on the card as it was"
 rootb="$tmp/rootb"; fresh "$rootb"; install "$rootb"
 [ "$rc" -eq 0 ] || fail "both programs: exit $rc"
 grep -q "Varanny's programs" "$tmp/out" && fail "both programs: the line was said: $(cat "$tmp/out")"
+grep -q "Hamlib's programs" "$tmp/out" && fail "both programs: Hamlib's line was said: $(cat "$tmp/out")"
 ok "with both programs in the stage nothing is said about them"
 
 # A card that updates from 1.3.2 has no varanny.env: it is made from the
@@ -822,13 +864,13 @@ rm -f "$rootu/etc/link705/varanny.env" "$rootu/usr/local/bin/xara" "$rootu/usr/l
 rm -rf "$rootu/$share/licenses" "$rootu/$share/varanny-asound.conf"
 mkdir -p "$rootu/etc/systemd/system/multi-user.target.wants"
 ln -s /etc/systemd/system/link705-tci.service "$rootu/etc/systemd/system/multi-user.target.wants/link705-tci.service"
-printf 'TCI_RADIO=qmx\n' >> "$rootu/etc/link705/tci.env"
+printf 'TCI_MAX_TX_SECONDS=60\n' >> "$rootu/etc/link705/tci.env"
 install "$rootu"; [ "$rc" -eq 0 ] || fail "varanny update: exit $rc: $(cat "$tmp/err")"
 cmp -s "$rootu/etc/link705/varanny.env" "$repo/deploy/varanny.env.example" || fail "varanny update: varanny.env is not the example"
 [ "$(mode "$rootu/etc/link705/varanny.env")" = 644 ] || fail "varanny update: varanny.env mode"
 grep -q 'made .*varanny.env from the example' "$tmp/out" || fail "varanny update: not said: $(cat "$tmp/out")"
 [ -L "$rootu/etc/systemd/system/multi-user.target.wants/link705-tci.service" ] || fail "varanny update: the mode link was lost"
-grep -q '^TCI_RADIO=qmx$' "$rootu/etc/link705/tci.env" || fail "varanny update: tci.env was changed"
+grep -q '^TCI_MAX_TX_SECONDS=60$' "$rootu/etc/link705/tci.env" || fail "varanny update: tci.env was changed"
 for f in usr/local/bin/xara usr/local/bin/varanny etc/systemd/system/link705-varanny.service "$share/licenses/xara-LICENSE" "$share/varanny-asound.conf"; do
   [ -e "$rootu/$f" ] || fail "varanny update: $f is missing"
 done
@@ -1053,7 +1095,8 @@ for p in dnsmasq-base curl avahi-daemon nftables gpsd chrony pps-tools; do
   grep -q -x "dpkg-query -W -f=\${Status} $p" "$tmp/calls" || fail "system: $p is not in the package list: $(grep '^dpkg-query' "$tmp/calls")"
   grep '^apt-get install' "$tmp/calls" | grep -q " $p\( \|$\)" || fail "system: $p not installed: $(grep '^apt-get' "$tmp/calls")"
 done
-ok "the pages, the network choice and the update's resume at boot are enabled, the update itself and the qFT8 download are not (and is disabled if an earlier install enabled it), no download is started, no mode is touched, link705web has no supplementary groups, the pages are compiled; dnsmasq-base, curl, avahi-daemon, nftables, gpsd, chrony and pps-tools are installed"
+grep -E '^(dpkg-query|apt-get) ' "$tmp/calls" | grep -q libhamlib && fail "system: Debian's Hamlib is still in the package list: $(grep -E '^(dpkg-query|apt-get) ' "$tmp/calls")"
+ok "the pages, the network choice and the update's resume at boot are enabled, the update itself and the qFT8 download are not (and is disabled if an earlier install enabled it), no download is started, no mode is touched, link705web has no supplementary groups, the pages are compiled; dnsmasq-base, curl, avahi-daemon, nftables, gpsd, chrony and pps-tools are installed, and libhamlib-utils is not"
 
 # A card where the disable fails (an older systemd, a unit it does not know): never fatal.
 fresh_sys
@@ -1274,6 +1317,97 @@ full
 grep -q 'could NOT be made read-only' "$tmp/err" || fail "close fails: not said loudly: $(cat "$tmp/err")"
 ok "a final close that fails is said loudly and makes the exit non-zero"
 
+# The end when nobody reads the output any more (an SSH session that dropped, a
+# "| tee" that was stopped): stdout and stderr are one pipe, and its reader
+# ends in the middle of the run. Whatever the end then cannot write, and
+# whichever of its steps fails, the hold is given back, the card is closed and
+# the scratch directory is gone.
+mkdir "$tmp/plain"; cp "$tmp/bin/"* "$tmp/plain/"
+# hook <program>: the fake, which first ends the reader and then does what
+# $tmp/then says, when its arguments hold the text in $tmp/when.
+hook() {
+  { cat <<EOT
+#!/bin/sh
+case "\$*" in *"\$(cat "$tmp/when")"*)
+  if [ ! -e "$tmp/reader-gone" ]; then
+    : > "$tmp/reader-gone"; r=\$(cat "$tmp/reader"); kill -s KILL "\$r"
+    while kill -0 "\$r" 2>/dev/null; do /bin/sleep 0.05; done
+    . "$tmp/then"
+  fi ;;
+esac
+EOT
+  cat; tail -n +2 "$tmp/plain/$1"; } > "$tmp/bin/$1"
+}
+hook visudo < /dev/null
+# The boot partition: read-only when the run begins; closing it fails when
+# $tmp/boot-ro-fails exists.
+hook mount <<EOT
+case "\$*" in *"$tmp/bootfs")
+  echo "mount \$*" >> "$tmp/calls"
+  case "\$*" in *remount,ro*) [ ! -e "$tmp/boot-ro-fails" ] || { echo "mount: busy" >&2; exit 32; } ;; esac
+  exit 0 ;;
+esac
+EOT
+fake findmnt 'case "$*" in *bootfs) echo ro ;; *) cat '"$tmp"'/opts ;; esac'
+# The installer's scratch directory in a place of the case's own; its removal
+# says that it failed when $tmp/rm-fails exists.
+printf '#!/bin/sh\n[ "$*" = -d ] && [ -n "${SCRATCH:-}" ] && set -- -d "$SCRATCH/XXXXXX"\nexec "%s" "$@"\n' "$(command -v mktemp)" > "$tmp/bin/mktemp"
+printf '#!/bin/sh\n"%s" "$@" || exit\ncase "$*" in "-rf ${SCRATCH:-none}/"??????) [ ! -e "%s/rm-fails" ] || { echo "rm: failed" >&2; exit 1; } ;; esac\n' \
+  "$(command -v rm)" "$tmp" > "$tmp/bin/rm"
+chmod 755 "$tmp/bin/"*
+# LINK705_ROOT leaves the boot partition alone: a copy of the installer that
+# differs in the one line that says where it is mounted.
+sed "s|^boot_mount=''; .*|boot_mount='$tmp/bootfs'|" "$src/scripts/install-card.sh" > "$src/scripts/with-boot.sh"
+[ "$(diff "$src/scripts/install-card.sh" "$src/scripts/with-boot.sh" | grep -c '^>')" = 1 ] || fail "setup: the line that names the boot partition was not found"
+
+# gone <when> <then> [ignored]: a run whose reader ends at the first visudo or
+# mount that holds <when>; <then> is done next. "ignored": PIPE is ignored from
+# the start, as systemd does for a unit; a write then fails, and kills nothing.
+gone() {
+  printf '%s\n' "$1" > "$tmp/when"; printf '%s\n' "$2" > "$tmp/then"; rm -f "$tmp/reader-gone"
+  SCRATCH=$(mktemp -d "$tmp/scratch.XXXXXX")
+  mkdir -p "$sys/boot/firmware"; printf '[all]\n' > "$sys/boot/firmware/config.txt"
+  (
+    exec 2> /dev/null # bash's own word that the reader was killed
+    [ "${3-}" != ignored ] || trap '' PIPE
+    export SCRATCH LINK705_INSTALL_TEST=1 LINK705_ROOT="$sys" LINK705_RUN="$tmp/run"
+    bash "$src/scripts/with-boot.sh" 2>&1 | sh -c 'echo $$ > "$0/reader"; exec cat > "$0/out"' "$tmp"
+    exit "${PIPESTATUS[0]}"
+  ); rc=$?
+  [ -e "$tmp/reader-gone" ] || fail "setup: the reader never went ($1): exit $rc: $(cat "$tmp/out")"
+}
+# ended <what> <exit> [tried]: that exit, the hold given back, the card closed
+# (tried: its close tried), the scratch directory gone.
+ended() {
+  [ "$(cat "$tmp/run/card.users")" = 0 ] || fail "$1: the hold on the card was not given back (exit $rc)"
+  [ "$(grep '^mount' "$tmp/calls" | tail -n 1)" = 'mount -o remount,ro /' ] || fail "$1: the card was not closed last: $(calls)"
+  [ "${3-}" = tried ] || [ "$(cat "$tmp/opts")" = ro,noatime ] || fail "$1: the card was left writable"
+  [ -z "$(ls -A "$SCRATCH")" ] || fail "$1: the scratch directory is left"
+  [ "$rc" -eq "$2" ] || fail "$1: exit $rc, not $2"
+}
+term='kill -s TERM "$PPID"'
+# At visudo the boot partition has been closed again. The signal of the boot
+# partition's case comes while it is being opened.
+for pipe in kills ignored; do
+  fresh_sys; gone -cf "$term" "$pipe"
+  ended "reader gone, PIPE $pipe, TERM during the install" 143
+  fresh_sys; : > "$tmp/visudo-refuses"; gone -cf : "$pipe"
+  [ "$pipe" = kills ] && want_rc=141 || want_rc=1
+  ended "reader gone, PIPE $pipe, the installer's own failure" "$want_rc"
+  fresh_sys; : > "$tmp/boot-ro-fails"; gone "remount,rw $tmp/bootfs" "$term" "$pipe"
+  grep -q -x "mount -o remount,ro $tmp/bootfs" "$tmp/calls" || fail "setup: the boot partition was not closed: $(calls)"
+  ended "reader gone, PIPE $pipe, the boot partition cannot be closed" 143
+  rm -f "$tmp/boot-ro-fails"
+  fresh_sys; : > "$tmp/ro-fails"; gone -cf "$term" "$pipe"
+  ended "reader gone, PIPE $pipe, the card cannot be closed" 143 tried
+  fresh_sys; : > "$tmp/rm-fails"; gone -cf "$term" "$pipe"
+  ended "reader gone, PIPE $pipe, removing the scratch directory fails" 143
+  rm -f "$tmp/rm-fails"
+done
+ok "with nobody reading the output, a run that is stopped or fails gives its hold back, closes the card and removes its scratch directory, also when a step of the end fails"
+cp "$tmp/plain/mount" "$tmp/plain/visudo" "$tmp/plain/findmnt" "$tmp/bin/"
+rm -f "$tmp/bin/mktemp" "$tmp/bin/rm" "$src/scripts/with-boot.sh"; hash -r
+
 # LINK705_ROOT without --root is a test's; anywhere else it is refused.
 : > "$tmp/calls"; mkdir -p "$tmp/root5"
 LINK705_ROOT="$tmp/root5" LINK705_RUN="$tmp/run5" bash "$src/scripts/install-card.sh" >/dev/null 2>"$tmp/err"; rc=$?
@@ -1389,3 +1523,169 @@ full
 grep -q "switch was set" "$tmp/out" && fail "wifi mode, set to ap: said it was set"
 ok "a card whose switch is set keeps its setting, also Access Point while it is on a saved network"
 rm -f "$tmp/wlan0"
+
+# ===== The saved radio: a card that updates keeps the radio it serves =====
+# radio-config follows no link on the way to a file, so these roots are named
+# by their physical path (macOS's temporary directory is behind a link).
+ptmp=$(cd "$tmp" && pwd -P)
+# A stage of its own, without the two helpers that have no source any more.
+rsrc="$ptmp/radio-src"; cp -R "$src" "$rsrc"
+rm -f "$rsrc/deploy/helpers/tci-save.sh" "$rsrc/deploy/helpers/tci-detect.sh"
+qmx_port=/dev/serial/by-id/usb-QRP_Labs_QMX_Transceiver-if00
+tb_dropin=etc/systemd/system/link705-tci.service.d/tcibridge.conf
+wants=etc/systemd/system/multi-user.target.wants
+server_lines='# Settings for link705-tci.service, with a word of the owner.
+#   TCI_RADIO         the profile'"'"'s name (qmx, tx500mp)
+
+# The server'"'"'s own settings
+TCI_PORT=50001
+TCI_MAX_TX_SECONDS=60
+TCI_TX_BUFFER_MS=200
+RIGCTLD_PORT=4600'
+# radio_keys tx500mp|qmx|none: the radio's lines as a release before 1.5-beta4 wrote them.
+radio_keys() {
+  case "$1" in
+    tx500mp) printf '%s\n' TCI_RADIO=tx500mp CAT_DRIVER=lab599 CAT_DEVICE=/dev/ttySC1 CAT_BAUD=9600 HAMLIB_MODEL= HAMLIB_DIGU= HAMLIB_DIGL= \
+      TCI_AUDIO_DEVICE=plughw:CARD=DigirigZero,DEV=0 TCI_AUDIO_CHANNEL=right 'TCI_DEVICE_NAME=Lab599 TX-500MP' TCI_PIN=tx500mp@/dev/ttySC1 'TCI_FOUND_HOW=answered the ID command' ;;
+    qmx) printf '%s\n' TCI_RADIO=qmx CAT_DRIVER=hamlib "CAT_DEVICE=$qmx_port" CAT_BAUD=115200 HAMLIB_MODEL=2057 HAMLIB_DIGU=PKTLSB HAMLIB_DIGL=none \
+      TCI_AUDIO_DEVICE=plughw:CARD=Transceiver,DEV=0 TCI_AUDIO_CHANNEL=mono 'TCI_DEVICE_NAME=QRP Labs QMX+' TCI_PIN= 'TCI_FOUND_HOW=usb name' ;;
+    none) printf '%s\n' TCI_RADIO= CAT_DRIVER= CAT_DEVICE= CAT_BAUD= HAMLIB_MODEL= HAMLIB_DIGU= HAMLIB_DIGL= TCI_AUDIO_DEVICE= TCI_AUDIO_CHANNEL= \
+      TCI_DEVICE_NAME= TCI_PIN= TCI_FOUND_HOW= ;;
+  esac
+}
+# radio_json <model> <name> <port> <baud> <ptt> <sound>: the file wanted.
+radio_json() {
+  printf '{\n  "rig_model": %s,\n  "rig_name": "%s",\n  "serial_port": "%s",\n  "baud_rate": %s,\n  "ptt_type": "%s",\n  "audio_device": "%s"\n}\n' "$@"
+}
+want_tx500mp=$(radio_json 2060 "Lab599 TX-500MP" /dev/ttySC1 9600 RIG DigirigZero)
+want_qmx=$(radio_json 2057 "QRP Labs QMX+" "$qmx_port" 115200 RIG Transceiver)
+want_bridge=$(radio_json 2028 "Kenwood TS-480" /dev/ttySC0 38400 RTS DigirigZero)
+# old_radio <radio_keys word>: $sys is a card of an earlier release, with
+# these keys, a found list and the three helpers that are gone in this one.
+old_radio() {
+  fresh_sys
+  mkdir -p "$sys/etc/link705" "$sys/var/lib/link705" "$sys/$lib" "$sys/$wants"
+  { printf '%s\n' "$server_lines" | sed -n 1,2p; radio_keys "$1"; printf '%s\n' "$server_lines" | sed 1,2d; } > "$sys/etc/link705/tci.env"
+  echo '{"found": []}' > "$sys/var/lib/link705/tci-found.json"
+  for n in tci-save tci-detect tcibridge-config; do echo old > "$sys/$lib/$n"; done
+}
+# old_tcibridge: TCIBridge's file, with his name for Radio A; and its choice.
+old_tcibridge() {
+  mkdir -p "$sys/${tb_dropin%/*}"; echo old > "$sys/$tb_dropin"
+  printf '{"rig_model": 2028, "rig_name": "Kenwood TS-480", "serial_port": "/run/link705-tci/ports/Digirig_Zero-Radio_A", "baud_rate": 38400, "ptt_type": "RTS", "audio_device": "Digirig Zero (plughw:DigirigZero,0)", "rigctld_port": 4532}\n' > "$sys/etc/link705/tcibridge.json"
+}
+mode_link() { ln -s "/etc/systemd/system/$1.service" "$sys/$wants/$1.service"; }
+# migrated <case> <wanted radio.json, or empty for none>: what every case ends with.
+migrated() {
+  local rj="$sys/etc/link705/radio.json" n
+  [ "$rc" -eq 0 ] || fail "radio, $1: exit $rc: $(cat "$tmp/err")"
+  if [ -n "$2" ]; then
+    [ "$(cat "$rj" 2>/dev/null)" = "$2" ] || fail "radio, $1: radio.json is: $(cat "$rj" 2>&1)"
+    [ "$(mode "$rj")" = 644 ] || fail "radio, $1: radio.json has mode $(mode "$rj")"
+  else
+    [ ! -e "$rj" ] || fail "radio, $1: a radio.json was made: $(cat "$rj")"
+  fi
+  [ "$(cat "$sys/etc/link705/tci.env")" = "$server_lines" ] || fail "radio, $1: tci.env is: $(cat "$sys/etc/link705/tci.env")"
+  [ "$(mode "$sys/etc/link705/tci.env")" = 644 ] || fail "radio, $1: tci.env has mode $(mode "$sys/etc/link705/tci.env")"
+  for n in etc/link705/tcibridge.json var/lib/link705/tci-found.json "$lib/tci-save" "$lib/tci-detect" "$lib/tcibridge-config"; do
+    [ ! -e "$sys/$n" ] && [ ! -L "$sys/$n" ] || fail "radio, $1: $n is left"
+  done
+  n=$(ls "$sys/etc/link705" | grep -E '\.(json|env)\.' || true)
+  [ -z "$n" ] || fail "radio, $1: a temporary file is left: $n"
+}
+sys="$ptmp/radio-root"; src_was=$src; src=$rsrc
+
+old_radio tx500mp; full
+migrated "TX-500MP in tci.env" "$want_tx500mp"
+grep -q -x "made $sys/etc/link705/radio.json, the card's saved radio, from tci.env" "$tmp/out" || fail "radio: not said: $(cat "$tmp/out")"
+before=$(listing "$sys/etc/link705"); full
+[ "$rc" -eq 0 ] && [ "$(listing "$sys/etc/link705")" = "$before" ] || fail "radio: a second run changed the settings"
+ok "radio: tci.env's TX-500MP on Radio B becomes radio.json, the radio's keys, the found list and the three old helpers go; a second run changes nothing"
+
+old_radio qmx; full
+migrated "QMX+ in tci.env" "$want_qmx"
+ok "radio: tci.env's QMX+ becomes radio.json"
+
+for m in link705-tci link705-varanny; do
+  old_radio none; mode_link "$m"; mkdir -p "$sys/run/$m"; radio_keys qmx > "$sys/run/$m/serving"; full
+  migrated "record of $m" "$want_qmx"
+done
+old_radio none; mkdir -p "$sys/run/link705-tci"; radio_keys qmx > "$tmp/elsewhere.serving"; ln -s "$tmp/elsewhere.serving" "$sys/run/link705-tci/serving"; full
+migrated "record that is a link" ""
+ok "radio: with tci.env's keys empty, the radio of the serving record (TCI's, Varanny's) is taken; a record that is a link is not read"
+
+old_radio tx500mp; old_tcibridge; mode_link link705-tci; full
+migrated "TCIBridge serves" "$want_bridge"
+ok "radio: TCI on with TCIBridge chosen: taken from tcibridge.json, its port name become the device"
+
+# The Update tab: update has put the card in standby before the installer
+# runs; its marker names the mode it switches on again afterwards.
+old_radio tx500mp; old_tcibridge; printf 'version=1.6\nsha256=ab\nmode=tci\ntag=v1.6\n' > "$sys/var/lib/link705/update-pending"; full
+migrated "TCIBridge, update under way" "$want_bridge"
+old_radio tx500mp; old_tcibridge; printf 'version=1.6\nsha256=ab\nmode=varanny\ntag=v1.6\n' > "$sys/var/lib/link705/update-pending"; full
+migrated "Varanny, update under way" "$want_tx500mp"
+ok "radio: during an update, in standby, the mode is the one the update's marker names"
+
+old_radio tx500mp; old_tcibridge; mode_link link705-varanny; full
+migrated "Varanny serves" "$want_tx500mp"
+ok "radio: Varanny on, TCIBridge chosen: taken from tci.env"
+
+old_radio none; old_tcibridge; full
+migrated "tcibridge.json only" "$want_bridge"
+ok "radio: no mode on, none in tci.env: taken from tcibridge.json"
+
+old_radio none; full
+migrated "none" ""
+for text in 'not json {' '{"rig_model": 2060}' '{"rigctld_port": 4532}'; do
+  old_radio none; old_tcibridge; mode_link link705-tci; printf '%s\n' "$text" > "$sys/etc/link705/tcibridge.json"; full
+  migrated "tcibridge.json is $text" ""
+  old_radio tx500mp; old_tcibridge; mode_link link705-tci; printf '%s\n' "$text" > "$sys/etc/link705/tcibridge.json"; full
+  migrated "tci.env, tcibridge.json is $text" "$want_tx500mp"
+done
+ok "radio: nothing names a radio: no radio.json; a tcibridge.json that is not acceptable or names no whole radio is passed over for tci.env"
+
+# An earlier run cut short after radio.json was written: the file is kept, the
+# old settings still go.
+old_radio qmx; old_tcibridge; mode_link link705-tci
+printf '{"rig_model": 2060,   "baud_rate": 9600}' > "$sys/etc/link705/radio.json"; chmod 644 "$sys/etc/link705/radio.json"
+full
+migrated "radio.json there" '{"rig_model": 2060,   "baud_rate": 9600}'
+ok "radio: a radio.json that is there is kept byte for byte, whatever the old settings say"
+
+# radio.json cannot be written (an mv that fails for it): the run fails and
+# every old setting is still there; the next run finds the radio.
+old_radio tx500mp; old_tcibridge
+before=$(cat "$sys/etc/link705/tci.env")
+printf '#!/bin/sh\ncase "$*" in *etc/link705/radio.json) exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$tmp/bin/mv"; chmod 755 "$tmp/bin/mv"
+full
+rm -f "$tmp/bin/mv"; hash -r
+[ "$rc" -ne 0 ] || fail "radio, not written: exit 0"
+[ ! -e "$sys/etc/link705/radio.json" ] && [ "$(cat "$sys/etc/link705/tci.env")" = "$before" ] && [ -f "$sys/etc/link705/tcibridge.json" ] ||
+  fail "radio, not written: the old settings did not stay"
+full
+migrated "after a run that failed" "$want_tx500mp"
+ok "radio: when radio.json cannot be written the run fails, the old settings stay, and the next run finds the radio"
+
+# Files only: no mode and no record is asked, tci.env before tcibridge.json.
+old_radio tx500mp; old_tcibridge; mode_link link705-tci; install "$sys"
+migrated "files only, both" "$want_tx500mp"
+old_radio none; old_tcibridge; mkdir -p "$sys/run/link705-tci"; radio_keys qmx > "$sys/run/link705-tci/serving"; install "$sys"
+migrated "files only, tcibridge.json" "$want_bridge"
+fresh_sys; full --no-live
+[ "$rc" -eq 0 ] || fail "radio, --no-live: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$sys/etc/link705/radio.json" ] || fail "radio, --no-live: the image has a radio.json"
+cmp -s "$sys/etc/link705/tci.env" "$rsrc/deploy/tci.env.example" || fail "radio, --no-live: tci.env is not the example"
+ok "radio: with --files-only tci.env comes before tcibridge.json whatever is switched on; --no-live on an empty root makes no radio.json"
+
+# The radio is saved before the old GPS port is looked at: the radio's own
+# port is not carried over as the GPS's.
+old_radio tx500mp
+mkdir -p "$sys/dev/serial/by-id"; : > "$sys/dev/ttyUSB0"; ln -s ../../ttyUSB0 "$sys/dev/serial/by-id/usb-cp-if00"
+sed 's|^CAT_DEVICE=.*|CAT_DEVICE=/dev/serial/by-id/usb-cp-if00|' "$sys/etc/link705/tci.env" > "$tmp/tci.env.cp"; cp "$tmp/tci.env.cp" "$sys/etc/link705/tci.env"
+printf '{"gps_device": "/dev/serial/by-id/usb-cp-if00"}\n' > "$sys/etc/link705/config.json"
+install "$sys"
+migrated "GPS on the radio's port" "$(radio_json 2060 "Lab599 TX-500MP" /dev/serial/by-id/usb-cp-if00 9600 RIG DigirigZero)"
+[ ! -e "$sys/etc/link705/gps.env" ] || fail "radio, GPS: the radio's port was carried over: $(cat "$sys/etc/link705/gps.env")"
+grep -q 'was not carried over' "$tmp/out" || fail "radio, GPS: nothing said: $(cat "$tmp/out")"
+ok "radio: an old GPS setting that names the radio's port: the radio is saved, the port is not made the GPS's"
+src=$src_was

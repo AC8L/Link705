@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # varanny-cat run: the rig control's command, run by Varanny (on a client's
 # "start", before the modem) with the environment varanny-run gave Varanny:
-# the radio's keys of /etc/link705/tci.env as found and the settings of
+# the saved radio's keys (radio-config env) and the settings of
 # /etc/link705/varanny.env. XARA keys the radio through it, and RadioMail
 # tunes it, on port VARANNY_RIG_PORT (4532).
 #
@@ -17,6 +17,10 @@
 # The program runs as a child. TERM, INT or HUP is passed on to it as TERM
 # and it is waited for. Once it has ended, for any reason, the radio is
 # returned to receive once (varanny-run rx; a failure is said, not fatal).
+# The rig control says in the file $TCI_RIG_STATUS (varanny-run names it)
+# whether the radio answers. That file is removed before the rig control is
+# started and once it has ended or when none is started; with no name nothing
+# is done.
 # Exit: 143, 130 or 129 after TERM, INT or HUP; else the program's own exit.
 # Without the word run: 2.
 #
@@ -29,6 +33,11 @@ pydir=${TCI_PYDIR:-/usr/local/lib/link705/tci}
 lib=${LINK705_LIB:-/usr/local/lib/link705}
 
 [ "${1:-} $#" = "run 1" ] || { echo "usage: varanny-cat run" >&2; exit 2; }
+
+# drop_rig_status: no rig control runs, so nobody knows whether the radio answers.
+drop_rig_status() { [ -z "${TCI_RIG_STATUS:-}" ] || rm -f "$TCI_RIG_STATUS" 2>/dev/null; }
+trap drop_rig_status EXIT
+drop_rig_status
 
 child="" stopping=""
 on_signal() {
@@ -60,6 +69,9 @@ while :; do
   kill -0 "$child" 2>/dev/null || break
 done
 
+# From here on the file is another rig control's, if one is started meanwhile.
+drop_rig_status
+trap - EXIT
 "$lib/varanny-run" rx || echo "varanny-cat: the radio could not be returned to receive (exit $?)" >&2
 [ -n "$stopping" ] && exit "$stopping"
 exit "$rc"

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Link705
+Comment=Use your radio from programs on your network
+Exec=link705
+Icon=link705
+Terminal=false
+Categories=AudioVideo;Audio;HamRadio;
+Actions=stop;
+StartupNotify=false
+
+[Desktop Action stop]
+Name=Stop Link705
+Exec=link705 stop

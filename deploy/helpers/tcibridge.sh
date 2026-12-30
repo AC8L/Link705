@@ -25,7 +25,7 @@
 #   use-tcibridge  the TCI unit starts TCIBridge from now on: the drop-in
 #                  link705-tci.service.d/tcibridge.conf is written from the
 #                  copy shipped with the card. Exit 2 when the program is not
-#                  installed.
+#                  installed, 1 when the card's Hamlib is missing.
 #   use-link705    the TCI unit starts the card's own server again: the
 #                  drop-in is removed.
 #                  Both: with TCI on (its unit enabled), the unit is stopped
@@ -37,19 +37,23 @@
 #                  off only the drop-in and the reload. Nothing when it is so
 #                  already.
 #   remove         takes TCIBridge off the card: as use-link705, then the
-#                  program, its saved settings and the staging are removed.
-#                  Prints "removed". Exit 2 when nothing of it is on the card,
-#                  1 during an install.
-#   save           keeps the settings saved on TCIBridge's own page on the
-#                  card: /run/link705-tci/tcibridge/config.json, read as
-#                  untrusted input (tcibridge-config check), is written to
-#                  /etc/link705/tcibridge.json when it differs. Nothing when
-#                  the file has gone or TCIBridge is not the choice. Started
+#                  program and the staging are removed. The saved radio is
+#                  the card's and stays. Prints "removed". Exit 2 when
+#                  nothing of it is on the card, 1 during an install.
+#   save           makes the radio set on TCIBridge's own page the card's
+#                  saved radio: /run/link705-tci/tcibridge/config.json, read
+#                  as untrusted input (radio-config from-tcibridge), is
+#                  written to /etc/link705/radio.json when it differs. Nothing
+#                  when it names no radio (a start with none saved), when the
+#                  file has gone or TCIBridge is not the choice. Waits for
+#                  the radio lock and reads under it. Started
 #                  by link705-tcibridge-save.path; not for the pages.
 #   reset          the factory reset's part: the choice, the program, the
-#                  saved settings, the staging and the status removed. Takes
-#                  no lock (the factory reset holds them, with the TCI unit
-#                  stopped and disabled). Not for the pages.
+#                  staging and the status removed, and the settings file of
+#                  a release before 1.5-beta4 (tcibridge.json). The saved radio is
+#                  the factory reset's own step. Takes no lock (the factory
+#                  reset holds them, with the TCI unit stopped and disabled).
+#                  Not for the pages.
 #
 # A version is his, 1 to 4 groups of digits, with the card's build number:
 # 1.0.6-link705.1. Anything else is not a version and is never put into an
@@ -73,7 +77,8 @@ current="$troot/current"
 dropdir="$LINK705_ROOT/etc/systemd/system/link705-tci.service.d"
 dropin="$dropdir/tcibridge.conf"
 dropsrc="$pins/link705-tci-tcibridge.conf"
-saved="$LINK705_ROOT/etc/link705/tcibridge.json"
+saved="$LINK705_ROOT/etc/link705/radio.json"
+old_saved="$LINK705_ROOT/etc/link705/tcibridge.json"
 running="${TCIBRIDGE_RUN:-/run/link705-tci}/tcibridge/config.json"
 staging="$LINK705_ROOT/var/lib/link705/staging-tcibridge"
 wants="$LINK705_ROOT/etc/systemd/system/multi-user.target.wants/link705-tci.service"
@@ -110,7 +115,7 @@ put_line() {
 }
 set_status() { put_line "$status" "$1"; }
 
-# has_program: the three programs under current, as tcibridge-run checks them.
+# has_program: the program under current and the card's Hamlib, as tcibridge-run checks them.
 has_program() { TCIBRIDGE_HOME="$current" "$LINK705_LIB/tcibridge-run" check 2>/dev/null; }
 chosen() { [ -f "$dropin" ] && [ ! -L "$dropin" ]; }
 # unpublished: the checksum this card's software names for the pinned version
@@ -182,14 +187,22 @@ fi
 
 if [ "$action" = save ]; then
   chosen || exit 0
-  text=$("$LINK705_LIB/tcibridge-config" check "$running"); rc=$?
+  own_lock 30 || busy
+  radio_lock 120; case $? in
+    0) ;;
+    1) echo "tcibridge: another radio action was still running after 120 seconds" >&2; exit 1 ;;
+    *) echo "tcibridge: the radio lock could not be set up" >&2; exit 1 ;;
+  esac
+  # Read under both locks: what was saved or chosen meanwhile counts.
+  chosen || exit 0
+  text=$("$LINK705_LIB/radio-config" from-tcibridge "$running"); rc=$?
   case "$rc" in
     0) ;;
     3) exit 0 ;;
     *) echo "tcibridge: TCIBridge's settings were not kept on the card" >&2; exit 1 ;;
   esac
+  [ "$text" != "{}" ] || exit 0
   if [ -f "$saved" ] && [ ! -L "$saved" ] && [ "$text" = "$(cat "$saved" 2>/dev/null)" ]; then exit 0; fi
-  own_lock 30 || busy
   trap card_close EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -210,7 +223,7 @@ if [ "$action" = reset ]; then
   rc=0
   remove_dropin || { echo "tcibridge: could not remove $dropin" >&2; rc=1; }
   remove_program || { echo "tcibridge: could not remove $troot" >&2; rc=1; }
-  for f in "$saved" "$saved".??????; do
+  for f in "$old_saved" "$old_saved".??????; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     rm -f -- "$f" || { echo "tcibridge: could not remove $f" >&2; rc=1; }
   done
@@ -227,14 +240,20 @@ fi
 
 if [ "$action" = use-tcibridge ] || [ "$action" = use-link705 ] || [ "$action" = remove ]; then
   if [ "$action" = use-tcibridge ]; then
-    has_program || { echo "tcibridge: TCIBridge is not installed: install it first" >&2; exit 2; }
+    if ! has_program; then
+      # The program there: it is the card's Hamlib that is not.
+      if [ -f "$current/tci-bridge" ] && [ -x "$current/tci-bridge" ]; then
+        echo "tcibridge: the card's Hamlib is missing: run the installer" >&2; exit 1
+      fi
+      echo "tcibridge: TCIBridge is not installed: install it first" >&2; exit 2
+    fi
     [ -f "$dropsrc" ] || { echo "tcibridge: $dropsrc is missing: run the installer" >&2; exit 1; }
     if chosen && cmp -s "$dropin" "$dropsrc"; then exit 0; fi
   fi
   if [ "$action" = use-link705 ] && [ ! -e "$dropin" ] && [ ! -L "$dropin" ]; then exit 0; fi
   if [ "$action" = remove ]; then
     present=no
-    { [ -e "$troot" ] || [ -L "$troot" ] || [ -e "$dropin" ] || [ -L "$dropin" ] || [ -e "$saved" ] || [ -L "$saved" ]; } && present=yes
+    { [ -e "$troot" ] || [ -L "$troot" ] || [ -e "$dropin" ] || [ -L "$dropin" ]; } && present=yes
     [ "$present" = yes ] || { echo "tcibridge: TCIBridge is not installed" >&2; exit 2; }
     if mode_running "$unit"; then echo "tcibridge: an install is in progress; try again when it is done" >&2; exit 1; fi
   fi
@@ -268,7 +287,6 @@ if [ "$action" = use-tcibridge ] || [ "$action" = use-link705 ] || [ "$action" =
   fi
   if [ "$action" = remove ] && [ "$rc" -eq 0 ]; then
     remove_program || { echo "tcibridge: could not remove $troot" >&2; rc=1; }
-    rm -f -- "$saved" || rc=1
     empty_staging
     rm -f "$status" "$size_file"
     sync
@@ -386,8 +404,10 @@ run_child curl -fsSL --proto =https --proto-redir =https --retry 3 --retry-all-e
 set_status checking
 why=$(run_child "$LINK705_LIB/tcibridge-unpack" "$archive" "$sum" "$top" "$troot/$version.new" 2>&1 >/dev/null) \
   || die "$name was refused: ${why:-it could not be checked}"
+{ [ -f "$troot/$version.new/tci-bridge" ] && [ -x "$troot/$version.new/tci-bridge" ]; } \
+  || die "$name was refused: it does not hold TCIBridge"
 TCIBRIDGE_HOME="$troot/$version.new" "$LINK705_LIB/tcibridge-run" check 2>/dev/null \
-  || die "$name was refused: it does not hold TCIBridge and its Hamlib"
+  || die "the card's Hamlib is missing: run the installer"
 chmod -R a+rX "$troot/$version.new" || die "the new version's files could not be made readable"
 sync
 

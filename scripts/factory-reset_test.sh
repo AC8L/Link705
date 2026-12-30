@@ -244,7 +244,8 @@ dirty() {
   echo off > "$root/etc/link705/update-betas"
   echo "QFT8_BRIDGE_PASSWORD=my-own-pass-1" > "$root/etc/link705/bridge-password.env"
   echo answered > "$root/etc/link705/radio-check"
-  echo '{"found": [{"port": "/dev/serial/by-id/usb-QMX", "profile": "qmx"}]}' > "$root/var/lib/link705/tci-found.json"
+  printf '{\n  "rig_model": 2057,\n  "baud_rate": 115200\n}\n' > "$root/etc/link705/radio.json"
+  echo '{"rig_model": 2' > "$root/etc/link705/radio.json.AbCdEf"
   printf 'QFT8_TX_VOLUME=10\nQFT8_CAT_DEVICE=/dev/serial/by-id/usb-x\n' >> "$root/etc/link705/qft8-bridge.env"
   echo '{"cat_device": "/dev/serial/by-id/usb-x"}' > "$root/etc/link705/config.json"; chmod 600 "$root/etc/link705/config.json"
   printf 'TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\n' >> "$root/etc/link705/tci.env"
@@ -393,14 +394,14 @@ missing=$(LC_ALL=C comm -23 "$tmp/fresh-reset" "$tmp/after" | tr '\n' '|')
 ok "a used card after the reset is, file by file (contents, modes, links), the card a fresh install makes on the same system, but for the new machine id and cloud-init's files of the first boot (their directories kept); qFT8's home is the skeleton's files again and /opt/qft8 is gone; the wired netplan file, the keys, and everything beside the places emptied are kept"
 
 links_wiped reset
-for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env tcibridge.json; do
+for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env radio.json; do
   ls "$root/etc/link705" | grep -q -E "^$(printf '%s' "$n" | sed 's/\./\\./g')\.[A-Za-z0-9]{6}\$" && fail "reset: a leftover of $n is left: $(ls "$root/etc/link705")"
 done
 ok "every file that held a secret (the bridge passwords and their leftover, every file of qFT8's own directory at any depth, the saved networks with their ~ copy and leftover, the netplan files with wifis:, Imager's seed, every file of cloud-init's first boot) was overwritten in place before it was removed: a second name made beforehand holds only zeros"
 
 cmp -s "$root/etc/link705/qft8-bridge.env" "$repo/deploy/qft8-bridge.env.example" || fail "reset: the settings are not the shipped example"
 cmp -s "$root/etc/link705/config.json" "$repo/deploy/config.example.json" || fail "reset: config.json is not the shipped example"
-[ -e "$root/var/lib/link705/tci-found.json" ] && fail "reset: the found radios (tci-found.json) are left"
+for f in radio.json radio.json.AbCdEf; do [ ! -e "$root/etc/link705/$f" ] || fail "reset: the saved radio is left: $f"; done
 [ -e "$root/var/lib/link705/keep" ] || fail "reset: the other files of /var/lib/link705 were not kept"
 cmp -s "$root/etc/link705/tci.env" "$repo/deploy/tci.env.example" || fail "reset: the TCI settings are not the shipped example"
 cmp -s "$root/etc/link705/varanny.env" "$repo/deploy/varanny.env.example" || fail "reset: the Varanny settings are not the shipped example"

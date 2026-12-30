@@ -80,6 +80,30 @@ modem $hat TCI_AUDIO_CHANNEL=right || fail "modem, right: exit $?"
 [ "$(log)" = "xara $base --capture link705_radio_b --playback link705_radio_b $tail_args ALSA=$asound|" ] || fail "modem, right: $(log)"
 ok "modem: XARA's exact command line; a USB radio's own sound card, the hat's Radio A and Radio B through the card's ALSA file"
 
+# What a card has: none of LINK705_SHARE and XARA_AUDIO set. The command line
+# and ALSA_CONFIG_PATH in full.
+card_line="xara --call AC8L --hf 2300 --audio alsa --capture link705_radio_a --playback link705_radio_a --radio --ptt rigctld:127.0.0.1:$rp --addr 0.0.0.0 --port 8300 --kiss-port off --ui-addr 0.0.0.0 --ui-port 8085 ALSA=/usr/share/alsa/alsa.conf:/usr/local/share/link705/varanny-asound.conf|"
+modem $hat TCI_AUDIO_CHANNEL=left || fail "modem, the card's line: exit $?: $(cat "$tmp/err")"
+[ "$(log)" = "$card_line" ] || fail "modem, the card's line: $(log)"
+modem $hat TCI_AUDIO_CHANNEL=left XARA_AUDIO= LINK705_SHARE= || fail "modem, empty names: exit $?"
+[ "$(log)" = "$card_line" ] || fail "modem, empty names: $(log)"
+ok "modem: with none of the new names set the command line and ALSA_CONFIG_PATH are the card's"
+
+modem $hat TCI_AUDIO_CHANNEL=right LINK705_SHARE="$tmp/share" XARA_AUDIO=coreaudio || fail "modem, share and coreaudio: exit $?: $(cat "$tmp/err")"
+[ "$(log)" = "xara --call AC8L --hf 2300 --audio coreaudio --capture link705_radio_b --playback link705_radio_b $tail_args ALSA=/usr/share/alsa/alsa.conf:$tmp/share/varanny-asound.conf|" ] || fail "modem, share and coreaudio: $(log)"
+modem $usb XARA_AUDIO=alsa || fail "modem, alsa: exit $?"
+case "$(log)" in "xara $base --capture "*" ALSA=none|") ;; *) fail "modem, XARA_AUDIO=alsa: $(log)" ;; esac
+ok "modem: LINK705_SHARE gives varanny-asound.conf's folder; XARA_AUDIO=coreaudio is passed to XARA"
+
+for v in pulse ALSA "alsa --radio" "core audio"; do
+  modem $usb "XARA_AUDIO=$v"; rc=$?
+  [ "$rc" -eq 1 ] || fail "modem, XARA_AUDIO='$v': exit $rc, not 1"
+  [ ! -s "$tmp/log" ] || fail "modem, XARA_AUDIO='$v': XARA was started: $(log)"
+  [ ! -s "$tmp/rig-lines" ] || fail "modem, XARA_AUDIO='$v': the rig control got '$(rig_lines)'"
+  [ "$(wc -l < "$tmp/err" | tr -d ' ')" -eq 1 ] && grep -q 'XARA_AUDIO.*XARA not started' "$tmp/err" || fail "modem, XARA_AUDIO='$v': message is: $(cat "$tmp/err")"
+done
+ok "modem: an unknown XARA_AUDIO is refused, XARA not started"
+
 modem $usb XARA_REGISTERED=no || fail "modem, registered=no: exit $?"
 grep -q -- '--registered' "$tmp/log" && fail "modem, registered=no: $(log)"
 for v in "" yes; do
@@ -215,6 +239,8 @@ for k in VARANNY_CALL TCI_AUDIO_DEVICE CAT_DRIVER; do
   modem $usb "$k=" && fail "modem, no $k: exit 0"
   [ -s "$tmp/log" ] && fail "modem, no $k: XARA run: $(log)"
   [ "$(wc -l < "$tmp/err")" -eq 1 ] || fail "modem, no $k: not one line: $(cat "$tmp/err")"
+  case "$k" in VARANNY_CALL) where="enter it on the Varanny tab" ;; *) where="press Detect on the Radio tab" ;; esac
+  grep -q ": $where\$" "$tmp/err" || fail "modem, no $k: message is: $(cat "$tmp/err")"
 done
 nobody=$(free_port)
 modem $usb VARANNY_RIG_PORT="$nobody" VARANNY_RIG_TRIES=2 && fail "modem, rig control silent: exit 0"
@@ -231,8 +257,14 @@ ok "modem: no callsign, sound device or radio, or rig control never answering: e
 for p in rigctld python3; do
   cat > "$tmp/bin/$p" <<EOF
 #!/usr/bin/env bash
+# The radio's status file, as the rig control keeps it: noted here is whether
+# one was there already; written now and once more on TERM.
+status=\${TCI_RIG_STATUS:-}
+[ -e "\$status" ] && was=there || was=none
+echo "start \$was" >> "$tmp/rig-status-seen"
+[ -z "\$status" ] || echo connected > "\$status"
 echo "$p \$* PYTHONPATH=\${PYTHONPATH:-}" >> "$tmp/log"
-trap 'echo "$p TERM" >> "$tmp/log"; exit 0' TERM
+trap 'echo "$p TERM" >> "$tmp/log"; [ -z "\$status" ] || echo connected > "\$status"; exit 0' TERM
 [ -e "$tmp/cat-ends" ] && { sleep 0.2; exit 5; }
 while :; do sleep 0.1; done
 EOF
@@ -241,6 +273,9 @@ done
 cat > "$tmp/lib/varanny-run" <<EOF
 #!/bin/sh
 echo "varanny-run \$*" >> "$tmp/log"
+[ -e "\${TCI_RIG_STATUS:-}" ] && was=there || was=none
+echo "rx \$was" >> "$tmp/rig-status-seen"
+[ -e "$tmp/next-cat" ] && echo connected > "\$TCI_RIG_STATUS"
 exit \$(cat "$tmp/rx-exit" 2>/dev/null || echo 0)
 EOF
 chmod 0755 "$tmp/lib/varanny-run"
@@ -285,6 +320,38 @@ rm -f "$tmp/cat-ends" "$tmp/rx-exit"
 grep -q 'receive' "$tmp/err" || fail "cat, rx fails: not said: $(cat "$tmp/err")"
 ok "cat: the program ending by itself is followed by rx, with the program's exit; a failing rx is said, not fatal"
 
+# The radio's status file: gone before the rig control starts, and once it has
+# ended, before the return to receive (which can take seconds).
+rig_status="$tmp/rig-status"
+# status_gone WHAT WANT: no file is left, and what was seen of it is WANT.
+status_gone() {
+  [ -e "$rig_status" ] && fail "cat, status file, $1: still there"
+  [ "$(tr '\n' '|' < "$tmp/rig-status-seen")" = "$2" ] || fail "cat, status file, $1: seen: $(tr '\n' '|' < "$tmp/rig-status-seen")"
+}
+for sig in TERM:143 HUP:129; do
+  echo disconnected > "$rig_status"; : > "$tmp/rig-status-seen"
+  cat_start $tx TCI_RIG_STATUS="$rig_status"
+  until_log '^python3' || fail "cat, status file: not started: $(cat "$tmp/err")"
+  [ -e "$rig_status" ] || fail "cat, status file: removed while the rig control runs"
+  kill -"${sig%%:*}" "$cp"; cat_finish; rc=$?
+  [ "$rc" -eq "${sig##*:}" ] || fail "cat, status file, ${sig%%:*}: exit $rc"
+  status_gone "${sig%%:*}" "start none|rx none|"
+done
+: > "$tmp/cat-ends"; : > "$tmp/rig-status-seen"
+cat_start $tx TCI_RIG_STATUS="$rig_status"; cat_finish; rc=$?; rm -f "$tmp/cat-ends"
+[ "$rc" -eq 5 ] || fail "cat, status file, the program ends: exit $rc"
+status_gone "the program ends" "start none|rx none|"
+# The next rig control, started while this one's radio is still being returned
+# to receive, has its own word on record: that one stays.
+: > "$tmp/cat-ends"; : > "$tmp/next-cat"
+cat_start $tx TCI_RIG_STATUS="$rig_status"; cat_finish; rm -f "$tmp/cat-ends" "$tmp/next-cat"
+[ -e "$rig_status" ] || fail "cat, status file: the next rig control's was removed"
+echo connected > "$rig_status"; : > "$tmp/rig-status-seen"
+cat_start CAT_DRIVER=yaesu TCI_RIG_STATUS="$rig_status"; cat_finish; rc=$?
+[ "$rc" -eq 1 ] || fail "cat, status file, unknown driver: exit $rc"
+status_gone "unknown driver" ""
+ok "cat: the status file is gone before the rig control starts, after it ended by itself or by TERM or HUP, and with an unknown driver"
+
 # Another program holds the port (a rig control left running): nothing is
 # started, and the radio is not returned to receive (that would open its
 # serial port beside the program that holds it).
@@ -298,6 +365,10 @@ for radio in "$qmx" "$tx"; do
   [ -s "$tmp/log" ] && fail "cat, port held: $(log)"
   [ "$(wc -l < "$tmp/err")" -eq 1 ] && grep -q "$catport" "$tmp/err" || fail "cat, port held: not one line naming the port: $(cat "$tmp/err")"
 done
+echo connected > "$rig_status"; : > "$tmp/rig-status-seen"
+cat_start $tx TCI_RIG_STATUS="$rig_status"; cat_finish; rc=$?
+[ "$rc" -eq 1 ] || fail "cat, status file, port held: exit $rc"
+status_gone "port held" ""
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 ok "cat: the port held by another program: exit 1, one line, nothing started and no return to receive"
 
@@ -311,21 +382,30 @@ ok "cat: an unknown or empty driver is exit 1, nothing started; without the word
 
 # --- varanny-precheck
 
-for p in varanny xara rigctld; do printf '#!/bin/sh\n' > "$tmp/bin/$p.ok"; chmod 0755 "$tmp/bin/$p.ok"; done
+cp "$helpers/tci-lib.sh" "$tmp/lib/"
+# radio-config env: prints radio-lines, or exits 3 (no radio saved) without
+# that file, 1 while radio-fails exists.
+printf '#!/bin/sh\necho "$*" > "%s/radio-args"\n[ -e "%s/radio-fails" ] && { echo "radio-config: it broke" >&2; exit 1; }\n[ -e "%s/radio-lines" ] || { echo "no radio set" >&2; exit 3; }\ncat "%s/radio-lines"\n' \
+  "$tmp" "$tmp" "$tmp" "$tmp" > "$tmp/lib/radio-config"; chmod 0755 "$tmp/lib/radio-config"
+mkdir -p "$tmp/lib/hamlib"; printf '#!/bin/sh\n' > "$tmp/lib/hamlib/rigctld"; chmod 0755 "$tmp/lib/hamlib/rigctld"
+for p in varanny xara; do printf '#!/bin/sh\n' > "$tmp/bin/$p.ok"; chmod 0755 "$tmp/bin/$p.ok"; done
 : > "$tmp/py/link705tci/rigctld.py"
 good_env() { printf 'VARANNY_CALL=AC8L\nVARANNY_PORT=8273\nVARA_PORT=8300\nVARANNY_RIG_PORT=4532\nXARA_HF_BANDWIDTH=2300\nXARA_UI_PORT=8085\nXARA_DRIVE_DB=\nXARA_REGISTERED=\n' > "$tmp/varanny.env"; }
 precheck() { env -i PATH="$PATH" VARANNY_ENV_FILE="$tmp/varanny.env" TCI_ENV_FILE="$tmp/tci.env" \
-  VARANNY_BIN="$tmp/bin/varanny.ok" XARA_BIN="$tmp/bin/xara.ok" TCI_RIGCTLD="$tmp/bin/rigctld.ok" TCI_PYDIR="$tmp/py" \
+  VARANNY_BIN="$tmp/bin/varanny.ok" XARA_BIN="$tmp/bin/xara.ok" LINK705_LIB="$tmp/lib" LINK705_RADIO_FILE="$tmp/radio.json" TCI_RADIOS="$tmp/radios" TCI_PYDIR="$tmp/py" \
   "$@" bash "$helpers/varanny-precheck.sh" >"$tmp/out" 2>"$tmp/err"; }
-good_env; printf 'CAT_DRIVER=hamlib\nCAT_DEVICE=/dev/x\n' > "$tmp/tci.env"
+# A radio left in tci.env is not looked at.
+good_env; printf 'CAT_DRIVER=hamlib\n' > "$tmp/tci.env"
+printf 'CAT_DRIVER=hamlib\nCAT_DEVICE=/dev/x\n' > "$tmp/radio-lines"
 
 precheck || fail "precheck, complete: exit $?: $(cat "$tmp/err")"
 [ -s "$tmp/err" ] || [ -s "$tmp/out" ] && fail "precheck, complete: said $(cat "$tmp/err" "$tmp/out")"
-sed -i.bak 's/^VARANNY_CALL=.*/VARANNY_CALL=/' "$tmp/varanny.env"; printf 'CAT_DRIVER=\n' > "$tmp/tci.env"
+[ "$(cat "$tmp/radio-args")" = "env $tmp/radio.json --radios $tmp/radios" ] || fail "precheck: radio-config called as: $(cat "$tmp/radio-args")"
+sed -i.bak 's/^VARANNY_CALL=.*/VARANNY_CALL=/' "$tmp/varanny.env"; rm -f "$tmp/radio-lines"
 precheck || fail "precheck, no callsign, no radio: exit $?: $(cat "$tmp/err")"
 [ -s "$tmp/err" ] && fail "precheck, no callsign, no radio: said $(cat "$tmp/err")"
 precheck TCI_RIGCTLD="$tmp/none" || fail "precheck, no radio, no rigctld: exit $?: $(cat "$tmp/err")"
-printf 'CAT_DRIVER=lab599\n' > "$tmp/tci.env"
+printf 'CAT_DRIVER=lab599\n' > "$tmp/radio-lines"
 precheck TCI_RIGCTLD="$tmp/none" || fail "precheck, lab599, no rigctld: exit $?: $(cat "$tmp/err")"
 ok "precheck: silent and 0 on a complete card; no callsign, no radio, or a TX-500MP without rigctld is no problem"
 
@@ -335,12 +415,18 @@ refused() { local what=$1 text=$2; shift 2
   grep -q -F -- "$text" "$tmp/err" || fail "precheck, $what: not said ($text): $(cat "$tmp/err")"
   grep -q 'not starting Varanny' "$tmp/err" || fail "precheck, $what: no closing line: $(cat "$tmp/err")"
 }
-good_env; printf 'CAT_DRIVER=hamlib\n' > "$tmp/tci.env"
+good_env; printf 'CAT_DRIVER=hamlib\n' > "$tmp/radio-lines"
 refused "no varanny.env" "$tmp/none.env" VARANNY_ENV_FILE="$tmp/none.env"
 refused "no tci.env" "$tmp/none.env" TCI_ENV_FILE="$tmp/none.env"
 refused "no varanny" "$tmp/none" VARANNY_BIN="$tmp/none"
 refused "no xara" "$tmp/none" XARA_BIN="$tmp/none"
 refused "hamlib, no rigctld" "$tmp/none" TCI_RIGCTLD="$tmp/none"
+mv "$tmp/lib/hamlib/rigctld" "$tmp/rigctld.off"
+refused "hamlib, no rigctld of the card's own" "$tmp/lib/hamlib/rigctld"
+mv "$tmp/rigctld.off" "$tmp/lib/hamlib/rigctld"
+: > "$tmp/radio-fails"
+refused "radio-config fails" "radio-config: it broke"
+rm -f "$tmp/radio-fails"
 mv "$tmp/py/link705tci/rigctld.py" "$tmp/rigctld.py"
 refused "no rig control server" "link705tci"
 mv "$tmp/rigctld.py" "$tmp/py/link705tci/rigctld.py"

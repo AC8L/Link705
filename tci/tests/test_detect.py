@@ -4,7 +4,7 @@ Everything runs on a fake tree under tmp_path (dev, proc, sys) and a fake
 port opener; no real port is opened.
 """
 import errno
-import json
+import importlib.util
 import os
 import subprocess
 import sys
@@ -124,32 +124,30 @@ def test_load_profiles_skips_models_without_a_tci_driver(tmp_path):
 
 def test_candidates_order_usb_sorted_then_radio_a_then_b(tree):
     link(tree / "dev/serial/by-id/usb-Aardvark-if00", "../../ttyACM0")
-    cands, notes = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     assert [(c.place, os.path.basename(c.port)) for c in cands] == [
         ("usb", "usb-Aardvark-if00"), ("usb", QMX_NAME),
         ("radio A", "ttySC0"), ("radio B", "ttySC1")]
-    assert notes == []
 
 
 def test_hat_ports_are_labelled_radio_a_and_radio_b_with_capitals(tree):
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     assert [c.label for c in cands if c.place != "usb"] == [
         "Digirig Zero · Radio A", "Digirig Zero · Radio B"]
 
 
 def test_hat_without_its_sound_card_is_not_a_candidate(tree):
     (tree / "proc/asound/DigirigZero").rmdir()
-    cands, notes = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     assert [c.place for c in cands] == ["usb"]
-    assert any("Digirig Zero sound card missing" in n for n in notes)
 
 
-def test_no_hat_ports_no_note(tree):
+def test_no_hat_ports(tree):
     (tree / "dev/ttySC0").unlink()
     (tree / "dev/ttySC1").unlink()
     (tree / "proc/asound/DigirigZero").rmdir()
-    cands, notes = detect.candidates(str(tree), serial_dir(tree))
-    assert [c.place for c in cands] == ["usb"] and notes == []
+    cands = detect.candidates(str(tree), serial_dir(tree))
+    assert [c.place for c in cands] == ["usb"]
 
 
 # --- the sound card ------------------------------------------------------------
@@ -199,9 +197,9 @@ def test_pair_sound_none_when_there_is_no_card(tree):
 # --- the QMX is known by name --------------------------------------------------
 
 def test_qmx_is_known_by_its_usb_name_without_an_open(tree, profiles):
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     op = FakeOpener()
-    out = detect.detect(profiles, cands[:1], may_open=True, root=str(tree), opener=op)
+    out = detect.detect(profiles, cands[:1], root=str(tree), opener=op)
     f = out[0]
     assert (f.profile, f.how, f.sound, f.channel, f.baud) == \
         ("qmx", "usb-name", "Transceiver", "mono", 115200)
@@ -210,10 +208,10 @@ def test_qmx_is_known_by_its_usb_name_without_an_open(tree, profiles):
 
 def test_a_radio_with_no_sound_card_is_not_served(tree, profiles):
     (tree / "sys/class/sound/card1/id").unlink()
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
-    f = detect.detect(profiles, cands[:1], True, str(tree), FakeOpener())[0]
+    cands = detect.candidates(str(tree), serial_dir(tree))
+    f = detect.detect(profiles, cands[:1], str(tree), FakeOpener())[0]
     assert f.how == "no sound card" and f.profile == "qmx"
-    assert detect.pick([f], "") is None
+    assert detect.pick([f]) is None
 
 
 # --- asking a port -------------------------------------------------------------
@@ -279,38 +277,28 @@ def test_ask_names_a_radio_no_profile_knows(profiles):
 def test_detect_goes_on_after_a_port_that_cannot_be_opened(tree, profiles):
     link(tree / "dev/serial/by-id/usb-A_busy-if00", "../../ttyACM0")
     link(tree / "dev/serial/by-id/usb-B_noperm-if00", "../../ttyACM0")
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     busy = serial_dir(tree) + "/usb-A_busy-if00"
     noperm = serial_dir(tree) + "/usb-B_noperm-if00"
     sc0 = str(tree / "dev/ttySC0")
     op = FakeOpener(errors={busy: OSError(errno.EBUSY, "Device or resource busy"),
                             noperm: OSError(errno.EACCES, "Permission denied")},
                     answers={(sc0, 9600): b"ID019;"})
-    out = detect.detect(profiles, cands, True, str(tree), op)
+    out = detect.detect(profiles, cands, str(tree), op)
     hows = {os.path.basename(f.port): f.how for f in out}
     assert hows["usb-A_busy-if00"] == "busy"
     assert hows["usb-B_noperm-if00"] == "could not open"
     assert hows[QMX_NAME] == "usb-name"
     assert hows["ttySC0"] == "answered" and hows["ttySC1"] == "no answer"
-    assert detect.pick(out, "").port == serial_dir(tree) + "/" + QMX_NAME
-
-
-def test_detect_without_may_open_opens_nothing(tree, profiles):
-    link(tree / "dev/serial/by-id/usb-Other-if00", "../../ttyACM0")
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
-    op = FakeOpener(answers={(str(tree / "dev/ttySC0"), 9600): b"ID019;"})
-    out = detect.detect(profiles, cands, False, str(tree), op)
-    assert op.log["opens"] == [] and op.writes == []
-    assert len(out) == len(cands)
-    assert not any(f.how == "answered" for f in out)
+    assert detect.pick(out).port == serial_dir(tree) + "/" + QMX_NAME
 
 
 def test_a_skipped_gps_port_is_never_opened(tree, profiles):
     link(tree / "dev/serial/by-id/usb-Gps-if00", "../../ttyACM0")
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     gps = serial_dir(tree) + "/usb-Gps-if00"
     op = FakeOpener()
-    out = detect.detect(profiles, cands, True, str(tree), op, skip=frozenset({gps}))
+    out = detect.detect(profiles, cands, str(tree), op, skip=frozenset({gps}))
     assert next(f for f in out if f.port == gps).how == "gps"
     assert gps not in [o[0] for o in op.log["opens"]]
 
@@ -331,9 +319,9 @@ def ublox(tree):
 
 def test_a_ublox_is_known_by_its_usb_maker_and_never_opened(tree, profiles):
     port = ublox(tree)
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     op = FakeOpener()
-    out = detect.detect(profiles, cands, True, str(tree), op)
+    out = detect.detect(profiles, cands, str(tree), op)
     f = next(f for f in out if f.port == port)
     assert (f.how, f.detail, f.profile) == ("gps", "a u-blox, known by its USB maker", "")
     assert port not in [o[0] for o in op.log["opens"]]
@@ -342,26 +330,20 @@ def test_a_ublox_is_known_by_its_usb_maker_and_never_opened(tree, profiles):
 def test_the_qmx_second_port_is_a_gps_not_a_second_qmx(tree, profiles):
     second = QMX_NAME.replace("-if00", "-if02")
     link(tree / "dev/serial/by-id" / second, "../../ttyACM0")
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     op = FakeOpener()
-    out = detect.detect(profiles, cands, True, str(tree), op)
+    out = detect.detect(profiles, cands, str(tree), op)
     f = next(f for f in out if f.port.endswith(second))
     assert (f.how, f.detail, f.profile) == ("gps", "the QMX+'s second port", "")
     assert f.port not in [o[0] for o in op.log["opens"]]
-    assert detect.pick(out, "").port == serial_dir(tree) + "/" + QMX_NAME
-
-
-def test_keep_never_picks_up_the_qmx_second_port(tree, profiles):
-    (tree / "dev/serial/by-id" / QMX_NAME).unlink()
-    link(tree / "dev/serial/by-id" / QMX_NAME.replace("-if00", "-if02"), "../../ttyACM0")
-    assert detect.keep({}, profiles, str(tree), serial_dir(tree)) is None
+    assert detect.pick(out).port == serial_dir(tree) + "/" + QMX_NAME
 
 
 def test_hat_radio_a_is_left_and_b_is_right(tree, profiles):
     sc0, sc1 = str(tree / "dev/ttySC0"), str(tree / "dev/ttySC1")
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     op = FakeOpener(answers={(sc0, 9600): b"ID019;", (sc1, 9600): b"ID505;"})
-    out = {f.place: f for f in detect.detect(profiles, cands, True, str(tree), op)}
+    out = {f.place: f for f in detect.detect(profiles, cands, str(tree), op)}
     a, b = out["radio A"], out["radio B"]
     assert (a.profile, a.channel, a.sound, a.how) == ("tx500mp", "left", "DigirigZero", "answered")
     assert (b.profile, b.channel, b.sound) == ("tx500mp", "right", "DigirigZero")
@@ -372,27 +354,27 @@ def test_hat_ports_are_asked_only_for_hat_profiles(tree, profiles):
     qmx = prof(profiles, "qmx")
     asking = detect.Profile(**{**qmx.__dict__, "id": "ask", "id_command": "XX;",
                                "id_replies": ["XX1;"], "bauds": [9600], "usb_name": ""})
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     op = FakeOpener()
-    detect.detect([asking], [c for c in cands if c.place != "usb"], True, str(tree), op)
+    detect.detect([asking], [c for c in cands if c.place != "usb"], str(tree), op)
     assert op.log["opens"] == [] and op.writes == []
 
 
 def test_a_port_name_with_unsafe_characters_is_listed_not_used(tree, profiles):
     for bad in ("usb-A B-if00", "usb-A'B-if00"):
         link(tree / "dev/serial/by-id" / bad, "../../ttyACM0")
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     op = FakeOpener()
-    out = detect.detect(profiles, cands, True, str(tree), op)
+    out = detect.detect(profiles, cands, str(tree), op)
     bad = [f for f in out if " " in f.port or "'" in f.port]
     assert len(bad) == 2 and all(f.how == "name not usable" for f in bad)
     assert not any(" " in o[0] or "'" in o[0] for o in op.log["opens"])
-    assert detect.pick(bad, "") is None
+    assert detect.pick(bad) is None
 
 
 def test_detect_goes_on_after_a_port_that_fails_while_being_read(tree, profiles):
     link(tree / "dev/serial/by-id/usb-A_flaky-if00", "../../ttyACM0")
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
+    cands = detect.candidates(str(tree), serial_dir(tree))
     flaky = serial_dir(tree) + "/usb-A_flaky-if00"
     sc0 = str(tree / "dev/ttySC0")
 
@@ -405,7 +387,7 @@ def test_detect_goes_on_after_a_port_that_fails_while_being_read(tree, profiles)
         if port == flaky:
             return Bad(base.log, port, baud, b"")
         return base(port, baud, **kw)
-    out = detect.detect(profiles, cands, True, str(tree), op)
+    out = detect.detect(profiles, cands, str(tree), op)
     f = next(x for x in out if x.port == flaky)
     assert f.how == "could not open" and "Input/output error" in f.detail
     assert next(x for x in out if x.port == sc0).how == "answered"
@@ -414,91 +396,103 @@ def test_detect_goes_on_after_a_port_that_fails_while_being_read(tree, profiles)
 
 # --- pick, env -------------------------------------------------------------------
 
-def test_pick_automatic_prefers_usb_then_a_then_b():
+def test_pick_takes_the_first_radio_recognised_usb_then_a_then_b():
     usb = found("/dev/serial/by-id/u", profile="qmx", how="usb-name")
     a = found("/dev/ttySC0", "radio A", "tx500mp", "answered")
     b = found("/dev/ttySC1", "radio B", "tx500mp", "answered")
-    assert detect.pick([a, b, usb], "") is a   # list order is the precedence
-    assert detect.pick([usb, a, b], "") is usb
-    assert detect.pick([found("/x"), a, b], "") is a
-    assert detect.pick([found("/x")], "") is None
-
-
-def test_pick_pinned_needs_confirmation():
-    a = found("/dev/ttySC0", "radio A", "", "no answer")
-    b = found("/dev/ttySC1", "radio B", "tx500mp", "answered")
-    assert detect.pick([a, b], "tx500mp@/dev/ttySC0") is None
-    assert detect.pick([a, b], "tx500mp@/dev/ttySC1") is b
-    assert detect.pick([a, b], "qmx@/dev/ttySC1") is None
+    assert detect.pick([a, b, usb]) is a   # list order is the precedence
+    assert detect.pick([usb, a, b]) is usb
+    assert detect.pick([found("/x"), a, b]) is a
+    assert detect.pick([found("/x")]) is None
 
 
 def test_env_for_writes_every_key(tree, profiles):
-    cands, _ = detect.candidates(str(tree), serial_dir(tree))
-    f = detect.detect(profiles, cands[:1], True, str(tree), FakeOpener())[0]
-    env = detect.env_for(f, prof(profiles, "qmx"), "")
+    cands = detect.candidates(str(tree), serial_dir(tree))
+    f = detect.detect(profiles, cands[:1], str(tree), FakeOpener())[0]
+    env = detect.env_for(f, prof(profiles, "qmx"))
     assert env == {
         "TCI_RADIO": "qmx", "CAT_DRIVER": "hamlib", "CAT_DEVICE": f.port,
         "CAT_BAUD": "115200", "HAMLIB_MODEL": "2057", "HAMLIB_DIGU": "PKTLSB",
         "HAMLIB_DIGL": "none", "TCI_AUDIO_DEVICE": "plughw:CARD=Transceiver,DEV=0",
-        "TCI_AUDIO_CHANNEL": "mono", "TCI_DEVICE_NAME": "QRP Labs QMX+",
-        "TCI_PIN": "", "TCI_FOUND_HOW": "usb-name"}
+        "TCI_AUDIO_CHANNEL": "mono", "TCI_DEVICE_NAME": "QRP Labs QMX+"}
 
 
 def test_env_for_uses_the_baud_that_answered(profiles):
     f = found("/dev/ttySC0", "radio A", "tx500mp", "answered", baud=9600,
               sound="DigirigZero", channel="left")
-    env = detect.env_for(f, prof(profiles, "tx500mp"), "tx500mp@/dev/ttySC0")
+    env = detect.env_for(f, prof(profiles, "tx500mp"))
     assert env["CAT_BAUD"] == "9600" and env["TCI_AUDIO_CHANNEL"] == "left"
-    assert env["TCI_PIN"] == "tx500mp@/dev/ttySC0" and env["CAT_DRIVER"] == "lab599"
+    assert env["CAT_DRIVER"] == "lab599"
 
 
-# --- keep ------------------------------------------------------------------------
+# --- a computer's sound devices, from the file LINK705_SOUNDS names ----------
 
-def saved_env(tree, profiles, port=None, pin="", radio="tx500mp"):
-    return {"TCI_RADIO": radio, "CAT_DRIVER": "lab599",
-            "CAT_DEVICE": port or str(tree / "dev/ttySC0"), "CAT_BAUD": "9600",
-            "TCI_PIN": pin, "TCI_FOUND_HOW": "answered"}
-
-
-def test_keep_serves_saved_when_its_port_is_there(tree, profiles):
-    saved = saved_env(tree, profiles)
-    out = detect.keep(saved, profiles, str(tree), serial_dir(tree))
-    assert out["TCI_FOUND_HOW"] == "kept" and out["CAT_DEVICE"] == saved["CAT_DEVICE"]
-    assert saved["TCI_FOUND_HOW"] == "answered"     # the input is not changed
+def sounds_file(tree, monkeypatch, text):
+    p = tree / "sounds"
+    p.write_bytes(text if isinstance(text, bytes) else text.encode())
+    monkeypatch.setenv("LINK705_SOUNDS", str(p))
+    return p
 
 
-def test_keep_picks_up_a_named_usb_radio_but_never_a_hat_radio(tree, profiles):
-    gone = saved_env(tree, profiles, port=str(tree / "dev/gone"))
-    out = detect.keep(gone, profiles, str(tree), serial_dir(tree))
-    assert out["TCI_RADIO"] == "qmx" and out["TCI_FOUND_HOW"] == "usb-name"
-    assert out["TCI_AUDIO_DEVICE"] == "plughw:CARD=Transceiver,DEV=0"
-    assert detect.keep({}, profiles, str(tree), serial_dir(tree))["TCI_RADIO"] == "qmx"
-    # no USB radio: the hat radios are not picked up
-    (tree / "dev/serial/by-id" / QMX_NAME).unlink()
-    assert detect.keep(gone, profiles, str(tree), serial_dir(tree)) is None
+def test_one_device_in_the_sounds_file_is_the_radios(tree, profiles, monkeypatch):
+    sounds_file(tree, monkeypatch, "Mac-1\tMaker Name:USB Audio:1\tQMX+ sound\n")
+    assert detect.pair_sound("ttyACM0", str(tree)) == "Mac-1"
+    # Whatever /sys has, or has not: a computer of this kind has none.
+    assert detect.pair_sound("ttyNOPE", str(tree)) == "Mac-1"
+    cands = detect.candidates(str(tree), serial_dir(tree))
+    assert [c.place for c in cands] == ["usb"]          # the hat's sound card is not in the file
+    f = detect.pick(detect.detect(profiles, cands, str(tree), FakeOpener()))
+    env = detect.env_for(f, prof(profiles, "qmx"))
+    assert env["TCI_AUDIO_DEVICE"] == "plughw:CARD=Mac-1,DEV=0"
 
 
-def test_keep_with_a_pin_picks_up_only_the_pin(tree, profiles):
-    other = saved_env(tree, profiles, port=str(tree / "dev/gone"),
-                      pin="tx500mp@/dev/ttySC0")
-    assert detect.keep(other, profiles, str(tree), serial_dir(tree)) is None
-    mine = serial_dir(tree) + "/" + QMX_NAME
-    pinned = saved_env(tree, profiles, port=str(tree / "dev/gone"), radio="qmx",
-                       pin="qmx@" + mine)
-    assert detect.keep(pinned, profiles, str(tree), serial_dir(tree))["CAT_DEVICE"] == mine
-    elsewhere = dict(pinned, TCI_PIN="qmx@/dev/serial/by-id/usb-other")
-    assert detect.keep(elsewhere, profiles, str(tree), serial_dir(tree)) is None
+def test_two_devices_in_the_sounds_file_are_none(tree, monkeypatch):
+    sounds_file(tree, monkeypatch, "Transceiver\ta\tA\nOther\tb\tB\n")
+    assert detect.pair_sound("ttyACM0", str(tree)) == ""
+    r = run_cli(tree, "ask")
+    assert (r.returncode, r.stdout) == (3, ""), r.stderr
 
 
-def test_keep_opens_nothing(tree, profiles, monkeypatch):
-    def boom(*a, **k):
-        raise AssertionError("opened or asked a port")
-    monkeypatch.setattr(detect.serialport, "open_port", boom)
-    monkeypatch.setattr(detect, "ask", boom)
-    link(tree / "dev/serial/by-id/usb-Unnamed-if00", "../../ttyACM0")   # would be asked
-    gone = saved_env(tree, profiles, port=str(tree / "dev/gone"))
-    assert detect.keep(gone, profiles, str(tree), serial_dir(tree)) is not None
-    assert detect.keep(saved_env(tree, profiles), profiles, str(tree), serial_dir(tree)) is not None
+def test_the_hat_is_there_when_the_sounds_file_has_its_sound_card(tree, monkeypatch):
+    sounds_file(tree, monkeypatch, "DigirigZero\tplughw:x\tThe hat\n")
+    (tree / "proc/asound/DigirigZero").rmdir()
+    cands = detect.candidates(str(tree), serial_dir(tree))
+    assert [c.place for c in cands] == ["usb", "radio A", "radio B"]
+
+
+def test_radio_config_and_the_detector_read_the_sounds_file_alike(tree, monkeypatch):
+    spec = importlib.util.spec_from_file_location("radio_config", REPO / "deploy/helpers/radio-config.py")
+    radio_config = importlib.util.module_from_spec(spec)
+    # No __pycache__ in deploy/helpers: install-card.sh refuses one there.
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    spec.loader.exec_module(radio_config)
+
+    def both():
+        return detect.listed_sounds(), radio_config.sound_cards(str(tree))
+
+    path = sounds_file(tree, monkeypatch,
+                       b"two\tfields\n"
+                       b"a b\tdev\tlabel\n"
+                       b"ctl\tde\x1bv\tlabel\n"
+                       b"sep\tdev\tla\xe2\x80\xa8bel\n"
+                       b"bytes\t\xff\tlabel\n"
+                       b"long\tdev\t" + b"l" * 256 + b"\n"
+                       b"id\t a:b c \tfirst \xc3\xa9\n"
+                       b"id\tsecond\tsecond\n")
+    want = {"id": (" a:b c ", "first \u00e9")}
+    assert both() == (want, want)
+    path.write_bytes(b"x\td\tl\n" + b"\n" * 65536)          # over the limit
+    assert both() == ({}, {})
+    path.unlink()
+    assert both() == ({}, {})
+    (tree / "real").write_text("x\td\tl\n")
+    path.symlink_to("real")
+    assert both() == ({}, {})
+    path.unlink()
+    os.mkfifo(path)
+    assert both() == ({}, {})
+    monkeypatch.delenv("LINK705_SOUNDS")
+    assert detect.listed_sounds() is None
 
 
 # --- the command line --------------------------------------------------------------
@@ -511,45 +505,30 @@ def run_cli(tree, *args):
         capture_output=True, text=True, env=env)
 
 
-def test_cli_ask_writes_found_json_and_exits_3_with_none(tree, tmp_path):
+def test_cli_ask_prints_the_first_radio_recognised_and_exits_3_with_none(tree):
     # the QMX needs no open, so the CLI never touches a real port here
-    out = tmp_path / "found.json"
-    r = run_cli(tree, "ask", "--pin", "", "--found", str(out), "--skip", "/dev/none")
+    r = run_cli(tree, "ask", "--skip", "/dev/none")
     # ttySC0/1 are plain files in the fake tree: opening them fails, the QMX is picked
     assert r.returncode == 0, r.stderr
-    assert "TCI_RADIO=qmx" in r.stdout and "TCI_FOUND_HOW=usb-name" in r.stdout
-    data = json.loads(out.read_text())
-    assert isinstance(data["at"], int) and data["notes"] == []
-    assert data["found"][0]["profile"] == "qmx" and data["found"][0]["how"] == "usb-name"
-    assert {"port", "place", "label", "profile", "how", "detail", "baud", "sound",
-            "channel"} <= set(data["found"][0])
-    # no radio at all: exit 3, the list is still written
+    lines = r.stdout.splitlines()
+    assert "TCI_RADIO=qmx" in lines and "CAT_DEVICE=%s/%s" % (serial_dir(tree), QMX_NAME) in lines
+    assert not [l for l in lines if l.startswith(("TCI_PIN", "TCI_FOUND_HOW"))]
     (tree / "dev/serial/by-id" / QMX_NAME).unlink()
-    r = run_cli(tree, "ask", "--pin", "", "--found", str(out))
+    r = run_cli(tree, "ask")
     assert r.returncode == 3 and r.stdout == ""
-    assert json.loads(out.read_text())["found"][0]["how"] != "usb-name"
 
 
-def test_cli_choose_and_keep(tree, tmp_path):
-    out = tmp_path / "found.json"
-    assert run_cli(tree, "ask", "--pin", "", "--found", str(out)).returncode == 0
-    r = run_cli(tree, "choose", "--found", str(out), "--pin", "auto")
-    assert r.returncode == 0 and "TCI_RADIO=qmx" in r.stdout
-    r = run_cli(tree, "choose", "--found", str(out), "--pin", "tx500mp@/dev/ttySC0")
-    assert r.returncode == 3
-    envfile = tmp_path / "tci.env"
-    envfile.write_text("# c\nTCI_RADIO=tx500mp\nCAT_DEVICE=%s\nCAT_BAUD=9600\n"
-                       % (tree / "dev/ttySC0"))
-    r = run_cli(tree, "keep", "--saved", str(envfile))
-    assert r.returncode == 0 and "TCI_FOUND_HOW=kept" in r.stdout
-    r = run_cli(tree, "keep", "--saved", str(tmp_path / "missing.env"))
-    assert r.returncode in (0, 3)
+@pytest.mark.parametrize("args", [("ask", "--pin", ""), ("ask", "--found", "/tmp/x"),
+                                  ("keep",), ("choose",)])
+def test_cli_knows_no_pin_no_found_list_and_no_other_verb(tree, args):
+    r = run_cli(tree, *args)
+    assert r.returncode == 2 and r.stdout == ""
 
 
 def test_cli_error_exits_1(tree):
     env = dict(os.environ, PYTHONPATH=str(TCI))
     r = subprocess.run([sys.executable, "-m", "link705tci.detect", "ask", "--radios",
-                        "/nonexistent", "--found", "/tmp/x"], capture_output=True,
+                        "/nonexistent"], capture_output=True,
                        text=True, env=env)
     assert r.returncode == 1 and r.stderr
 
@@ -563,4 +542,4 @@ def test_a_trailing_newline_passes_neither_guard():
 def test_env_for_refuses_a_value_with_a_trailing_newline(profiles):
     f = found("/dev/ttySC0\n", "radio A", "tx500mp", "answered", baud=9600)
     with pytest.raises(ValueError):
-        detect.env_for(f, prof(profiles, "tx500mp"), "")
+        detect.env_for(f, prof(profiles, "tx500mp"))

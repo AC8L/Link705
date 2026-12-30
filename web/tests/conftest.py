@@ -50,17 +50,16 @@ def default_state():
         ],
         "modes": {"bridge": "inactive", "emulator": "inactive", "tci": "inactive", "varanny": "inactive",
                   "bridge_error": "", "emulator_error": "", "tci_error": "", "varanny_error": ""},
-        # No radio chosen for the TCI server yet: card-state's empty form.
-        "tci": {"model": "", "cat_device": "", "cat_baud": None, "chosen": False, "pin": "",
-                "how": "", "channel": "", "place": "usb", "found": [], "found_at": None,
-                "notes": []},
+        # No radio saved for TCI and Varanny yet: card-state's empty forms.
+        "tci": {"name": "", "cat_device": "", "cat_baud": None, "chosen": False, "place": "usb"},
+        "radio_tab": {"saved": {}, "ports": [], "sounds": [], "problem": ""},
+        "rig_status": {"text": "", "word": "", "name": "", "service": ""},
         # Varanny installed, no callsign saved, off: card-state's form on a
         # card updated to 1.4 (its radio part is the tci part's empty form).
         "varanny": {"call": "", "modem": "TX-500MP HF", "port": 8273, "vara_port": 8300,
                     "rig_port": 4532, "ui_port": 8085, "installed": True, "waiting": "",
-                    "radio": {"model": "", "cat_device": "", "cat_baud": None, "chosen": False,
-                              "pin": "", "how": "", "channel": "", "place": "usb", "found": [],
-                              "found_at": None, "notes": []}},
+                    "radio": {"name": "", "cat_device": "", "cat_baud": None, "chosen": False,
+                              "place": "usb"}},
         # TCIBridge (beta) not installed: card-state's form on a card with
         # this release's pin.
         "tcibridge": {"installed": False, "version": "", "pinned": "1.0.6-link705.1",
@@ -187,11 +186,15 @@ class FakeCard:
     def radio_save(self, model, radio_port, baud):
         return self._call("radio_save", model, radio_port, baud)
 
-    def tci_save(self, choice):
-        return self._call("tci_save", choice)
+    def rig_status(self):
+        self.calls.append(("rig_status",))
+        return copy.deepcopy(self.state_value["rig_status"])
 
-    def tci_detect(self):
-        return self._call("tci_detect")
+    def radio_set(self, model, port, baud, ptt, audio):
+        return self._call("radio_set", model, port, baud, ptt, audio)
+
+    def radio_detect(self):
+        return self._call("radio_detect")
 
     def varanny_save_call(self, call):
         return self._call("varanny_save_call", call)

@@ -43,6 +43,12 @@ class Refused(Result):
     __slots__ = ()
 
 
+class NothingFound(Result):
+    """A helper's exit 3 where that is no failure: "radio detect" recognised
+    no radio, and nothing was changed."""
+    __slots__ = ()
+
+
 TIMED_OUT = Result(False, "", "timed out")
 
 
@@ -70,7 +76,11 @@ class Card:
                             # qFT8 ended, Tailscale signed out) within 240 seconds, then up to
                             # two fstrim calls of at most 60 seconds each, and room to spare
     STATE_TIMEOUT = 15
-    DETECT_TIMEOUT = 120    # tci-detect --again: stops TCI, asks every port in turn, starts TCI
+    # What stops the TCI server or Varanny and starts it again: 30 seconds at most
+    # (the units' TimeoutStopSec) for the program to end and 30 for the radio's
+    # return to receive, and as long again for the rest: every port asked in turn
+    # (radio detect) or the settings written, and the start.
+    DETECT_TIMEOUT = 120
 
     def __init__(self, helper_dir=HELPER_DIR, sudo=("sudo", "-n")):
         self.helper_dir = helper_dir
@@ -80,8 +90,9 @@ class Card:
         """Run one helper. Result(False, "", "timed out") if it does not end in time.
         password: one line on standard input. lines: lines on standard input,
         each refused if it holds a line break of its own. ok_codes: the exit
-        codes that count as done (tci-detect's 3 is "no radio found"). An exit
-        2 that is not among them is Refused: the helper refused its input."""
+        codes that count as done (radio detect's 3, "no radio recognised", is
+        NothingFound). An exit 2 that is not among them is Refused: the helper
+        refused its input."""
         if password is not None and ("\n" in password or "\r" in password):
             return Result(False, "", "a password must be on one line")
         if lines is not None and any("\n" in v or "\r" in v for v in lines):
@@ -109,6 +120,8 @@ class Card:
             return TIMED_OUT
         if proc.returncode == 2 and 2 not in ok_codes:
             return Refused(False, _decode(out), _decode(err))
+        if proc.returncode == 3 and 3 in ok_codes:
+            return NothingFound(True, _decode(out), _decode(err))
         return Result(proc.returncode in ok_codes, _decode(out), _decode(err))
 
     def state(self, clear_failed: bool = False) -> dict:
@@ -126,9 +139,19 @@ class Card:
             raise CardError("card-state did not print a JSON object")
         return data
 
+    def rig_status(self) -> dict:
+        """card-state's part rig_status alone, for the Radio tab's status
+        line; {} when it cannot be had (the line then says no radio)."""
+        r = self._run("card-state", "--rig-status", timeout=self.STATE_TIMEOUT)
+        try:
+            part = json.loads(r.out).get("rig_status") if r.ok else None
+        except (ValueError, AttributeError):
+            part = None
+        return part if isinstance(part, dict) else {}
+
     def set_mode(self, mode: str) -> Result:
-        # set-mode tci and set-mode varanny stop what is running and find the
-        # radio themselves.
+        # set-mode tci and set-mode varanny stop what is running and, with
+        # no radio saved, look for one themselves.
         return self._run("set-mode", mode,
                          timeout=self.DETECT_TIMEOUT if mode in ("tci", "varanny") else None)
 
@@ -201,15 +224,15 @@ class Card:
     def radio_save(self, model: str, radio_port: str, baud: int) -> Result:
         return self._run("radio-save", model, radio_port, str(baud))
 
-    def tci_save(self, choice: str) -> Result:
-        """choice: "auto" or "<profile>@<port>"; the helper refuses what the
-        found list does not confirm."""
-        return self._run("tci-save", choice)
+    def radio_set(self, model: str, port: str, baud: str, ptt: str, audio: str) -> Result:
+        """The Radio tab's five values. The helper checks each against the
+        tab's own lists and exits 2 (Refused) with "radio: " and a word."""
+        return self._run("radio", "save", model, port, baud, ptt, audio, timeout=self.DETECT_TIMEOUT)
 
-    def tci_detect(self) -> Result:
-        """Detect again. Exit 3 (no radio found) is not a failure: TCI is
-        left on, waiting."""
-        return self._run("tci-detect", "--again", timeout=self.DETECT_TIMEOUT, ok_codes=(0, 3))
+    def radio_detect(self) -> Result:
+        """Asks every port and saves the first radio recognised; NothingFound
+        when none was, which is not a failure."""
+        return self._run("radio", "detect", timeout=self.DETECT_TIMEOUT, ok_codes=(0, 3))
 
     def varanny_save_call(self, call: str) -> Result:
         """Varanny's callsign, one argument ("" clears it). The page checks it

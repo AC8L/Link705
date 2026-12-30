@@ -1,8 +1,8 @@
-# tci-lib.sh: what tci-detect and tci-save share, sourced after card-lib.sh;
+# tci-lib.sh: what radio and varanny-save share, sourced after card-lib.sh;
 # installed as /usr/local/lib/link705/tci-lib.sh. Not a program. Sourcing it
-# only defines functions. tci-run and varanny-run (run by their units as the
-# user link705, no card opened) source it too, for the last four functions,
-# which need nothing of card-lib.sh.
+# only defines functions and one list. tci-run and varanny-run (run by their
+# units as the user link705, no card opened) and their prechecks source it too,
+# for what stands from TCI_RADIO_KEYS on, which needs nothing of card-lib.sh.
 
 # tci_env_merge <envfile> KEY=VALUE...: print <envfile> with each KEY set to
 # its VALUE. A key already there is changed in place (the last one counts, a
@@ -44,6 +44,11 @@ tci_write() {
   return "$r"
 }
 
+# The keys that name the radio, in the order radio-config env prints them. The
+# launchers take them from there or from a serving file only: what the unit's
+# environment has of them (an old tci.env) is never a radio.
+TCI_RADIO_KEYS="TCI_RADIO CAT_DRIVER CAT_DEVICE CAT_BAUD HAMLIB_MODEL HAMLIB_DIGU HAMLIB_DIGL TCI_AUDIO_DEVICE TCI_AUDIO_CHANNEL TCI_DEVICE_NAME CAT_PTT"
+
 # tci_export_lines: export the KEY=VALUE lines on stdin (KEY: A-Z, 0-9, _).
 # Never run as shell code.
 tci_export_lines() {
@@ -56,29 +61,50 @@ tci_export_lines() {
   done
 }
 
-# tci_keep <python> <pydir> <envfile> <radios>: the radio to serve, found
-# without opening any port by link705tci.detect keep (the saved radio when its
-# port is there; under Automatic or a pin, a radio known by its USB name).
-# Returns the detector's exit: 0 with its KEY=VALUE lines in tci_kept, 3 for
-# no radio; 1 when it failed or was killed (no exit of its own: a stop of the
-# caller). python3 -I ignores PYTHONPATH, so <pydir> goes in by hand.
-tci_keep() {
-  local rc
-  tci_kept=$("$1" -I -c 'import sys
-sys.path.insert(0, sys.argv.pop(1))
-from link705tci.detect import main
-sys.exit(main(sys.argv[1:]))' "$2" keep --saved "$3" --radios "$4"; echo "rc=$?")
-  rc=${tci_kept##*rc=}
-  tci_kept=${tci_kept%rc=*}
-  case "$rc" in ""|*[!0-9]*) return 1 ;; esac
+# tci_radio <lib> <file> <radios>: the radio saved in <file>, looked up without
+# opening any port by <lib>/radio-config env. Returns its exit: 0 with its
+# KEY=VALUE lines in tci_kept, 3 when no radio is saved or it cannot be served,
+# anything else a failure (also when it was killed: a stop of the caller).
+# When it is not 0, tci_kept is empty and tci_why holds what it said on
+# standard error (never part of the lines).
+tci_radio() {
+  local rc said
+  # Standard output goes straight into $said; behind it, after a byte that no
+  # line of either has, comes what was said on standard error.
+  said=$({ tci_why=$("$1/radio-config" env "$2" --radios "$3" 2>&1 >&3); rc=$?; } 3>&1
+    printf '\036%s' "$tci_why"; exit "$rc"); rc=$?
+  tci_kept="" tci_why=""
+  if [ "$rc" -eq 0 ]; then tci_kept=${said%%$'\036'*}; else tci_why=${said##*$'\036'}; fi
   return "$rc"
 }
 
-# tci_no_radio_record <pin>: prints the serving file's record of no radio
-# served: every radio key empty, TCI_PIN the pin. The pages
-# (card-state.py) and tci-run rx read it as nothing served.
+# tci_radio_there <lib> <file> <radios>: tci_radio for a launcher: a saved
+# radio whose port is not there (unplugged) is no radio yet, 3 too.
+tci_radio_there() {
+  local port
+  tci_radio "$@" || return
+  port=$(sed -n 's/^CAT_DEVICE=//p' <<<"$tci_kept")
+  [ ! -e "$port" ] || return 0
+  tci_kept="" tci_why="the port $port is not there"
+  return 3
+}
+
+# tci_no_radio_record: prints the serving file's record of no radio served:
+# every radio key empty. The pages (card-state.py) and tci-run rx read it as
+# nothing served.
 tci_no_radio_record() {
-  printf 'TCI_RADIO=\nCAT_DRIVER=\nCAT_DEVICE=\nCAT_BAUD=\nHAMLIB_MODEL=\nHAMLIB_DIGU=\nHAMLIB_DIGL=\nTCI_AUDIO_DEVICE=\nTCI_AUDIO_CHANNEL=\nTCI_DEVICE_NAME=\nTCI_PIN=%s\nTCI_FOUND_HOW=\n' "$1"
+  printf '%s=\n' $TCI_RADIO_KEYS
+}
+
+# tci_ptt_args <python> <pydir> <ptt> <device> <model>: rigctld's (and
+# rigctl's) arguments for this PTT method, from link705tci.ptt, in the array
+# tci_ptt. An empty method is not understood: the caller says RIG. Returns 1,
+# the array empty, when they could not be had.
+tci_ptt_args() {
+  local out
+  tci_ptt=()
+  out=$(PYTHONPATH="$2" "$1" -m link705tci.ptt "$3" "$4" "$5") && [ -n "$out" ] || return 1
+  mapfile -t tci_ptt <<<"$out"
 }
 
 # tci_nap <seconds>: sleep, ended at once by a signal (the caller's trap runs

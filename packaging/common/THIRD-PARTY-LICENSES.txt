@@ -1,0 +1,147 @@
+Third-party components of Link705's packages
+============================================
+
+Link705 itself is under the MIT License (LICENSE beside this file,
+https://github.com/AC8L/Link705): the station, the TCI server, the pages, the
+launchers and benchprobe. The components below are other people's work, each
+under its own license. This file is about the packages for Linux and the Mac.
+The card has its own list, in its share/licenses.
+
+In every package
+
+  XARA (XaraNext 1.3.0), Copyright (c) 2026 x0rro: MIT (xara-LICENSE beside
+  this file). Program: bin/xara. Modified by one patch, --drive-max-db.
+  Source and patch:
+    https://github.com/AC8L/Link705/tree/main/third_party/xara
+  Varanny 0.3.5, Copyright (c) 2024 Island Magic Co.: MIT (varanny-LICENSE
+  beside this file). Program: bin/varanny. Built from the commit of its tag
+  0.3.5, 66a59f99123dc6201311109ac2105610d5d6dd8f; in the packages for Linux
+  unmodified. Source:
+    https://github.com/islandmagic/varanny
+  Hamlib: the programs lib/hamlib/rigctl and lib/hamlib/rigctld
+  GPL-2.0-or-later (hamlib-COPYING beside this file), the library linked into
+  each LGPL-2.1-or-later (hamlib-COPYING.LIB), but for the files of Hamlib
+  named below; one of them is GPL-3.0-or-later, one GPL-2.0-only. A file of
+  Hamlib that gives no terms of its own is not named.
+  share/hamlib-models.txt is the programs' list of radios. Built unmodified
+  from one commit of the branch of Hamlib pull request 2441 (the TX-500MP),
+  7fb4b57917b9d50cec2aee4f5a040e2f369edbb8. Source:
+    https://github.com/AC8L/Hamlib
+    https://github.com/Hamlib/Hamlib/pull/2441
+
+Built into the programs
+
+  Each library and file below is named again, with its text, in
+  libraries-NOTICES.txt beside this file. ", Linux" and ", Mac": in the
+  programs for that system only.
+
+  In varanny and benchprobe
+    BSD-3-Clause  the Go standard library and runtime, go1.25.14
+  In benchprobe
+    BSD-3-Clause  golang.org/x/sys v0.45.0
+    BSD-3-Clause  go.bug.st/serial v1.8.0
+  In varanny
+    MIT                 github.com/cakturk/go-netstat v0.0.0-20200220111822-e5b49efee7a5, Linux
+    MIT                 github.com/cenkalti/backoff v2.2.1
+    Unlicense           github.com/gen2brain/malgo v0.11.10
+    Unlicense OR MIT-0  miniaudio 0.11.10, in malgo
+    Apache-2.0          github.com/go-ini/ini v1.67.0
+    MIT                 github.com/grandcat/zeroconf v1.0.0
+    BSD-3-Clause        github.com/miekg/dns v1.1.27
+    MIT                 github.com/texttheater/golang-levenshtein/levenshtein v0.0.0-20200805054039-cae8b0eaed6c
+    BSD-3-Clause        golang.org/x/crypto v0.0.0-20191011191535-87dc89f01550
+    BSD-3-Clause        golang.org/x/net v0.0.0-20200114155413-6afb5195e5aa
+    BSD-3-Clause        golang.org/x/sys v0.11.0
+  In xara
+    MIT OR Apache-2.0          the Rust standard library, 1.85.1
+    Apache-2.0 OR MIT          addr2line 0.22.0
+    MIT OR Apache-2.0          gimli 0.29.0
+    MIT OR Apache-2.0          hashbrown 0.15.2
+    MIT OR Zlib OR Apache-2.0  miniz_oxide 0.7.4, Linux
+    Apache-2.0 OR MIT          object 0.36.7
+    MIT/Apache-2.0             rustc-demangle 0.1.24
+    0BSD OR MIT OR Apache-2.0  adler2 2.0.1
+    MIT                        alsa-sys 0.3.1, Linux
+    MIT OR Apache-2.0          libc 0.2.191
+    MIT OR Zlib OR Apache-2.0  miniz_oxide 0.8.9
+    MIT OR Apache-2.0          num-complex 0.4.6
+    MIT OR Apache-2.0          num-integer 0.1.47
+    MIT OR Apache-2.0          num-traits 0.2.19
+    MIT OR Apache-2.0          primal-check 0.3.4
+    MIT OR Apache-2.0          rustfft 6.4.1
+    MIT OR Apache-2.0          strength_reduce 0.2.4
+    MIT OR Apache-2.0          transpose 0.2.3
+  In the Rust standard library that xara is built with
+    0BSD OR MIT OR Apache-2.0                                       adler 1.0.2
+    MIT OR Apache-2.0                                               backtrace 0.3.74, commit 4d7906bb24ae91ee6587127020d360f5298f9e7e
+    MIT/Apache-2.0                                                  cfg-if 1.0.0
+    MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)  compiler_builtins 0.1.140
+    MIT OR Apache-2.0                                               libc 0.2.169
+    Unlicense OR MIT                                                memchr 2.7.4
+  In rigctl and rigctld
+    MIT                               cJSON 1.7.15 (lib/cJSON.c)
+    BSD-1-Clause                      uthash 2.3.0 (tests/uthash.h)
+    public domain                     MD5 by Solar Designer (security/md5.h)
+    its own notice                    AES String Crypt 1.1, password.c only (security/password.c)
+    GPL-2.0-or-later OR BSD-3-Clause  Video for Linux Two header file (rigs/tuner/videodev2.h), Linux
+    LGPL-2.0-or-later                 CM108 sound chip support: cm108.c, cm108.h (src)
+    GPL-2.0-only                      WiNRADiO receiver interface header (rigs/winradio/linradio/wrapi.h), Linux
+    GPL, no version given             CommRadio back end: commradio.c, frame.c, frame.h (rigs/commradio)
+    GPL-3.0-or-later                  precise_time.c of flrig (lib/precise_time.c)
+
+In the AppImage and the Mac package
+
+  CPython 3.13.18: Python Software Foundation License Version 2. Folder:
+  python/. Source:
+    https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz
+  In lib/pylib/, with the license text of each in its folder
+  <name>-<version>.dist-info there:
+    Flask 3.1.3         BSD-3-Clause  https://github.com/pallets/flask
+    Waitress 3.0.2      ZPL-2.1       https://github.com/Pylons/waitress
+    Werkzeug 3.1.9      BSD-3-Clause  https://github.com/pallets/werkzeug
+    Jinja2 3.1.6        BSD-3-Clause  https://github.com/pallets/jinja
+    MarkupSafe 3.0.4    BSD-3-Clause  https://github.com/pallets/markupsafe
+    ItsDangerous 2.2.0  BSD-3-Clause  https://github.com/pallets/itsdangerous
+    click 8.5.1         BSD-3-Clause  https://github.com/pallets/click
+    blinker 1.9.0       MIT           https://github.com/pallets-eco/blinker
+  In Werkzeug: Silk icon set 1.3 by Mark James, CC-BY-2.5 or CC-BY-3.0
+  (werkzeug/debug/shared/ICON_LICENSE.md):
+    http://www.famfamfam.com/lab/icons/silk/
+
+  In the AppImage only. The text of each part has the name of the part, beside
+  this file; what a part is changed by is in
+  https://github.com/AC8L/Link705/tree/main/packaging/appimage
+    alsa-utils 1.2.14: the programs aplay (arecord is a link to it), amixer and
+      alsactl in tools/. aplay and amixer GPL-2.0-or-later, with
+      amixer/volume_mapping.c under the ISC license; alsactl GPL-2.0-only,
+      because of five of its files; two header files LGPL-2.1-or-later.
+      Unmodified. Text: alsa-utils. Source:
+        https://www.alsa-project.org/files/pub/utils/alsa-utils-1.2.14.tar.bz2
+    cpython: the notices of the software inside CPython as it is built here,
+      zlib 1.2.11 (Zlib) among it, from the package zlib1g-dev
+      1:1.2.11.dfsg-2ubuntu9.2 of Ubuntu 22.04. Text: cpython.
+    The texts of Flask, Waitress and what they need are here once more: flask,
+      waitress, werkzeug, jinja2, markupsafe, itsdangerous, click, blinker.
+  The first part of the AppImage, before its files, is the AppImage runtime, one
+  static program made of:
+    appimage-runtime  MIT  AppImage/type2-runtime, commit
+      fedfad51acc2860b2916a1eef32ba4a500ff31ef, with MD5 of WjCryptLib (public
+      domain). Modified by runtime.patch. Source:
+        https://github.com/AppImage/type2-runtime
+    libfuse 3.15.0  LGPL-2.1  linked statically. Modified by the runtime's own
+      patches/libfuse/mount.c.diff. Source:
+        https://github.com/libfuse/libfuse/releases/tag/fuse-3.15.0
+      To link the runtime with another libfuse: build-runtime.sh is the whole
+      build, sources.conf names each source, and the runtime's is given too.
+    squashfuse 0.5.2  BSD-2-Clause  https://github.com/vasi/squashfuse
+    musl 1.2.5        MIT           https://musl.libc.org
+    zlib 1.4          Zlib          https://zlib.net
+    zstd 1.6.0        BSD-3-Clause  https://github.com/facebook/zstd
+    mimalloc 2.1.7    MIT           https://github.com/microsoft/mimalloc
+    gcc 14.2.0        GPL-3.0-or-later WITH GCC-exception-3.1, its start files
+      and libgcc      https://gcc.gnu.org
+
+Used by the deb, not in it: packages of the system
+
+  Python, Flask, Waitress, bash and the ALSA library and utilities. The
+  license of each is in /usr/share/doc/<package>/copyright.

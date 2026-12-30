@@ -11,6 +11,7 @@ RTS, so the launcher below hands open_port a clear_lines that does nothing,
 as test_serialport.py does; no test opens a real serial port.
 """
 import asyncio
+import logging
 import os
 import select
 import signal
@@ -27,6 +28,8 @@ from fake_tx500mp import FakeTX500MP
 from link705tci import rigctld, server
 from link705tci.cat_lab599 import Lab599
 from link705tci.cat_rigctl import RigctlLink
+from link705tci.catbase import CatError
+from link705tci.rigstatus import RigStatus
 
 TCI = Path(__file__).resolve().parents[1]
 
@@ -43,11 +46,19 @@ class PtyRadio:
 
     The server opens the slave by its path. Every command the fake receives
     is kept, whole and with its ';', in commands.
+
+    What the server writes reaches this class's thread a moment later: on
+    Linux an answer of the server on its socket can be here first. So commands
+    and tx() write a mark of their own into the port, behind all that was
+    written until then, and wait for it to come out. What they give is then
+    exactly what the server had written when they were asked.
     """
 
     def __init__(self, fake):
         self.fake = fake
-        self.commands = []
+        self._commands = []
+        self._marks = 0             # marks written
+        self._mark = threading.Event()
         self.master, self.slave = os.openpty()
         self.path = os.ttyname(self.slave)
         self._stop = False
@@ -68,11 +79,31 @@ class PtyRadio:
             while b";" in buf:
                 cmd, _, buf = buf.partition(b";")
                 text = cmd.decode("ascii", "replace") + ";"
-                self.commands.append(text)
+                if text == f"~{self._marks};":
+                    self._mark.set()
+                    continue
+                self._commands.append(text)
                 self.fake.write(text.encode())
                 out = self.fake.read(4096)
                 if out:
                     os.write(self.master, out)
+
+    def _catch_up(self):
+        self._mark.clear()
+        self._marks += 1
+        os.write(self.slave, b"~%d;" % self._marks)
+        assert self._mark.wait(5), "the pretend radio does not read its port"
+
+    @property
+    def commands(self):
+        """What the server has written to the port until now."""
+        self._catch_up()
+        return list(self._commands)
+
+    def tx(self):
+        """Whether what the server has written until now leaves the radio keyed."""
+        self._catch_up()
+        return self.fake.tx
 
     def mds(self, since=0):
         return [c for c in self.commands[since:] if c.startswith("MD")]
@@ -254,15 +285,15 @@ def test_key_and_unkey(rig):
     assert c.ask("T 0") == "RPRT 0\n"
     assert r.radio.commands[-1] == "RX;" and not r.fake.tx
     assert c.ask("t") == "0\n"
-    assert c.ask("T 2") == "RPRT 0\n" and r.fake.tx      # PTT from mic or data port: keyed
-    assert c.ask("\\set_ptt 0") == "RPRT 0\n" and not r.fake.tx
-    assert c.ask("T 5") == "RPRT -1\n" and not r.fake.tx
+    assert c.ask("T 2") == "RPRT 0\n" and r.radio.tx()      # PTT from mic or data port: keyed
+    assert c.ask("\\set_ptt 0") == "RPRT 0\n" and not r.radio.tx()
+    assert c.ask("T 5") == "RPRT -1\n" and not r.radio.tx()
 
 
 def test_unkey_when_client_goes(rig):
     r = rig()
     c = r.client()
-    assert c.ask("T 1") == "RPRT 0\n"
+    assert c.ask("T 1") == "RPRT 0\n" and r.radio.tx()
     c.close()
     assert until(lambda: not r.fake.tx and r.radio.commands[-1] == "RX;", 1)
 
@@ -270,7 +301,7 @@ def test_unkey_when_client_goes(rig):
 def test_unkey_at_limit(rig):
     r = rig(RIGCTLD_MAX_TX_SECONDS="1")
     c = r.client()
-    assert c.ask("T 1") == "RPRT 0\n"
+    assert c.ask("T 1") == "RPRT 0\n" and r.radio.tx()
     assert until(lambda: not r.fake.tx, 2)
     assert r.radio.commands[-1] == "RX;"
     assert c.ask("t") == "0\n"
@@ -279,7 +310,7 @@ def test_unkey_at_limit(rig):
 def test_a_key_again_does_not_restart_the_limit(rig):
     r = rig(RIGCTLD_MAX_TX_SECONDS="1")
     c = r.client()
-    assert c.ask("T 1") == "RPRT 0\n"
+    assert c.ask("T 1") == "RPRT 0\n" and r.radio.tx()
     time.sleep(0.6)
     assert c.ask("T 1") == "RPRT 0\n"
     assert until(lambda: not r.fake.tx, 0.9)
@@ -376,7 +407,7 @@ def test_cat_rigctl_client_understands_it(rig):
     link.key()
     assert link.status().tx and r.fake.tx
     link.unkey()
-    assert not r.fake.tx
+    assert not r.radio.tx()
     link._drop()
 
 
@@ -504,3 +535,221 @@ def test_key_and_unkey_from_two_clients_in_any_order(first, radio_order):
     assert last == ("TX;" if keyed else "RX;")
     if keyed:
         assert limit_running and has_keyer
+
+
+# Whether the radio answers, on record.
+
+def says(path, word):
+    return lambda: path.exists() and path.read_text() == word + "\n"
+
+
+def test_the_record_follows_the_radio_from_the_start(rig, tmp_path):
+    path = tmp_path / "rig-status"
+    r = rig(TCI_RIG_STATUS=str(path))
+    assert says(path, "connected")()
+    c = r.client()
+    r.fake.silent = True
+    assert c.ask("f") == "RPRT -6\n"
+    assert says(path, "disconnected")()
+    r.fake.silent = False
+    assert c.ask("f") == "7074000\n"
+    assert says(path, "connected")()
+
+
+def test_a_radio_that_never_answered_leaves_no_record(rig, tmp_path):
+    path = tmp_path / "rig-status"
+    r = rig(FakeTX500MP(silent=True), wait=False, TCI_RIG_STATUS=str(path))
+    assert r.proc.wait(10) == 1
+    assert not path.exists()
+
+
+def on_server(path, body, *, idle_poll=0.05):
+    """Runs body(srv, fake) on a rig control in this process."""
+    fake = FakeTX500MP(mode=6)
+
+    async def go():
+        srv = rigctld.RigServer(Lab599(fake, timeout=0.05), bind="127.0.0.1", port=0, max_tx=60,
+                                idle_poll=idle_poll, rig_status=RigStatus(str(path), rigctld.log))
+        await srv.start()
+        try:
+            await body(srv, fake)
+        finally:
+            await srv.close()
+        n = len(fake.writes)
+        await asyncio.sleep(idle_poll * 3 if idle_poll < 1 else 0)
+        assert len(fake.writes) == n                        # nothing is read after close
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+    asyncio.run(go())
+    return fake
+
+
+async def wait_for(cond, timeout=2.0):
+    end = time.monotonic() + timeout
+    while not cond() and time.monotonic() < end:
+        await asyncio.sleep(0.01)
+    return cond()
+
+
+def answer_lines(caplog):
+    return [r.getMessage() for r in caplog.records if "answer" in r.getMessage()]
+
+
+def test_a_quiet_radio_is_read_and_each_change_is_noted_and_said_once(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    path = tmp_path / "rig-status"
+
+    async def body(srv, fake):
+        assert await wait_for(says(path, "connected"))
+        fake.silent = True
+        assert await wait_for(says(path, "disconnected"))
+        assert (await srv.command("f", "me", "me")) == "RPRT -6\n"     # said already
+        n = fake.writes.count("IF;")
+        assert await wait_for(lambda: fake.writes.count("IF;") >= n + 2)
+        fake.silent = False
+        assert await wait_for(says(path, "connected"))
+        assert (await srv.command("f", "me", "me")) == "7074000\n"
+    fake = on_server(path, body)
+    assert set(fake.writes) == {"IF;"}
+    assert answer_lines(caplog) == ["the radio does not answer: no reply to 'IF;' in 0.05 s",
+                                    "the radio answers again"]
+
+
+@pytest.mark.parametrize("line", ["t", "m", "v", "s", "\\chk_vfo", "\\get_powerstat",
+                                  "\\dump_state", "T 0", "M USB 0"])
+def test_a_command_the_radio_did_not_answer_does_not_say_it_answers(tmp_path, caplog, line):
+    # What is answered from memory, and what is sent without an answer to wait for.
+    caplog.set_level(logging.INFO)
+    path = tmp_path / "rig-status"
+
+    async def body(srv, fake):
+        fake.silent = True
+        assert (await srv.command("f", "me", "me")) == "RPRT -6\n"
+        assert not (await srv.command(line, "me", "me")).startswith("RPRT -")
+        assert says(path, "disconnected")()
+    on_server(path, body, idle_poll=5.0)
+    assert len(answer_lines(caplog)) == 1
+
+
+def test_a_radio_in_use_is_not_read_beside_the_commands(tmp_path):
+    async def body(srv, fake):
+        for _ in range(20):
+            await srv.command("M USB 0", "me", "me")
+            await asyncio.sleep(0.02)
+        assert "IF;" not in fake.writes
+        assert await wait_for(lambda: "IF;" in fake.writes)
+    on_server(tmp_path / "rig-status", body, idle_poll=0.2)
+
+
+def test_a_keyed_radio_is_not_read(tmp_path):
+    async def body(srv, fake):
+        assert (await srv.command("T 1", "me", "me")) == "RPRT 0\n"
+        n = len(fake.writes)
+        await asyncio.sleep(0.3)
+        assert fake.tx and len(fake.writes) == n
+        assert (await srv.command("T 0", "me", "me")) == "RPRT 0\n"
+        assert await wait_for(lambda: len(fake.writes) > n + 1)
+    on_server(tmp_path / "rig-status", body)
+
+
+def test_a_read_that_waited_for_the_port_is_dropped_when_the_radio_was_keyed(tmp_path):
+    async def body(srv, fake):
+        srv._cat_lock.acquire()
+        await asyncio.sleep(0.15)               # the server's own read waits for the port
+        srv.keyed = True
+        srv._cat_lock.release()
+        await asyncio.sleep(0.1)
+        assert fake.writes == []
+        srv.keyed = False
+    on_server(tmp_path / "rig-status", body)
+
+
+def test_a_read_that_waits_for_the_port_at_close_is_dropped(tmp_path):
+    fake = FakeTX500MP(mode=6)
+
+    async def go():
+        srv = rigctld.RigServer(Lab599(fake, timeout=0.05), bind="127.0.0.1", port=0, max_tx=60,
+                                idle_poll=0.02)
+        await srv.start()
+        srv._cat_lock.acquire()
+        await asyncio.sleep(0.1)
+        await srv.close()
+        srv._cat_lock.release()
+        await asyncio.sleep(0.1)
+        assert fake.writes == []
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("reader", ["idle read", "read back"])
+def test_no_status_read_comes_before_the_unkey_that_is_waiting(tmp_path, monkeypatch, reader):
+    # The radio still transmits between unkey() and its RX;. A status read
+    # that is due then would hold the port, and the RX; with it.
+    monkeypatch.setattr(rigctld, "READ_BACK_SECONDS", 0.1)
+
+    async def body(srv, fake):
+        read_waits = asyncio.Event()
+        radio = srv.radio
+
+        async def rx_after_the_read(fn, *args):
+            # The RX; is handed over behind the read, as in a busy event loop.
+            if fn == srv._send_unkey:
+                await asyncio.wait_for(read_waits.wait(), 2)
+                await asyncio.sleep(0.05)
+            elif fn != srv._send_key:
+                read_waits.set()
+            return await radio(fn, *args)
+        if reader == "read back":
+            assert (await srv.command("F 7102000", "me", "me")) == "RPRT 0\n"
+        assert (await srv.command("T 1", "me", "me")) == "RPRT 0\n"
+        n = len(fake.writes)
+        srv.radio = rx_after_the_read
+        srv._cat_lock.acquire()
+        unkey = asyncio.ensure_future(srv.unkey())
+        try:
+            await asyncio.wait_for(read_waits.wait(), 2)
+            await asyncio.sleep(0.1)            # both wait for the port
+            assert fake.tx and len(fake.writes) == n
+        finally:
+            srv._cat_lock.release()
+        assert await unkey
+        assert fake.writes[n] == "RX;" and not fake.tx
+        if reader == "idle read":               # and the reads go on afterwards
+            assert await wait_for(lambda: "IF;" in fake.writes[n:])
+    on_server(tmp_path / "rig-status", body, idle_poll=0.05 if reader == "idle read" else 5.0)
+
+
+def test_an_unkey_the_radio_does_not_take_is_noted(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    path = tmp_path / "rig-status"
+
+    async def body(srv, fake):
+        assert (await srv.command("f", "me", "me")) == "7074000\n"
+        assert says(path, "connected")()
+
+        def refused():
+            raise CatError("no reply")
+        srv.cat.unkey = refused
+        assert (await srv.command("T 0", "me", "me")) == "RPRT -6\n"
+        assert says(path, "disconnected")()
+    on_server(path, body, idle_poll=5.0)
+    assert answer_lines(caplog) == ["the radio does not answer: no reply"]
+
+
+def test_an_answer_that_breaks_the_read_does_not_end_the_reads(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    path = tmp_path / "rig-status"
+
+    async def body(srv, fake):
+        assert await wait_for(says(path, "connected"))
+        status, calls = srv.cat.status, []
+
+        def broken():
+            calls.append(1)
+            return int(float("inf"))
+        srv.cat.status = broken
+        assert await wait_for(says(path, "disconnected"))
+        assert await wait_for(lambda: len(calls) >= 3)
+        srv.cat.status = status
+        assert await wait_for(says(path, "connected"))
+    on_server(path, body)
+    said = answer_lines(caplog)
+    assert len(said) == 2 and "OverflowError" in said[0] and said[1] == "the radio answers again"

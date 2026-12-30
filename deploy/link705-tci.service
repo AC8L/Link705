@@ -1,5 +1,5 @@
 [Unit]
-Description=TCI server: the radio found when TCI is switched on, for JTDX, WSJT-X Improved, MSHV and other TCI programs
+Description=TCI server: the card's saved radio, for JTDX, WSJT-X Improved, MSHV and other TCI programs
 Wants=network-online.target
 After=network-online.target
 # The TCI server, Varanny, the qFT8 bridge and the IC-705 emulator never hold
@@ -14,9 +14,9 @@ RuntimeDirectory=link705-tci
 # of the automatic restart reaches the radio, and it must find the serving
 # file of the radio that was served. An explicit stop still removes it.
 RuntimeDirectoryPreserve=restart
-# The radio (found when TCI is switched on: tci-detect) and the server's own
-# settings. The radio's sound device and CAT port belong to the groups audio
-# and dialout, which link705 is in.
+# The server's own settings. The radio is the saved one (radio.json). The
+# radio's sound device and CAT port belong to the groups audio and dialout,
+# which link705 is in.
 EnvironmentFile=/etc/link705/tci.env
 # The precheck comes first and is the one command here that can stop a
 # start: without a radio chosen, or for a Hamlib radio without rigctld, the

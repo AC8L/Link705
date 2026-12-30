@@ -66,8 +66,9 @@
 | **Tailscale** | Shown only while the Tailscale switch on the Main page is on. Install or update Tailscale, with a progress bar; join your Tailscale network once, with a sign-in link; see the card's state, its name and the address to type into qFT8. |
 | **SSH** | The **SSH login** of a card flashed from the image (SSH is off until you generate a password there). Shown on a card flashed from the image, and on any card that has joined Tailscale, where it says that SSH answers only at the card's Tailscale address. |
 | **GPS** | Shown only while the GPS switch on the Main page is on. What the card uses, the time, every GPS source with its state, and the choice of a GPS port for a GPS the card cannot recognise. See [GPS and the time server](#gps-and-the-time-server). |
-| **TCI** | Shown while the TCI Server is on or has failed. The radios found, and the choice between Automatic and a single radio. See [TCI Server](#tci-server). |
-| **Varanny** | Shown while Varanny is on or has failed. What it serves, the modem to choose in RadioMail, the callsign the modem identifies with, and the radios found. See [Winlink with RadioMail](#winlink-with-radiomail-varanny-and-xara). |
+| **Radio** | Shown while the TCI Server or Varanny is on or has failed. The radio both of them serve: its status, model, CAT port, baud rate, PTT method and sound card, and **Detect**. See [The radio for TCI and Varanny](#the-radio-for-tci-and-varanny). |
+| **TCI** | Shown while the TCI Server is on or has failed. Which TCI server runs, what is served, and the address for your program. See [TCI Server](#tci-server). |
+| **Varanny** | Shown while Varanny is on or has failed. What it serves, the modem to choose in RadioMail, and the callsign the modem identifies with. See [Winlink with RadioMail](#winlink-with-radiomail-varanny-and-xara). |
 | **Update** | Shown only while the Updates switch on the Main page is on. The card's version, the latest release, and the button that updates the card. See [Updating a card](#updating-a-card). |
 | **Digirig Zero hat** | Not a page of its own: fit the [hat](#digirig-zero-hat) and the card finds it at boot. The Sound page shows it as one box with the transmit and receive levels of Radio A and Radio B, with defaults for the TX-500MP, and the bridge offers its serial ports to qFT8: `/dev/ttySC0` for Radio A, `/dev/ttySC1` for Radio B. |
 
@@ -110,9 +111,10 @@ power bank:
   and off until you switch it on; it is not in the image, and the card
   downloads it only when you press **Install** on its Tailscale page. See
   [Remote operation with Tailscale](#remote-operation-with-tailscale).
-- **Nothing to configure on the card.** Your radio's type, port and sound
+- **Nothing to configure for qFT8.** Your radio's type, port and sound
   device are chosen in qFT8 on your device, as usual. The card passes every
-  radio plugged into it straight through.
+  radio plugged into it straight through. (The TCI Server and Varanny are
+  told the radio once, on the [Radio tab](#the-radio-for-tci-and-varanny).)
 - **Managed from a browser.** A small web interface handles Wi-Fi, sound
   levels, the bridge's password, installing and updating qFT8, Tailscale,
   reboot, shutdown and factory reset.
@@ -148,9 +150,9 @@ repository (`deploy/licenses/`):
   (c) 2026 x0rro): a VARA-compatible modem written in Rust. XARA is currently
   maintained by NR5P: [NR5P/xara](https://github.com/NR5P/xara).
 - [**Varanny**](https://github.com/islandmagic/varanny) 0.3.5, by Island Magic
-  Co. (MIT): the launcher RadioMail talks to. The card does not carry its
-  source: the build downloads the released program from Varanny's own
-  releases and checks it against a sum kept in this repository.
+  Co. (MIT): the launcher RadioMail talks to. This repository does not carry
+  its source: the build fetches one fixed commit of Varanny's own repository
+  (named in [`deploy/varanny.source`](deploy/varanny.source)) and compiles it.
 
 ### TCIBridge, by Chris Olson, AC9KH
 
@@ -189,6 +191,8 @@ There are three ways to get a Link705 card. The first is the easiest.
 | **A** | [Flash the ready image](#a-flash-the-ready-image) | Raspberry Pi Imager |
 | **B** | [Install on your own Raspberry Pi OS card](#b-install-on-your-own-raspberry-pi-os-card) | A card with Raspberry Pi OS Lite (64-bit) and SSH |
 | **C** | [Build the image yourself](#c-build-the-image-yourself) | Docker |
+
+No card? Link705 also runs as a program [on a Linux computer](#on-a-linux-computer-experimental).
 
 ### A. Flash the ready image
 
@@ -230,17 +234,29 @@ There are three ways to get a Link705 card. The first is the easiest.
    sudo ./install.sh
    ```
 
-   The installer uses only this git repository: the clone it is run from,
-   or a fresh clone of `main`. It builds Link705's programs on the Pi (if Go
-   is missing or too old, it first installs Go from go.dev, checked against
-   its SHA-256), which takes a few minutes on a Pi Zero 2 W the first time.
+   Link705 itself comes from this git repository: the clone the installer is
+   run from, or a fresh clone of `main`. The installer builds Link705's
+   programs on the Pi, which takes a few minutes on a Pi Zero 2 W the first
+   time. It builds them with one exact version of Go, which this repository
+   names. If the Pi does not have that version, the installer first downloads
+   it from go.dev, checks it against the SHA-256 kept in this repository, and
+   puts it in `/usr/local/go`, in place of another Go that is there.
    Then it sets up the card: packages, users, the web pages, the card's own
    network and the read-only file system. It is safe to run again: the same
    one line **updates** a Link705 card and keeps its settings; a card that
    is already read-only is writable for the run and read-only again after.
-   It does not build Varanny and XARA, so Varanny stays off on a card set up
-   this way: the image brings them, and so does the Update tab at the next
-   release after the one installed.
+   Hamlib, XARA and Varanny are built on the Pi too, each from a source fixed
+   in this repository: no published program of them is downloaded. For that
+   the installer adds Debian's compilers (C and Rust) and build tools, about
+   850 MB, which stay installed. On a Pi with little memory, such as the Pi
+   Zero 2 W, it uses a swap file of 1 GB while it builds. After the builds it
+   overwrites that file with zeros and removes it, which takes some time too.
+   The first run needs 3.7 GB free on such a card; with less, the installer
+   says so and stops before it installs Go and the compilers. The first run
+   is long on a Pi Zero 2 W, and for much of it nothing is printed. Let it
+   work: a second run started meanwhile is refused. What was built is kept on
+   the card, and a later run builds only what has changed. If a build fails,
+   the installer stops and the card's Link705 stays as it was.
 3. `sudo reboot`. The card comes back read-only.
    - **Set up over Wi-Fi** (the usual way): the installer sets the card to
      Wi-Fi Client, so it stays on that network. It answers at
@@ -266,7 +282,8 @@ The image lands in `dist/` as `link705-<version>.img.xz`;
 flash it as in [A](#a-flash-the-ready-image). The build downloads the stock
 **Raspberry Pi OS Lite (64-bit)** image from raspberrypi.com, checks it against
 the SHA-256 pinned in [`image/base-image.conf`](image/base-image.conf),
-compiles the Go programs, and runs the card's own installer,
+builds the Go programs, Hamlib, XARA and Varanny from source, and runs the
+card's own installer,
 [`scripts/install-card.sh`](scripts/install-card.sh), inside the image.
 On an arm64 machine (Apple Silicon Mac, Raspberry Pi 4/5) it takes a few
 minutes; on x86-64 the script sets up emulation and it takes longer.
@@ -278,8 +295,9 @@ Options pass through to the builder, for example a different Wi-Fi country
 ./image/docker-build.sh --wifi-country DE
 ```
 
-On a Linux machine without Docker, run the builder directly: `make build`
-(needs Go), then `sudo image/build-image.sh`. Its options are described at
+On a Linux machine you can also run the builder directly: `make build`, then
+`sudo image/build-image.sh`. `make build` needs Go and Docker: Hamlib, XARA
+and Varanny are built in containers. The builder's options are described at
 the top of [`image/build-image.sh`](image/build-image.sh).
 
 ### First use
@@ -310,8 +328,15 @@ version at the foot of every page links to it. Switched off, the tab is gone
 and the card looks nothing up. The Update tab shows the card's version and
 the latest release. Press **Update to X.Y** and confirm once. The card puts the radio in standby, downloads the release's
 update file, checks it against the release's `SHA256SUMS`, installs it and
-restarts. Your settings stay: Wi-Fi, qFT8, the bridge password, Tailscale and
-the mode. A power cut during the install is finished at the next boot.
+restarts. Your settings stay: Wi-Fi, qFT8, the bridge password, Tailscale,
+the radio and the mode. A power cut during the install is finished at the next boot.
+
+If the TCI tab was on **Automatic** before 1.5-beta4: the card no longer looks
+for a radio at every switch-on. The update saves the radio that is in the
+card's settings; with none there, the card looks for one when TCI or Varanny
+is switched on, until one is saved. After changing radios, press **Detect** on the
+[Radio tab](#the-radio-for-tci-and-varanny), or choose the new one there and
+press **Save & Apply Settings**.
 
 - Only newer releases are offered. To go back, flash an older image.
 - Betas (versions such as `1.3-beta2`, marked pre-release on the release page)
@@ -327,9 +352,9 @@ the mode. A power cut during the install is finished at the next boot.
   [B](#b-install-on-your-own-raspberry-pi-os-card)).
 - A card set up with the one-line installer updates with the installer:
   `curl -fsSL https://raw.githubusercontent.com/AC8L/Link705/main/install.sh | sudo bash`
-  The installer does not build Varanny and XARA, so Varanny stays off on
-  such a card: the image brings them, and so does the Update tab at the next
-  release after the one installed.
+  It builds from source again only what has changed since its last run on the
+  card, Hamlib, XARA and Varanny included. The first run that builds these
+  three is long on a Pi Zero 2 W and needs 3.7 GB free on the card.
 
 ### Remote operation with Tailscale
 
@@ -500,6 +525,36 @@ on the bench]; press "Generate" there for a password of the card's own, or
 > setup the radio then transmits continuously. See
 > [`docs/pi-setup.md`](docs/pi-setup.md), "Client settings".
 
+## On a Linux computer (experimental)
+
+These packages are experimental. The Link705 card on a Raspberry Pi Zero 2 W is the only fully tested way to run Link705 so far. That card is made from the ready image, or by a manual build on your own Raspberry Pi OS card with `install.sh`.
+
+If the radio stands beside a computer, Link705 can run there: its pages, the
+[TCI Server](#tci-server) and [Varanny](#winlink-with-radiomail-varanny-and-xara),
+without a card. Download one file from the
+[releases](https://github.com/AC8L/Link705/releases), install it, and open
+`http://localhost:8705` on that computer.
+
+| Your computer | File |
+|---|---|
+| Raspberry Pi OS or Debian, 12 or 13, on a Pi (64-bit) | `link705-<version>-linux-arm64.deb` |
+| Debian 12 or 13, or Ubuntu 24.04, on a PC | `link705-<version>-linux-amd64.deb` |
+| Another 64-bit Linux, as new as Ubuntu 22.04 or Debian 12 | `link705-<version>-linux-aarch64.AppImage` or `-x86_64.AppImage` |
+
+A beta can come without some of these files: the release's own page lists the ones it has.
+
+The qFT8 bridge, TCIBridge, the Digirig Zero hat, GPS, and the Wi-Fi, SSH,
+Tailscale and Update pages are only on a card. No package has been tried on a radio yet. How to
+install, upgrade and remove each one: [Packages](docs/packages.md).
+
+**On a Raspberry Pi there are three ways:**
+
+| | For | What it does to the Pi |
+|---|---|---|
+| [Image](#a-flash-the-ready-image) | a Pi that is only Link705 | everything, from a fresh card; read-only |
+| [`install.sh`](#b-install-on-your-own-raspberry-pi-os-card) | the same, from an existing Raspberry Pi OS Lite | takes the Pi over: network, sound, read-only disk |
+| [deb](docs/packages.md#deb) | a Pi that does other things too | adds one program, one service and a system user of its own; `apt` installs what they need |
+
 ## Digirig Zero hat
 
 The image carries the drivers for the
@@ -604,6 +659,70 @@ On your device, in qFT8's settings:
 The pictures come from the bench: the TX-500MP on Radio B (`/dev/ttySC1`),
 with the hat's DIP 8 OFF.
 
+## The radio for TCI and Varanny
+
+The TCI Server and Varanny serve one radio, and you tell the card which once,
+on the **Radio** tab. The tab is shown while TCI or Varanny is on or has
+failed. The qFT8 Bridge does not use it: there the radio is chosen in qFT8.
+The tab has the fields of [TCIBridge](#tcibridge-beta)'s own page, under the
+same names.
+
+**Rig Status**, at the top, says whether the radio answers, and is read again
+every two seconds: **Connected (Lab599 TX-500MP)** while it does,
+**Disconnected from rig** while it does not (switched off, unplugged, or no
+radio that can be served), **Starting...** until the TCI Server has asked it.
+Varanny talks to the radio only while a program's session runs; between
+sessions the line says **Idle** with the radio's name. With TCIBridge as the
+TCI server the line is TCIBridge's own.
+
+| Field | What to choose |
+|---|---|
+| **Filter Radio Models** | Type part of a maker's or a radio's name, for example `IC-7300`: the list below then holds only the models with it. |
+| **Transceiver Model (Hamlib)** | Your radio, from Hamlib's list. |
+| **Serial / CAT Port** | The radio's CAT port, by its whole name: a USB serial port, or Radio A or Radio B of the [Digirig Zero hat](#digirig-zero-hat) (`/run/link705-tci/ports/Digirig_Zero-Radio_B`). |
+| **CAT Baud Rate** | The speed the radio's CAT port is set to. |
+| **PTT Method** | How the radio is keyed: **CAT Command (RIG)**, **RTS Line**, **DTR Line** or **VOX / None**. The Lab599 radios are always keyed by CAT. |
+| **USB Audio Interface** | The radio's sound card, by its name and its ALSA device. The hat's is `DigirigZero (plughw:DigirigZero,0)`; it goes only with Radio A or Radio B. |
+
+**Save & Apply Settings** keeps the five settings on the card and restarts
+the service that is on. The card's own TCI server, Varanny and
+[TCIBridge](#tcibridge-beta) all use them.
+
+**Detect** looks for the radio and saves it for you. It recognises two radios,
+the Lab599 TX-500MP and the QRP Labs QMX+ (Hamlib's list calls it
+`QRPLabs QMX`). It looks at the USB ports first, then at Radio A and Radio B
+of the hat, and saves the first radio it recognises. On a USB port it takes a
+radio only with a sound card beside it, its own or one on the same USB hub.
+When it recognises none, nothing is changed. The GPS's ports are never opened.
+A program using the radio is cut off while Detect runs.
+
+With no radio saved, switching TCI or Varanny on runs this search once. With
+a radio saved, the card opens no other port to look for one: a saved radio
+that is unplugged is waited for. After changing radios, press **Detect** or
+choose the new one and **Save & Apply Settings**.
+
+**What has been tried.** Any radio that Hamlib controls over a serial port can
+be chosen. Only the TX-500MP and the QMX+ have been on the bench: the TX-500MP
+also with the Radio tab, in receive only; the QMX+ only before the tab existed,
+with Debian's Hamlib, which the card used then. Other radios are untested. So
+is keying by RTS, DTR or VOX, on any radio. The TX-500MP is driven by the
+card's own driver, in its DIG mode. Any other radio gets Hamlib's `PKTUSB`
+(and `PKTLSB`) as its digital mode; the QMX+ gets its own. Use a dummy load
+the first time.
+
+**Hardware handshake is off.** The card runs Hamlib without hardware handshake
+and holds RTS and DTR off, except the line chosen as PTT Method. A radio whose
+CAT waits for RTS (Yaesu's "CAT RTS" menu item, on by default on several) must
+have that switched off in the radio's own menu. This has not been tried on
+such a radio.
+
+**DIP switch 7 on the Digirig Zero hat.** With DIP 7 ON, RTS keys the radio.
+The card holds RTS and DTR off on a radio's port, but for the one line you
+chose as PTT Method, and a short RTS pulse at the moment a port is opened is
+possible. Keep DIP 7 OFF unless you need RTS keying, and use a dummy load the
+first time you press Detect, switch TCI or Varanny on, or save a radio on the
+hat.
+
 ## TCI Server
 
 The card can also serve one radio over **TCI** (Expert Electronics'
@@ -614,13 +733,15 @@ but the program itself. The TCI Server and the qFT8 Bridge use the same radio
 and sound card, so only one of them runs at a time: switching one on
 switches the other off.
 
-1. Plug the radio into a USB port of the card: its CAT port and its sound
-   card. Tried: the QRP Labs QMX+ (one USB cable). The TX-500MP has its own
-   driver (no Hamlib); on the Digirig Zero hat it is Radio A or B.
-2. On the **Main** page, switch the **TCI Server** on. The card finds the
-   radio itself (see "Finding the radio" below) and serves it. The TCI tab
-   shows what was found; the Main page's row says where the program
-   connects: `<card name>.local:40001`.
+1. Plug the radio into the card: its CAT port and its sound card. A USB
+   radio goes into a USB port; a radio with cables, such as the TX-500MP, can
+   go on the Digirig Zero hat's Radio A or Radio B.
+2. On the **Main** page, switch the **TCI Server** on. With no radio saved,
+   the card looks for one (see [The radio for TCI and
+   Varanny](#the-radio-for-tci-and-varanny)). For another radio, or if none is
+   found, set it on the **Radio** tab and press **Save & Apply Settings**.
+   The Main page's row
+   says where the program connects: `<card name>.local:40001`.
 3. In the program: JTDX, for example, has *Settings → Radio → Rig: TCI Client
    RX1*, server `link705.local:40001`, PTT method CAT.
 
@@ -628,40 +749,6 @@ While TCI is on, the card also announces the server on the network (Bonjour,
 service type `_tci._tcp`, as "Link705 on <card name>"), the way radios with a
 TCI server of their own do. A program that looks for TCI servers finds the
 card by itself; in any other, type the address as above.
-
-**Finding the radio.** Switching TCI on, and **Detect again** on the **TCI**
-tab, look at the card's radio ports in this order: the USB ports, sorted by
-their name in `/dev/serial/by-id`; then, on the Digirig Zero hat, Radio A
-(`/dev/ttySC0`, the left channel of its sound card) and Radio B
-(`/dev/ttySC1`, the right channel). A radio known by its USB name is taken
-by the name; any other port is asked with the radio's ID command (nothing
-else is sent, never a mode or a frequency). GPS ports are left out and
-never opened: a u-blox (known by its USB maker), the QMX+'s second port and
-the port chosen on the GPS tab. The first radio found is served. One radio is served at a time, on port 40001, and once it is
-served nothing takes over until you switch TCI on again or press Detect
-again.
-
-The **TCI** tab is shown while TCI is on or has failed. It lists the radios
-found (port, radio, how it was found) and lets you choose **Automatic** or a
-single radio. A chosen radio is served only when detection confirms it, by
-its USB name or by its ID reply on its port. **Save** takes only a radio
-the last detection found answering (otherwise it says to press Detect
-again first), saves the choice and restarts the server at once. With a pin
-and its radio absent, switched off or holding another radio, no radio is
-served. With no radio found, TCI stays on and checks every 2
-seconds without opening any port. It picks up the saved radio when its USB
-cable is plugged back in and, under Automatic, a USB radio it knows by name.
-It never picks up a hat radio by itself: press Detect again for that.
-
-**Detect again** stops TCI for up to about a minute, opens each port and asks
-it, then starts TCI again. A program connected over TCI is cut off.
-
-**DIP switch 7 on the Digirig Zero hat.** With DIP 7 ON, RTS keys the radio.
-Detection and the card's rigctld clear DTR and RTS straight after opening a
-port and start with both off, but a short RTS pulse at the moment a port
-is opened is possible. Keep DIP 7 OFF unless you need RTS keying, and use a
-dummy load the first time you switch TCI on or press Detect again with a
-radio on the hat.
 
 A few things to know:
 
@@ -675,6 +762,12 @@ A few things to know:
 - **CW is never offered**, and the radio is returned to receive when the
   program goes away, when its audio stops for a second, after 3 minutes of
   transmitting, and whenever the server stops or restarts.
+- **How the radio is keyed** is the Radio tab's **PTT Method**; the Lab599
+  radios are always keyed by CAT, whatever it says. The other choices, RTS,
+  DTR and VOX, are untested. With **VOX / None** the card cannot key or unkey
+  the radio: it plays the transmit audio and the radio's own VOX does the
+  rest, so what is said above about returning to receive is then up to the
+  radio.
 - **On a Mac,** a program blocked by *Privacy & Security → Local Network*
   cannot reach the card, and JTDX then says "TCI websocket error: Network".
   Allow it there. If it is allowed and still blocked, the app may be signed
@@ -682,7 +775,7 @@ A few things to know:
   `codesign --force --deep --sign - --identifier tech.jtdx /Applications/jtdx.app`,
   start it, and allow it once more.
 - The Digirig Zero hat's Radios A and B share one stereo sound card: Radio A
-  is its left channel and Radio B its right. Their tab entries say which.
+  is its left channel and Radio B its right. The side follows the port chosen.
 
 ### TCIBridge (beta)
 
@@ -697,19 +790,24 @@ is a beta: on the bench it has served a TX-500MP on the Digirig Zero hat.
    this) and checks it against a checksum it carries. TCIBridge is not part
    of the image.
 3. Choose **TCIBridge (beta)** and press **Save**. TCI restarts with it.
-4. Open TCIBridge's own page, `http://<card name>.local:58080` (the tab has
-   the link), choose the radio, its port, its speed and its sound device,
-   and save there. On the Digirig Zero hat the ports are listed as
-   `Digirig_Zero-Radio_A` and `Digirig_Zero-Radio_B`. The first time, the
-   page already holds the radio the card last found, when it is one Hamlib
-   knows. The TX-500MP is in the list as `Lab599 TX-500MP`.
+4. TCIBridge serves the radio saved on the card. Set it on the **Radio** tab,
+   or on TCIBridge's own page, `http://<card name>.local:58080` (the TCI tab
+   has the link). On the Digirig Zero hat its page lists the ports as
+   `Digirig_Zero-Radio_A` and `Digirig_Zero-Radio_B`. The TX-500MP is in the
+   list as `Lab599 TX-500MP`.
 5. In your program the TCI server is the same as before:
    `<card name>.local:40001`.
 
-What you set on TCIBridge's page is kept on the card and comes back after a
-restart. **Link705** and **Save** in the same box go back to the card's own
-server; **Remove** deletes TCIBridge and its settings from the card. A
-factory reset removes it too.
+The Radio tab and TCIBridge's page show the same radio, and a save on either
+is the card's saved radio. With no radio saved,
+TCIBridge starts with settings that name none, and the card does not take
+those for a radio. His page can also save what the Radio tab cannot,
+such as no port or a sound device left on "Auto-detect". TCIBridge keeps
+serving that; the card's own server and Varanny wait, and while one of them is
+on, the Radio tab says what is missing (not while TCIBridge is the one on).
+**Link705** and **Save** in the first box go back to the card's own server;
+**Remove** deletes TCIBridge from the card, and the saved radio stays. A
+factory reset removes both.
 
 How the card runs it:
 
@@ -720,7 +818,7 @@ How the card runs it:
   passed to the radio, and it is always keyed over CAT, whatever PTT method
   the page shows.
 - **RTS and DTR are held off** on the radio's port, but for the one line
-  chosen as PTT on its page (other radios only).
+  chosen as PTT (other radios only).
 - **Radio A and Radio B** each get their own side of the hat's sound card.
 - **The Sound page's levels stay** as you set them: TCIBridge does not
   change them.
@@ -728,8 +826,8 @@ How the card runs it:
   Tailscale included, with no password.** The card's own server takes
   clients from the card's own networks only. Use TCIBridge on a network you
   trust.
-- The TCI tab's radio list, its radio choice and **Detect again** belong to
-  the card's own server and are hidden while TCIBridge is chosen.
+- TCIBridge runs with the card's Hamlib, not the copy in its own download, so
+  its page lists the same radios as the Radio tab.
 - The card installs the one TCIBridge build its own version names. A newer
   build comes with a card update: the tab then offers **Update**.
 
@@ -743,14 +841,16 @@ for RadioMail is **Varanny**. Varanny, the TCI Server and the qFT8 Bridge use
 the same radio and sound card, so only one of them runs at a time: switching
 one on switches the others off.
 
-1. Plug the radio into the card: a USB radio into a USB port, or the TX-500MP
-   on the Digirig Zero hat's Radio A or Radio B. The TX-500MP is the radio on
-   the bench. The QMX+ has a profile on the card (it is the radio TCI was tried
-   with), but nobody has tried it with XARA on the card. Its profile gives
-   XARA a transmit level of 4 dB: with the same XARA on a Mac the QMX+ needed
-   that for full power [to be confirmed on the bench].
-2. On the **Main** page, switch **Varanny** on. The card finds the radio as the
-   TCI Server does (see "Finding the radio" under [TCI Server](#tci-server)).
+1. Plug the radio into the card: a USB radio into a USB port, or a radio with
+   cables, such as the TX-500MP, on the Digirig Zero hat's Radio A or Radio B.
+   The TX-500MP is the radio on the bench. The QMX+ has a profile on the card,
+   but nobody has tried it with XARA on the card. Its profile gives XARA a
+   transmit level of 4 dB: with the same XARA on a Mac the QMX+ needed that
+   for full power [to be confirmed on the bench].
+2. On the **Main** page, switch **Varanny** on. With no radio saved, the card
+   looks for one; otherwise it serves the saved one. Set or change it on the
+   **Radio** tab (see [The radio for TCI and
+   Varanny](#the-radio-for-tci-and-varanny)).
 3. Open the **Varanny** tab and enter your callsign, then **Save**. Varanny
    starts once there is a callsign and a radio; until then the Main page's row
    says which is missing.
@@ -763,12 +863,10 @@ RadioMail starts the modem when it connects and stops it when it is done. The
 card then returns the radio to receive.
 
 The **Varanny** tab is shown while Varanny is on or has failed. It lists what
-the card serves: the modem (its address and its two ports, 8300 and 8301),
-Varanny itself (port 8273) and rig control (port 4532, Hamlib's network
-protocol), the callsign field, and the radios found, as the TCI tab draws
-them, with **Detect again**. The radio is chosen as for the TCI Server: the
-first one found, and a radio pinned on the TCI tab stays pinned. It cannot be
-chosen on the Varanny tab.
+the card serves: the radio, the modem (its address and its two ports, 8300 and
+8301), Varanny itself (port 8273) and rig control (port 4532, Hamlib's network
+protocol), and the callsign field. The radio is the one saved on the **Radio**
+tab, the same as for the TCI Server.
 
 **The callsign.** The modem identifies with it. Lower case is made capitals;
 what is stored is 3 to 7 letters and digits with at least one of each, and an
@@ -783,21 +881,26 @@ refuses CW and CW-R and makes every other mode a client sets the radio's
 digital mode; and it refuses clients from outside the local, private,
 link-local and Tailscale addresses.
 
-- **The TX-500MP** is driven by the card's own driver, not Hamlib's: Hamlib's
-  TX-500MP entry cannot select DIG and could send the radio a CW mode.
-- **A radio driven through Hamlib (the QMX+)** has Hamlib's `rigctld` behind the
-  card's rig control, reachable from the card only. Its digital mode is
-  `HAMLIB_DIGU` in the radio's profile: RadioMail sets `PKTUSB`, in which the
-  QMX+ gave no decodable signal on the bench, and the card makes that the
-  QMX+'s own digital mode (Hamlib's `PKTLSB`). The QMX+ itself has not been
-  tried with XARA on the card yet [to be confirmed on the bench]. It stays in
-  its digital mode after a session.
+- **The TX-500MP** is driven by the card's own driver, not through Hamlib.
+- **Every other radio** has Hamlib's `rigctld` behind the card's rig control,
+  reachable from the card only. Its digital mode is Hamlib's `PKTUSB`, unless
+  the card has a profile for the radio that names another: RadioMail sets
+  `PKTUSB`, in which the QMX+ gave no decodable signal on the bench, and the
+  card makes that the QMX+'s own digital mode (Hamlib's `PKTLSB`). The QMX+
+  itself has not been tried with XARA on the card yet [to be confirmed on the
+  bench]. It stays in its digital mode after a session.
+- **Keying** follows the Radio tab's **PTT Method**, as under
+  [TCI Server](#tci-server): the Lab599 radios by CAT always; RTS, DTR and
+  VOX are untested, and with **VOX / None** the card cannot key or unkey the
+  radio.
 
 For every radio, the card tells rig control to receive (`T 0`) whenever the
 modem ends, for any reason, and returns the radio to receive at every stop
 and start of Varanny. So the radio is returned to receive when RadioMail goes
 away, when the Wi-Fi drops, when the modem or Varanny is stopped, and when the
 switch is turned off; XARA itself also lets go of the key after 30 seconds.
+The exception is a radio set to **VOX / None**: the card sends it nothing to
+return it to receive, and only the radio's own VOX does that.
 
 On the bench, with the TX-500MP on a dummy load, the radio was back in receive
 after a stop in the middle of a call, after the client vanished, after XARA
@@ -833,7 +936,7 @@ A few things to know:
   frequency was put back. Receiving a message over the air is still
   [to be confirmed on the bench].
 - On the Digirig Zero hat, DIP switch 7 and the dummy load advice under
-  [TCI Server](#tci-server) apply.
+  [The radio for TCI and Varanny](#the-radio-for-tci-and-varanny) apply.
 
 ## GPS and the time server
 
@@ -1075,6 +1178,18 @@ not been tried.
 
 ## Status
 
+**1.5-beta6.** A new tab, **Radio**, holds the radio that the TCI Server and
+Varanny serve: its model from Hamlib's list, the CAT port, the baud rate, the
+PTT method and the sound card, with a line that says whether the radio
+answers. See [The radio for TCI and Varanny](#the-radio-for-tci-and-varanny).
+The TCI and Varanny tabs have lost their radio boxes, and
+[TCIBridge](#tcibridge-beta) takes its settings from the same tab. Hamlib,
+XARA and Varanny are built from source, for the image and by `install.sh`.
+Link705 also comes as a program for a Linux computer, as a deb and as an
+AppImage: see [On a Linux computer](#on-a-linux-computer-experimental).
+These packages are experimental. The Link705 card on a Raspberry Pi Zero 2 W is the only fully tested way to run Link705 so far. That card is made from the ready image, or by a manual build on your own Raspberry Pi OS card with `install.sh`.
+No package has been tried on a radio yet.
+
 **1.5-beta3.** Two faults of the card's own TCI server are fixed. Both had
 one cause: what the server read from the radio just before a program's
 command was told to the program, just after it, as a change on the radio. A
@@ -1139,15 +1254,17 @@ emulator** that will let apps written for the IC-705 (such as RadioMail for
 Winlink) use other radios. It is under construction and hidden on the card
 until it works.
 
-Not yet tried on a real card: `install.sh`'s build of the programs on the
-Pi (tested only in an arm64 container). Reports are welcome.
+Not yet tried on a real card: `install.sh`'s build of Link705's programs,
+Hamlib, XARA and Varanny on the Pi (tested only in an arm64 container, the
+last three with a Pi Zero 2 W's memory). Reports are welcome.
 
 ## How the image is built
 
 Every merge to `main` that brings a new version builds the image on GitHub
 Actions and publishes it as a [release](https://github.com/AC8L/Link705/releases): the image, the update
 file that cards on 1.3 or later install from their Update tab, and
-`SHA256SUMS`. Every pull request builds it too
+`SHA256SUMS`. The [packages](docs/packages.md) come after them, and
+`SHA256SUMS` covers all of these files. Every pull request builds the image too
 and attaches it to the run. The workflow uses the same
 [`image/build-image.sh`](image/build-image.sh) as way C.
 
@@ -1156,7 +1273,8 @@ A change that is documentation only (`README.md`, `LICENSE`, `docs/`,
 makes no release: no card would get anything new.
 
 For development: `make test` runs the shell, web and Go tests, `make build`
-cross-compiles the Go programs, and `make card-install PI=<user>@<host>`
+cross-compiles the Go programs and builds Hamlib, XARA and Varanny in
+containers (it needs Docker), and `make card-install PI=<user>@<host>`
 installs the working tree on a card over SSH. See
 [`docs/development.md`](docs/development.md) and
 [`docs/pi-setup.md`](docs/pi-setup.md).
@@ -1168,9 +1286,11 @@ installs the working tree on a card over SSH. See
 | `web/` | The card's web pages: a small Flask app, plain files that are easy to change, with their tests |
 | `deploy/` | systemd units, the helpers behind the pages, radio model files, settings examples |
 | `tci/` | The TCI server and Varanny's rig control: plain Python (the standard library only), with their tests |
+| `station/` | The program that serves the pages and runs the services on a computer without the card's system |
+| `packaging/` | The deb and the AppImage: build scripts, pinned sources, tests |
 | `third_party/xara/` | The source archives of XARA, the modem Varanny starts, with their sums |
 | `install.sh` | The one-line installer for a running Raspberry Pi OS card |
-| `scripts/` | The card installer, the qFT8 installer, and the shell tests |
+| `scripts/` | The card installer, the qFT8 installer, the builds of Hamlib, XARA and Varanny, and the shell tests |
 | `image/` | The image builder (`docker-build.sh`, `build-image.sh`), the pinned stock image, and the card's first-boot step |
 | `cmd/`, `internal/` | Go programs: `link705d` (IC-705 emulator, in progress), `benchprobe` (bench tool), `capdump` (Icom LAN capture decoder) |
 | `docs/` | Setting up and using the card, and development notes |
@@ -1192,14 +1312,24 @@ Copyright © 2026 Sardar Azari. Licensed under the [MIT License](LICENSE).
 ### Third-Party Components
 
 The card's image and update file bundle **XARA** (`MIT`, with one patch;
-currently maintained by [NR5P](https://github.com/NR5P/xara)) and unmodified
-binaries of **Varanny** (`MIT`). The image also has the Linux
-**ES8328 driver** (`GPLv2`, with Digirig's patch) and Raspberry Pi OS with
-Debian's packages, among them **Hamlib** (`GPLv2+` / `LGPLv2.1+`). **qFT8**
+currently maintained by [NR5P](https://github.com/NR5P/xara)), **Varanny**
+(`MIT`), built unmodified from
+[islandmagic/varanny](https://github.com/islandmagic/varanny), and **Hamlib**
+(`GPLv2+` programs, `LGPLv2.1+` library), built unmodified from
+[AC8L/Hamlib](https://github.com/AC8L/Hamlib), which has the TX-500MP. The
+image also has the Linux **ES8328 driver** (`GPLv2`, with Digirig's patch) and
+Raspberry Pi OS with Debian's packages. **qFT8**
 (© Luis Quesada Torres, all rights reserved), **Tailscale**
 (`BSD 3-Clause`) and **TCIBridge** (`BSD 3-Clause`, with a Hamlib build of
 its own) are not included: the card downloads them when you ask for
 them. See [`THIRD-PARTY-LICENSES.txt`](deploy/licenses/THIRD-PARTY-LICENSES.txt)
 for license details and corresponding source code links.
+
+The [packages](docs/packages.md) hold XARA, Varanny and Hamlib too, and the
+AppImage also Python, Flask and Waitress with their parts, alsa-utils and the
+AppImage runtime: see the packages' own
+[`THIRD-PARTY-LICENSES.txt`](packaging/common/THIRD-PARTY-LICENSES.txt). The
+source of the GPL and LGPL parts is in each release that has packages, as
+`link705-<version>-package-sources.tar.gz`.
 
 <p align="center"><br><b>73 de AC8L</b></p>

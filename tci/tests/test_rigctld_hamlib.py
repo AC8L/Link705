@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from link705tci import rigctld
+from link705tci.ptt import rigctld_args
 from test_rigctld import TCI, Client, free_port, until
 
 FAKE = r'''#!%(python)s
@@ -132,9 +133,39 @@ def test_starts_rigctld_on_localhost_in_the_digital_mode_and_in_receive(rig):
     a = r.backend()
     port = a[a.index("-t") + 1]
     assert a == ["-m", "2057", "-r", "/dev/serial/by-id/usb-QMX", "-s", "115200", "-T", "127.0.0.1",
-                 "-t", port, "--set-conf=rts_state=OFF,dtr_state=OFF"]
+                 "-t", port, *rigctld_args("RIG", "/dev/serial/by-id/usb-QMX", 2057)]
     assert int(port) != r.port
     assert "set_mode PKTLSB 0" in r.lines() and r.ptt() == ["set_ptt 0"]
+
+
+def test_rts_as_the_ptt_line_is_given_to_rigctld(rig):
+    r = rig(CAT_PTT="RTS")
+    assert r.backend()[-5:] == ["-p", "/dev/serial/by-id/usb-QMX", "-P", "RTS", "--set-conf=serial_handshake=None,dtr_state=OFF"]
+
+
+def test_with_no_ptt_method_keying_is_only_remembered(rig):
+    r = rig(CAT_PTT="NONE")
+    c = Client(r.port)
+    assert c.ask("t") == "0\n"
+    assert c.ask("T 1") == "RPRT 0\n"
+    assert c.ask("t") == "1\n"
+    assert c.ask("T 0") == "RPRT 0\n"
+    assert c.ask("t") == "0\n"
+    c.close()
+    r.proc.terminate()
+    assert r.ended()[0] == 0
+    assert not [x for x in r.lines()[1:] if "ptt" in x]
+
+
+def test_the_program_is_the_cards_own_hamlib():
+    c = rigctld.config(dict(CAT_DEVICE="/dev/x"))
+    assert (c.program, c.ptt) == ("/usr/local/lib/link705/hamlib/rigctld", "RIG")
+
+
+@pytest.mark.parametrize("model", ["2050", "2060"])
+def test_a_lab599_radio_is_keyed_by_cat_whatever_is_set(model):
+    e = dict(CAT_DRIVER="hamlib", CAT_DEVICE="/dev/x", HAMLIB_MODEL=model, CAT_PTT="NONE")
+    assert rigctld.config(e).ptt == "RIG"
 
 
 @pytest.mark.parametrize("asked", ["PKTUSB 3000", "USB 0", "PKTLSB 0", "FM 0"])
@@ -231,7 +262,7 @@ def test_a_rigctld_that_is_not_there_is_exit_1(rig):
 
 
 @pytest.mark.parametrize("bad", [dict(HAMLIB_MODEL=""), dict(HAMLIB_DIGU="none"), dict(HAMLIB_DIGU="CW"),
-                                 dict(CAT_DRIVER="yaesu")])
+                                 dict(CAT_DRIVER="yaesu"), dict(CAT_PTT="CAT")])
 def test_bad_settings_are_refused(bad):
     e = dict(CAT_DRIVER="hamlib", CAT_DEVICE="/dev/x", HAMLIB_MODEL="2057", HAMLIB_DIGU="PKTLSB")
     e.update(bad)

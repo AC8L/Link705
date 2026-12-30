@@ -1,0 +1,6 @@
+# Tags of lintian's that are errors and are accepted for this package: the tag,
+# then the reason. What lintian says of maintainer scripts, systemd, permissions,
+# owners or paths is corrected in the package, and never accepted here.
+no-changelog not a package of Debian's archive; the release notes are the changelog
+statically-linked-binary benchprobe is a Go program built without C
+unstripped-binary-or-object the Go programs keep their symbols, as on the card

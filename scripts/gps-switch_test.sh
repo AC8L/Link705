@@ -7,14 +7,17 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/.."
 script="$repo/deploy/helpers/gps.sh"
-tmp="$(mktemp -d)"; trap 'chmod -R u+rwx "${tmp:?}" 2>/dev/null; rm -rf "${tmp:?}"' EXIT
+# A whole path without links: radio-config follows none.
 fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
+tmp="$(mktemp -d)" && [ -d "$tmp" ] && tmp="$(cd "$tmp" && pwd -P)" || fail "there is no temporary folder"
+trap 'chmod -R u+rwx "${tmp:?}" 2>/dev/null; rm -rf "${tmp:?}"' EXIT
 
 root="$tmp/root"; sys="$tmp/sys"; etc="$root/etc/link705"; byid="$root/dev/serial/by-id"
 avahi="$root/etc/avahi/services"; dnsm="$root/etc/NetworkManager/dnsmasq-shared.d"
 mkdir -p "$tmp/bin" "$tmp/lib"
 cp "$repo/deploy/helpers/card-lib.sh" "$tmp/lib/card-lib.sh"
+printf '#!/bin/sh\nexec python3 -I "%s" "$@"\n' "$repo/deploy/helpers/radio-config.py" > "$tmp/lib/radio-config"; chmod 0755 "$tmp/lib/radio-config"
 
 cat > "$tmp/bin/systemctl" <<EOT
 #!/bin/sh
@@ -126,7 +129,7 @@ tty ttyACM1 20a0; link "$QMX0" ttyACM1
 tty ttyACM2 20a0; link "$QMX5" ttyACM2
 tty ttySC0 ""; link usb-sc0 ttySC0
 printf '{"cat_device": "/dev/serial/by-id/%s"}\n' "$CP" > "$etc/config.json"
-printf 'CAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/%s\n' "$TCIR" > "$etc/tci.env"
+printf '{"rig_model": 1, "serial_port": "/dev/serial/by-id/%s"}\n' "$TCIR" > "$etc/radio.json"
 for n in "$CP" "$TCIR" "$QMX0" usb-sc0 "$UBLOX" "$QMX5"; do
   : > "$tmp/calls"
   run port "/dev/serial/by-id/$n"; rc=$?
@@ -158,24 +161,27 @@ rm "$etc/config.json"; mkdir "$etc/config.json"
 run port "/dev/serial/by-id/$OTHER"; rc=$?
 [ "$rc" -eq 2 ] && [ ! -e "$etc/gps.env" ] || fail "corrupt_config_refuses: unreadable config: exit $rc"
 rmdir "$etc/config.json"
-mkdir "$etc/tci.env"
+mv "$tmp/lib/radio-config" "$tmp/lib/aside"
 run port "/dev/serial/by-id/$OTHER"; rc=$?
-[ "$rc" -eq 2 ] || fail "unreadable_tci_env_refuses: exit $rc"
-[ ! -e "$etc/gps.env" ] || fail "unreadable_tci_env_refuses: gps.env written"
-grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "unreadable_tci_env_refuses: changed things: $(calls)"
-rmdir "$etc/tci.env"
+mv "$tmp/lib/aside" "$tmp/lib/radio-config"
+[ "$rc" -eq 2 ] || fail "unknown_saved_radio_refuses: exit $rc"
+[ ! -e "$etc/gps.env" ] || fail "unknown_saved_radio_refuses: gps.env written"
+grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "unknown_saved_radio_refuses: changed things: $(calls)"
+printf '{ not json' > "$etc/radio.json"
+run port "/dev/serial/by-id/$OTHER" || fail "a damaged radio.json is no radio saved: exit $?: $(cat "$tmp/err")"
+run port none; rm "$etc/radio.json"
 run port "/dev/serial/by-id/$OTHER" || fail "missing settings files are fine: exit $?"
-ok "corrupt_config_refuses, unreadable_tci_env_refuses (a directory in place of the file; chmod 000 does not stop root)"
+ok "corrupt_config_refuses (a directory in place of the file too; chmod 000 does not stop root), unknown_saved_radio_refuses (radio-config cannot be run); a damaged radio.json is no radio saved"
 
-# A radio setting in any path form: the plain /dev/tty path, or tci.env's.
+# A radio setting in any path form: the plain /dev/tty path, or radio.json's.
 reset
 tty ttyUSB1 0403; link "$OTHER" ttyUSB1
 printf '{"cat_device": "/dev/ttyUSB1"}\n' > "$etc/config.json"
 run port "/dev/serial/by-id/$OTHER"; rc=$?
 [ "$rc" -eq 2 ] && [ ! -e "$etc/gps.env" ] || fail "radio_setting_plain_tty_path: config.json: exit $rc"
-rm "$etc/config.json"; printf 'CAT_DEVICE=/dev/ttyUSB1\n' > "$etc/tci.env"
+rm "$etc/config.json"; printf '{"serial_port": "/dev/ttyUSB1"}\n' > "$etc/radio.json"
 run port "/dev/serial/by-id/$OTHER"; rc=$?
-[ "$rc" -eq 2 ] && [ ! -e "$etc/gps.env" ] || fail "radio_setting_plain_tty_path: tci.env: exit $rc"
+[ "$rc" -eq 2 ] && [ ! -e "$etc/gps.env" ] || fail "radio_setting_plain_tty_path: radio.json: exit $rc"
 ok "radio_setting_plain_tty_path"
 
 reset

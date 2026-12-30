@@ -32,7 +32,7 @@ def card(lib):
 
 def test_arguments_are_passed_as_they_are(lib, card, tmp_path):
     out = tmp_path / "args"
-    for name in ("set-mode", "power", "wifi", "radio-save", "qft8-fetch", "find-ports", "tci-save", "update"):
+    for name in ("set-mode", "power", "wifi", "radio-save", "qft8-fetch", "find-ports", "radio", "update"):
         helper(lib, name, 'for a in "$@"; do printf "%%s|" "$a"; done > "%s.%s"\n' % (out, name))
     assert card.set_mode("bridge; reboot") == Result(True, "", "")
     assert (tmp_path / "args.set-mode").read_text() == "bridge; reboot|"
@@ -42,10 +42,8 @@ def test_arguments_are_passed_as_they_are(lib, card, tmp_path):
     assert (tmp_path / "args.wifi").read_text() == "forget|11111111-2222-3333-4444-555555555555|"
     card.radio_save("tx500mp", "/dev/serial/by-id/a b", 9600)
     assert (tmp_path / "args.radio-save").read_text() == "tx500mp|/dev/serial/by-id/a b|9600|"
-    card.tci_save("tx500mp@/dev/ttySC0")
-    assert (tmp_path / "args.tci-save").read_text() == "tx500mp@/dev/ttySC0|"
-    card.tci_save("auto")
-    assert (tmp_path / "args.tci-save").read_text() == "auto|"
+    card.radio_set("2060", "/dev/ttySC0", "9600", "RIG", "Digirig Zero; x")
+    assert (tmp_path / "args.radio").read_text() == "save|2060|/dev/ttySC0|9600|RIG|Digirig Zero; x|"
     card.qft8_fetch()
     assert (tmp_path / "args.qft8-fetch").read_text() == "start|"
     card.qft8_check()
@@ -287,24 +285,10 @@ def test_tcibridge_that_takes_too_long_is_left_to_finish(lib, card):
     assert card.tcibridge("use-tcibridge") == Result(False, "", "timed out")
 
 
-def test_tci_detect_runs_detect_again_and_no_radio_found_is_not_a_failure(lib, card, tmp_path):
-    out = tmp_path / "args"
-    helper(lib, "tci-detect", 'for a in "$@"; do printf "%%s|" "$a"; done > "%s"\nexit 3\n' % out)
-    assert card.DETECT_TIMEOUT == 120
-    assert card.tci_detect().ok is True            # exit 3: no radio found, the pages say so
-    assert out.read_text() == "--again|"
-
-
-def test_tci_detect_failure_is_a_failure(lib, card):
-    helper(lib, "tci-detect", "echo broke >&2\nexit 1\n")
-    r = card.tci_detect()
-    assert r.ok is False and "broke" in r.err
-
-
-def test_tci_detect_that_takes_too_long_is_left_to_finish(lib, card):
-    helper(lib, "tci-detect", "sleep 2\n")
+def test_radio_detect_that_takes_too_long_is_left_to_finish(lib, card):
+    helper(lib, "radio", "sleep 2\n")
     card.DETECT_TIMEOUT = 0.2
-    assert card.tci_detect() is TIMED_OUT
+    assert card.radio_detect() is TIMED_OUT
 
 
 def test_set_mode_tci_may_take_as_long_as_detection_the_others_keep_the_usual_timeout(card, monkeypatch):

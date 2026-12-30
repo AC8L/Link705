@@ -32,11 +32,32 @@ done
 [ "$n" -gt 10 ] || fail "only $n required files read from install-card.sh"
 ok "every one of the $n files install-card.sh requires is staged"
 
+# app.py imports it: without it no page is served.
+[ -f "$tmp/stage/web/link705web/editions.py" ] || fail "web/link705web/editions.py is not staged"
+ok "web/link705web/editions.py is staged"
+
 [ -f "$tmp/stage/bin/capdump" ] || fail "bin/ lacks capdump from BIN_DIR"
 ok "every file of BIN_DIR is in bin/"
 
+# Hamlib: built into hamlib-arm64 beside BIN_DIR, staged as hamlib/.
+[ ! -e "$tmp/stage/hamlib" ] || fail "no hamlib-arm64 beside BIN_DIR, and the stage has hamlib/"
+mkdir -p "$tmp/h/linux-arm64" "$tmp/h/hamlib-arm64"
+cp "$tmp/bin"/* "$tmp/h/linux-arm64/"
+for f in rigctl rigctld models.txt COPYING COPYING.LIB .stamp; do echo "$f" > "$tmp/h/hamlib-arm64/$f"; done
+bash "$script" "$repo" "$tmp/stage-h" "$tmp/h/linux-arm64" || fail "staging with Hamlib failed"
+[ "$(ls -A "$tmp/stage-h/hamlib" | LC_ALL=C sort | tr '\n' ' ')" = "COPYING COPYING.LIB models.txt rigctl rigctld " ] ||
+  fail "hamlib/ holds: $(ls -A "$tmp/stage-h/hamlib")"
+for f in rigctl rigctld models.txt COPYING COPYING.LIB; do
+  cmp -s "$tmp/h/hamlib-arm64/$f" "$tmp/stage-h/hamlib/$f" || fail "hamlib/$f differs"
+done
+ok "bin/hamlib-arm64 beside BIN_DIR is staged as hamlib/ (without its stamp); without it there is no hamlib/"
+
 [ -z "$(find "$tmp/stage" \( -name __pycache__ -o -name .pytest_cache \))" ] || fail "a Python cache is staged"
 ok "no __pycache__ or .pytest_cache"
+
+[ ! -e "$tmp/stage/station" ] && [ ! -e "$tmp/stage/packaging" ] ||
+  fail "the card's stage holds station/ or packaging/"
+ok "no station/ and no packaging/: the install packages are not for the card"
 
 cmp -s "$repo/VERSION" "$tmp/stage/VERSION" || fail "VERSION is not the repository's"
 bash "$script" "$repo" "$tmp/stage2" "$tmp/bin" 1.3+abc1234 || fail "staging with a version text failed"

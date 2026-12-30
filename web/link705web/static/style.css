@@ -110,6 +110,13 @@ button.link { border: 0; background: none; padding: 0 0 0 6px; font: inherit; co
   text-decoration: underline; cursor: pointer; }
 
 .note { font-size: 12.5px; color: #51647a; margin-top: 8px; }
+/* The Radio tab, laid out as TCIBridge's own page: the status line in a
+   frame of its own under the heading, a gray example in the filter field, and
+   the button as wide as the fields. */
+.box p.rig-status { margin: 6px 0 2px; padding: 7px 9px; border: 1px solid #bdd3e6; border-radius: 6px;
+  background: #f3f9fd; color: #51647a; font-size: 12.5px; overflow-wrap: anywhere; }
+.field input::placeholder { color: #8a99a8; opacity: 1; }
+.btn.wide { display: block; width: 100%; }
 .notice { border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; font-size: 13.5px; }
 .box + .notice { margin-top: 10px; }
 .notice.error { background: #fde8e8; border: 1px solid #e0a0a0; }

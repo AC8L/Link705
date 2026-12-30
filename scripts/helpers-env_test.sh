@@ -62,6 +62,9 @@ bare 2 "$helpers/wifi.sh" forget not-a-uuid
 bare 2 "$helpers/wifi.sh" save
 bare 2 "$helpers/set-mode.sh" bogus
 bare 2 "$helpers/radio-save.sh"
+bare 2 "$helpers/radio.sh"
+bare 2 "$helpers/radio.sh" save
+bare 2 "$helpers/radio.sh" detect bogus
 bare 2 "$helpers/bridge-password.sh" bogus
 bare 2 "$helpers/bridge-once.sh" bogus
 bare 2 "$helpers/qft8-fetch.sh" bogus
@@ -88,7 +91,7 @@ bare 2 "$helpers/tailscale-watch.sh" bogus
 bare 2 "$helpers/factory-reset.sh" reset
 bare 2 "$helpers/factory-reset.sh" RESET x
 grep -q -E '^(mount|systemctl|flock|benchprobe|nmcli|amixer|alsactl)' "$tmp/calls" && fail "a refused run did something: $(tr '\n' '|' < "$tmp/calls")"
-ok "wifi, set-mode, radio-save, bridge-password, bridge-once, qft8-fetch, power, find-ports, readonly-fstab, sound, factory-reset, bridge-name, ssh-login, tailscale, tailscale-bind, tailscale-watch refuse bad input with no LINK705_* set, no unbound variable"
+ok "wifi, set-mode, radio-save, radio, bridge-password, bridge-once, qft8-fetch, power, find-ports, readonly-fstab, sound, factory-reset, bridge-name, ssh-login, tailscale, tailscale-bind, tailscale-watch refuse bad input with no LINK705_* set, no unbound variable"
 
 # qft8-fetch check with no network and no run directory: exit 1, its message.
 # back with no earlier version on this machine (no /opt/qft8): refused.

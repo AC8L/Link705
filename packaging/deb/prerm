@@ -1,0 +1,44 @@
+#!/bin/sh
+# Before the package's files are replaced or removed: stops the service, so that
+# the station returns the radio to receive with its own files still there.
+set -e
+root=${DPKG_ROOT:-}
+
+# ask PROPERTY: the service's property; empty when systemctl does not answer.
+ask() {
+  answer=$(systemctl show -p "$1" --value link705.service) || answer=
+  echo "$answer"
+}
+
+# ended_well STATE: whether the service, in STATE before the stop, ran or was
+# off, and its last end was a clean one. Not all that is wrong counts as failed
+# for systemd: a station that was killed and stopped before its automatic
+# restart is inactive, and so is one that a HUP ended. No answer counts as no.
+ended_well() {
+  case "$1" in active|inactive) ;; *) return 1 ;; esac
+  if systemctl is-failed --quiet link705.service; then return 1; fi
+  [ "$(ask Result)" = success ] && [ "$(ask ExecMainStatus)" = 0 ]
+}
+
+case "${1:-}" in
+  remove|upgrade|deconfigure|failed-upgrade)
+    # systemctl itself: deb-systemd-invoke does not stop a service where a
+    # policy-rc.d forbids it.
+    if [ -d "$root/run/systemd/system" ]; then
+      before=$(ask ActiveState)
+      if ! systemctl stop link705.service; then
+        echo "link705: the service could not be stopped; the radio may not be in receive: check it. See: journalctl -u link705" >&2
+      elif ! ended_well "$before"; then
+        echo "link705: the service did not stop cleanly; the radio may not be in receive: check it. See: journalctl -u link705" >&2
+      fi
+    fi
+    # What Python leaves when root has run the station by hand.
+    if [ -d "$root/usr/lib/link705" ]; then
+      find "$root/usr/lib/link705" -type d -name __pycache__ -prune -exec rm -rf {} + || :
+    fi
+    ;;
+  *)
+    echo "link705: prerm does not know '${1:-}'." >&2
+    exit 1
+    ;;
+esac

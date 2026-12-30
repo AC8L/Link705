@@ -38,6 +38,7 @@
 {% endif %}
 
 <table class="modes">
+{% if "bridge" in edition.rows %}
 <tr class="mode" id="bridge">
   {{ status(shown.bridge) }}
   <td>
@@ -55,8 +56,9 @@
   </td>
   {{ switch("bridge", modes.bridge, bridge_block) }}
 </tr>
-{# The TCI server: switching it on finds the radio itself; the TCI tab
-   shows what was found. It and the bridge use the same radio and sound
+{% endif %}
+{# The TCI server serves the radio saved on the Radio tab; switching it on
+   looks for one when none is saved. It and the bridge use the same radio and sound
    card, so switching one on switches the other off (set-mode). The switch
    is never held back for want of a radio. #}
 <tr class="mode" id="tci">
@@ -70,7 +72,7 @@
     {% elif tci.chosen %}
     <div class="hint">{{ tci.name }} · {{ tci.place }}{% if tci.address %} · in the program, TCI server {{ tci.address }}{% endif %}</div>
     {% elif tci_shown %}
-    <div class="hint">no radio found · see the <a href="/tci">TCI tab</a></div>
+    <div class="hint">{{ tci.no_radio }} · see the <a href="/radio">Radio tab</a></div>
     {% endif %}
     {% if modes.tci == "failed" %}<div class="reason">{{ modes.tci_error or "failed" }}</div>{% endif %}
   </td>
@@ -83,7 +85,7 @@
   {{ status(shown.varanny) }}
   <td>
     <div class="name">Varanny</div>
-    <div class="state {{ varanny_row.state }}">{{ varanny_row.line }}{% if varanny_row.more %}<span class="more"> · {{ varanny_row.more }}{% if varanny_row.tab %} <a href="/varanny">Varanny tab</a>{% endif %}</span>{% endif %}</div>
+    <div class="state {{ varanny_row.state }}">{{ varanny_row.line }}{% if varanny_row.more %}<span class="more"> · {{ varanny_row.more }}{% if varanny_row.tab == "varanny" %} <a href="/varanny">Varanny tab</a>{% elif varanny_row.tab == "radio" %} <a href="/radio">Radio tab</a>{% endif %}</span>{% endif %}</div>
     <div class="hint">for RadioMail and other Winlink programs</div>
     {% if modes.varanny == "failed" %}<div class="reason">{{ modes.varanny_error or "failed" }}</div>{% endif %}
   </td>
@@ -108,6 +110,7 @@
    Address row does not name the card in Tailscale (the switch off, or no
    connection), so that a join that is not the owner's is seen. #}
 {% set ts_on, ts_green, ts_more = ts_row %}
+{% if "tailscale" in edition.rows %}
 <tr class="mode" id="tailscale">
   {{ status('active' if ts_green else 'inactive') }}
   <td>
@@ -132,7 +135,9 @@
   </td>
   {{ toggle("/tailscale/switch", "to", "off" if ts_on else "on", ts_on, false) }}
 </tr>
+{% endif %}
 {# GPS and the Time server: rows like Tailscale's, switched on their own. #}
+{% if "gps" in edition.rows %}
 <tr class="mode" id="gps">
   <td class="status {{ gps_row.dot }}"></td>
   <td>
@@ -142,6 +147,8 @@
   </td>
   {{ toggle("/gps/switch", "to", "off" if gps_row.on else "on", gps_row.on, false) }}
 </tr>
+{% endif %}
+{% if "timeserver" in edition.rows %}
 <tr class="mode" id="timeserver">
   <td class="status {{ ts_row_time.dot }}"></td>
   <td>
@@ -151,10 +158,12 @@
   </td>
   {{ toggle("/timeserver/switch", "to", "off" if ts_row_time.on else "on", ts_row_time.on, false) }}
 </tr>
+{% endif %}
 {# Updates: always the last row. While it is on, the Update
    tab is there and the card can update itself from the Link705 release page;
    off (a fresh card, a factory reset) hides the tab. #}
 {% set up_on, up_more = up_row %}
+{% if "updates" in edition.rows %}
 <tr class="mode" id="updates">
   {{ status('active' if up_on else 'inactive') }}
   <td>
@@ -165,13 +174,15 @@
   </td>
   {{ toggle("/update/switch", "to", "off" if up_on else "on", up_on, false) }}
 </tr>
+{% endif %}
 </table>
 {% if emulator_ready %}
 <p class="note">Only one holds the radio: switching one on switches the others off. All off = standby. The choice is kept across reboots.</p>
 {% else %}
-<p class="note">Only one holds the radio: switching the bridge, TCI or Varanny on switches the others off. All off = standby. The choice is kept across reboots.</p>
+<p class="note">{{ edition.texts.main_note }}</p>
 {% endif %}
 
+{% if "qft8_box" in edition.rows %}
 <div class="box">
   <h2>Enter in qFT8 on the client</h2>
   <div class="kv"><span>Address</span><span>{{ address }}</span></div>
@@ -220,18 +231,21 @@
   <p class="note">1 to 32 letters, digits or -. Leave it empty for the card's own name ({{ bridge.name_own }}). The bridge restarts{% if not ts_way %}, and in qFT8 the bridge is then found under its new name. The card's address changes with it: &lt;name&gt;.local.{% elif not wifi_line %}. The card's name in Tailscale changes with it.{% else %}, and in qFT8 on the Wi-Fi the bridge is then found under its new name. The card's name changes with it, in Tailscale and on the Wi-Fi (&lt;name&gt;.local).{% endif %}</p>
 </div>
 
+{% endif %}
 {# SSH has its own page (the SSH tab). One thing of it stays here, so that it
    is not hidden behind a tab: a card from an image up to 1.0-Beta2 whose login
    still has that image's public password (card-state's default_login), with
    SSH on and no password generated yet. #}
-{% if ssh.offered and ssh.on and not ssh.generated and default_login_user == ssh.user %}
+{% if "ssh" in edition.tabs and ssh.offered and ssh.on and not ssh.generated and default_login_user == ssh.user %}
 <p class="notice error">The login {{ ssh.user }} still has the public password of the image this card was made from (raspberry). Make one of this card's own on the <a href="/ssh">SSH page</a>.</p>
 {% endif %}
 
+{% if "power" in edition.rows %}
 <hr>
 <div class="foot">
   <form method="post" action="/power"><input type="hidden" name="action" value="reboot"><button class="btn plain">Reboot</button></form>
   <form method="post" action="/power"><input type="hidden" name="action" value="poweroff"><button class="btn plain">Shut down</button></form>
   <form method="post" action="/factory-reset"><button class="btn danger">Factory reset</button></form>
 </div>
+{% endif %}
 {% endblock %}

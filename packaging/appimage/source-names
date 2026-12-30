@@ -1,0 +1,8 @@
+alsa-utils
+appimage-runtime
+libfuse
+squashfuse
+packaging/appimage/runtime.patch
+packaging/appimage/build-runtime.sh
+packaging/appimage/images.conf
+deploy/build-images.conf

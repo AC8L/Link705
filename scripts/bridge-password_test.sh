@@ -206,7 +206,7 @@ printf 'my-own-pass-1\n' | run set || fail "set: exit $?: $(cat "$tmp/err")"
 want='systemctl is-active qft8-bridge|systemctl stop qft8-bridge|mount -o remount,rw /|mount -o remount,ro /|systemctl start qft8-bridge|'
 [ "$(calls)" = "$want" ] || fail "set: calls were: $(calls)"
 printf 'QFT8_BRIDGE_PASSWORD=my-own-pass-1\n' | cmp -s - "$envf" || fail "set: bridge-password.env holds $(od -c "$envf" | head -3)"
-[ "$(stat -f %Lp "$envf" 2>/dev/null || stat -c %a "$envf")" = 600 ] || fail "set: bridge-password.env is not mode 0600"
+[ "$(stat -c %a "$envf" 2>/dev/null || stat -f %Lp "$envf")" = 600 ] || fail "set: bridge-password.env is not mode 0600"
 grep -q -E '^chown root:root .*/etc/link705/bridge-password\.env\.' "$tmp/calls" || fail "set: not made root:root before the rename: $(grep '^chown' "$tmp/calls")"
 grep -q 'my-own-pass-1' "$tmp/calls" "$tmp/err" && fail "set: the password is on a command line or in a message"
 ls "$root/etc/link705" | grep -q -v -x 'bridge-password.env' && fail "set: something else was left in /etc/link705: $(ls "$root/etc/link705")"

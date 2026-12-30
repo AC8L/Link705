@@ -1,0 +1,40 @@
+#!/bin/sh
+# After the package's files are in place: makes the user the station runs as,
+# and starts the service. After an upgrade or a removal that was given up it
+# only starts the service again, which prerm had stopped.
+set -e
+root=${DPKG_ROOT:-}
+
+# A service that was disabled on this computer stays disabled, and is not
+# started. No failure here fails the installation.
+start() {
+  if deb-systemd-helper --quiet was-enabled link705.service; then
+    deb-systemd-helper enable link705.service || :
+  else
+    deb-systemd-helper update-state link705.service || :
+  fi
+  if [ -d "$root/run/systemd/system" ]; then
+    systemctl --system daemon-reload || :
+    deb-systemd-invoke start link705.service || :
+  fi
+}
+
+case "${1:-}" in
+  configure)
+    # The service makes the settings folder itself.
+    if ! getent passwd link705 > /dev/null; then
+      adduser --quiet --system --group --no-create-home --home /var/lib/link705-station --shell /usr/sbin/nologin link705
+    fi
+    # The radio's serial port and its sound device.
+    adduser --quiet link705 dialout
+    adduser --quiet link705 audio
+    start
+    ;;
+  abort-upgrade|abort-remove|abort-deconfigure)
+    start
+    ;;
+  *)
+    echo "link705: postinst does not know '${1:-}'." >&2
+    exit 1
+    ;;
+esac

@@ -135,3 +135,27 @@ def test_link_that_cannot_connect_is_a_cat_error():
         raise ConnectionRefusedError("rigctld is not running")
     with pytest.raises(CatError):
         RigctlLink(refuse).status()
+
+
+# A radio whose PTT is not used (CAT_PTT=NONE: VOX, or keyed by hand)
+
+def test_without_ptt_the_radio_is_never_asked_for_it_nor_told():
+    r = FakeRigctld(ptt=1)
+    c = Rigctl(r, ptt=False)
+    assert c.status().tx is False
+    c.key()
+    assert c.status().tx is True
+    c.unkey()
+    assert c.status().tx is False
+    assert not [x for x in r.sent if "ptt" in x]
+
+
+def test_a_link_without_ptt_passes_it_on():
+    from link705tci.cat_rigctl import RigctlLink
+    r = FakeRigctld()
+    link = RigctlLink(lambda: r, ptt=False)
+    link.key()
+    assert link.status().tx is True
+    link.unkey()
+    assert link.status().tx is False
+    assert not [x for x in r.sent if "ptt" in x]

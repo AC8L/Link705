@@ -2,18 +2,26 @@
 #
 #   pull request to main   tests, then the image, attached to the run (7 days)
 #   push to main (merge)   with a new VERSION: the same, then a GitHub release
-#                          with the image
+#                          with the image and the install packages
 #   run by hand            tests and the image, with a Wi-Fi country of choice
 #
 # What builds nothing (the first job, "What changed", decides; the jobs after
-# it are then skipped, which a required check counts as passed):
+# it are then skipped, but for the one named below; a required check counts
+# a skipped job as passed):
 #   a pull request that is documentation only (README.md, LICENSE, docs/,
-#     3DPrints/: scripts/docs-only.sh has the list): no tests, no image. The
-#     tests here do not read those files and no card gets them;
+#     3DPrints/: scripts/docs-only.sh has the list): no image, and of the tests
+#     only those that read documentation (make test-docs, in the job "Shell
+#     tests"): scripts/bridge-name_test.sh (the card's name in the guides),
+#     scripts/image-metadata_test.sh (the pictures' metadata) and
+#     packaging/common/stage_test.sh (the design of the install packages). The
+#     other tests do not read those files and no card gets them;
 #   a push to main that leaves VERSION as it was: no tests, no image, no
 #     release. A card is offered only a newer version, so there is nothing
 #     to release; the pull request's run already tested the merged result.
 # When the job cannot tell, everything runs.
+#
+# The shell tests (make test-sh, the packages' own included) are a job beside
+# the other tests, and the image and the packages wait for both.
 #
 # Where the jobs run: in AC8L/Link705 on all of the above. In a private
 # repository (a fork or a working tree kept apart) on pull requests and runs by
@@ -23,14 +31,31 @@
 # whose pages show <VERSION>+<commit> at their foot, kept 2 days as the run's
 # artifact link705-image-<commit>. Nothing about the public build changes.
 #
+# The install packages (packages.yml) are built and tested beside the image, in
+# AC8L/Link705 whenever the image is; in a private repository only in a run by
+# hand with "packages" on, since a Mac's minutes cost more there.
+#
+# "Release files" waits for the image and the packages and puts together what a
+# release holds (packaging/release/release-files.sh has the rules). It runs
+# wherever both were built, on pull requests too, so everything but the
+# publishing is tried before a merge. "Release" checks the sums and publishes.
+#
+# When a package job fails, or a package that can be built is missing, there is
+# no release. The repository variable RELEASE_WITHOUT_PACKAGES set to true lets
+# one go out all the same, with the packages that are there; a missing one is
+# said in the run's summary. Nothing else is let through by it.
+#
 # The image is built natively on an arm64 runner: image/build-image.sh
 # downloads the pinned Raspberry Pi OS Lite (64-bit) image, checks its SHA-256
-# and runs scripts/install-card.sh inside it. A release holds three files:
-# the image, the update file (link705-<VERSION>-update.tar.gz, which a card on
-# 1.3 or later installs from its Update page) and SHA256SUMS; the SHA-256 of
-# the image and of the update file are also in the release notes. install.sh needs no release: it
+# and runs scripts/install-card.sh inside it. A release holds the three files a
+# card needs: the image, the update file (link705-<VERSION>-update.tar.gz, which
+# a card on 1.3 or later installs from its Update page) and SHA256SUMS; the
+# SHA-256 of the image and of the update file are also in the release notes.
+# After them come the install packages and the source of their GPL and LGPL
+# parts, each with its line in SHA256SUMS. install.sh needs no release: it
 # builds from the git repository. The stock Raspberry Pi OS image is only kept
-# in the workflow's cache.
+# in the workflow's cache. Every action is named by its commit and Go is the
+# version go.mod's toolchain line names (docs/development.md, "What is pinned").
 #
 # This file is kept in the maintainer's private working tree and synced to
 # github.com/AC8L/Link705 (scripts/sync-public.sh).
@@ -47,6 +72,10 @@ on:
         description: Wi-Fi country of the image (ISO 3166, two capital letters)
         required: true
         default: US
+      packages:
+        description: Also build the install packages (always done in the public repository)
+        type: boolean
+        default: false
 
 concurrency:
   group: build-image-${{ github.ref }}
@@ -62,8 +91,9 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       build: ${{ steps.decide.outputs.build }}
+      docs: ${{ steps.decide.outputs.docs }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # All of the history: a push is compared with the commit main was at.
           fetch-depth: 0
@@ -78,8 +108,10 @@ jobs:
           #     (scripts/docs-only.sh). It is checked out as its merge with
           #     main, so its first parent is main;
           #   a push to main that leaves VERSION as main had it before.
-          # A run by hand always builds.
+          # A run by hand always builds. docs=true only for the first: the
+          # tests that read documentation then run.
           build=true
+          docs=false
           why="the tests run and the image is built."
           case "$EVENT" in
             pull_request)
@@ -87,7 +119,8 @@ jobs:
                 echo "Changed files:"; printf '%s\n' "$files"
                 if printf '%s\n' "$files" | bash scripts/docs-only.sh; then
                   build=false
-                  why="documentation only: no tests and no image."
+                  docs=true
+                  why="documentation only: the tests that read it run, and no image is built."
                 fi
               fi ;;
             push)
@@ -97,7 +130,8 @@ jobs:
               fi ;;
           esac
           echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "build=$build, $why"
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
+          echo "build=$build, docs=$docs, $why"
           echo "What changed: $why" >> "$GITHUB_STEP_SUMMARY"
 
   test:
@@ -108,24 +142,55 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.build != 'false' && (github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name != 'push')) }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # setup-go reads only go.mod's "go" line, not the pinned "toolchain".
+      - name: Which Go
+        id: go
+        run: v=$(bash scripts/pinned-go.sh) && echo "version=${v#go}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
+          go-version: ${{ steps.go.outputs.version }}
       - name: Go tests
         run: go test ./...
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
       - name: Web page tests
         run: |
           python -m pip install -q -r web/requirements-dev.txt
           python -m pytest -q web/tests
+      - name: TCI server tests
+        run: python -m pytest -q tci/tests
+      - name: Station tests
+        run: python -m pytest -q station/tests
+
+  test-sh:
+    name: Shell tests
+    needs: changes
+    # As the job "Tests", and also for documentation only.
+    if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.docs == 'true') && (github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name != 'push')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # All of them, unless "What changed" said that it is documentation only.
+      - name: Shell tests
+        if: needs.changes.outputs.docs != 'true'
+        run: make test-sh
+      - name: Tests that read documentation
+        if: needs.changes.outputs.docs == 'true'
+        run: make test-docs
+
+  packages:
+    name: Packages
+    needs: [test, test-sh]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-sh.result == 'success' && (github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name == 'workflow_dispatch' && inputs.packages)) }}
+    uses: ./.github/workflows/packages.yml
 
   image:
     name: Build image
-    needs: test
-    if: ${{ !cancelled() && needs.test.result == 'success' }}
+    needs: [test, test-sh]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-sh.result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
@@ -135,10 +200,14 @@ jobs:
       # the steps after it.
       BUILD_LABEL: ''
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # setup-go reads only go.mod's "go" line, not the pinned "toolchain".
+      - name: Which Go
+        id: go
+        run: v=$(bash scripts/pinned-go.sh) && echo "version=${v#go}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
+          go-version: ${{ steps.go.outputs.version }}
       - name: Build the programs (linux/arm64)
         run: make build
       - name: Install the image tools
@@ -152,7 +221,7 @@ jobs:
           done
           sudo apt-get install -y -qq --no-install-recommends parted xz-utils e2fsprogs fdisk util-linux
       - name: Cache the stock Raspberry Pi OS image
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .image-work/*.img.xz
           key: raspios-${{ hashFiles('image/base-image.conf') }}
@@ -195,7 +264,7 @@ jobs:
             echo "Download the artifact, unzip it, and flash the .img.xz with Raspberry Pi Imager (Choose OS, Use custom)."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Attach the image to this run
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ github.event.repository.private && format('link705-image-{0}', env.BUILD_LABEL) || 'link705-image' }}
           path: dist/*
@@ -205,19 +274,74 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  files:
+    name: Release files
+    needs: [image, packages]
+    if: ${{ !cancelled() && needs.image.result == 'success' && (needs.packages.result == 'success' || vars.RELEASE_WITHOUT_PACKAGES == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # A pattern that finds nothing is no error: a package may be "not yet".
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: link705-image*
+          path: from-jobs/image
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: link705-packages-*
+          path: from-jobs/packages
+          merge-multiple: true
+      # Not merged: each job's sources keep a folder of their own.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: link705-package-sources-*
+          path: from-jobs/sources
+      - name: Put the release together
+        env:
+          ALLOW_MISSING: ${{ vars.RELEASE_WITHOUT_PACKAGES }}
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          missing=()
+          if [ "$ALLOW_MISSING" = true ]; then missing=(--allow-missing); fi
+          made=$(bash packaging/release/release-files.sh --version "$version" --image from-jobs/image \
+            --packages from-jobs/packages --sources from-jobs/sources --out release-files "${missing[@]}")
+          echo "$made"
+          {
+            echo '```'
+            echo "$made"
+            echo ""
+            cat release-files/SHA256SUMS
+            echo '```'
+            cat release-files/notes-packages.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Attach the release's files to this run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: link705-release-files
+          path: release-files/*
+          retention-days: ${{ github.event.repository.private && 2 || (github.event_name == 'push' && 1 || 7) }}
+          compression-level: 0
+          if-no-files-found: error
+
   release:
     name: Release
-    needs: image
-    if: ${{ !cancelled() && needs.image.result == 'success' && github.repository == 'AC8L/Link705' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: files
+    if: ${{ !cancelled() && needs.files.result == 'success' && github.repository == 'AC8L/Link705' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: link705-image
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: link705-release-files
+          path: release-files
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -226,8 +350,18 @@ jobs:
           version=$(tr -d '[:space:]' < VERSION)
           tag="v${version}-build.${GITHUB_RUN_NUMBER}"
           image=$(cd dist && ls *.img.xz)
-          sha=$(grep " $image\$" dist/SHA256SUMS | cut -d' ' -f1)
           update=$(cd dist && ls *-update.tar.gz)
+          # Attached are SHA256SUMS and every file it names, and nothing else.
+          cp release-files/SHA256SUMS dist/SHA256SUMS
+          more=()
+          while read -r _ name; do
+            case "$name" in "$image"|"$update") continue ;; esac
+            mv "release-files/$name" dist/
+            more+=("dist/$name")
+          done < release-files/SHA256SUMS
+          # --strict: a line without a sum is an error too, not only a warning.
+          (cd dist && sha256sum --strict -c SHA256SUMS)
+          sha=$(grep " $image\$" dist/SHA256SUMS | cut -d' ' -f1)
           usha=$(grep " $update\$" dist/SHA256SUMS | cut -d' ' -f1)
           [ -n "$sha" ] && [ -n "$usha" ] || { echo "a SHA-256 is missing from SHA256SUMS" >&2; exit 1; }
           prerelease=''
@@ -256,7 +390,8 @@ jobs:
 
           qFT8 is not included in the image: it is © Luis Quesada Torres (https://qft8.com), and the card downloads it when you press Install.
           EOF
-          sed -i 's/^          //' notes.md
-          gh release create "$tag" "dist/$image" "dist/$update" dist/SHA256SUMS --target "$GITHUB_SHA" \
+          if [ -s release-files/notes-packages.md ]; then echo >> notes.md; fi
+          cat release-files/notes-packages.md >> notes.md
+          gh release create "$tag" "dist/$image" "dist/$update" dist/SHA256SUMS "${more[@]}" --target "$GITHUB_SHA" \
             --title "Link705 ${version} (build ${GITHUB_RUN_NUMBER})" \
             --notes-file notes.md $prerelease

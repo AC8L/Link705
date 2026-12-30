@@ -1,0 +1,245 @@
+# Builds and tests the install packages: a deb and an AppImage for Linux on
+# arm64 and on amd64, and a package for the Mac.
+#
+# It is only called, by build-image.yml, whose job "Packages" says when. Each
+# job is for one target and does the same: the programs from pinned source,
+# then each kind of package, each file tested by its kind's test.sh, then the
+# sources they were built from. The packages and the sources are attached to
+# the run and kept as long as the image. build-image.yml's job "Release files"
+# puts them into the release.
+#
+# "Not yet" is green, is said in the run's summary and attaches nothing: a
+# target whose programs cannot be built yet (build-programs.sh ends with 3), or
+# a kind whose build.sh is missing or says so. Any other end without a file
+# fails the job.
+#
+# No step installs a tool: the scripts bring their own, pinned. The three jobs'
+# shell lines are the same and also run in the bash 3.2 of a Mac.
+name: Packages
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux-arm64:
+    name: Linux arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      TARGET: linux-arm64
+      PROGRAMS: bin/packages/linux-arm64
+      KINDS: deb appimage
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the programs
+        id: programs
+        run: |
+          rc=0
+          bash packaging/common/build-programs.sh "$TARGET" "$PROGRAMS" || rc=$?
+          case "$rc" in
+            0) echo "ready=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "Programs for $TARGET: not yet" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$rc" ;;
+          esac
+      - name: Build and test the packages
+        if: steps.programs.outputs.ready == 'true'
+        run: |
+          mkdir -p dist/packages
+          shopt -s nullglob
+          # The files of the kinds before, each between two line ends.
+          seen=$'\n'
+          for kind in $KINDS; do
+            build=packaging/$kind/build.sh
+            made=no
+            if [ -f "$build" ]; then
+              bash "$build" "$TARGET" "$PROGRAMS" dist/packages
+              for file in dist/packages/*; do
+                case "$seen" in *$'\n'"$file"$'\n'*) continue ;; esac
+                bash "packaging/$kind/test.sh" "$file"
+                seen=$seen$file$'\n'
+                made=yes
+              done
+            fi
+            if [ "$made" = yes ]; then continue; fi
+            # No file is right only for a kind that is not there, or says so.
+            if [ -f "$build" ] && ! grep -q 'not yet' "$build"; then
+              echo "$build made no file" >&2
+              exit 1
+            fi
+            echo "Package $kind for $TARGET: not yet" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Attach the packages to this run
+        if: steps.programs.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: link705-packages-linux-arm64
+          path: dist/packages
+          retention-days: ${{ github.event.repository.private && 2 || (github.event_name == 'push' && 1 || 7) }}
+          compression-level: 0
+          if-no-files-found: ignore
+      - name: Keep the sources
+        if: steps.programs.outputs.ready == 'true'
+        run: |
+          if [ -f packaging/release/keep-sources.sh ]; then
+            bash packaging/release/keep-sources.sh "$TARGET" "$PROGRAMS" dist/packages dist/package-sources
+          fi
+      - name: Attach the sources to this run
+        if: steps.programs.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: link705-package-sources-linux-arm64
+          path: dist/package-sources
+          retention-days: ${{ github.event.repository.private && 2 || (github.event_name == 'push' && 1 || 7) }}
+          compression-level: 0
+          if-no-files-found: ignore
+
+  linux-amd64:
+    name: Linux amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TARGET: linux-amd64
+      PROGRAMS: bin/packages/linux-amd64
+      KINDS: deb appimage
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the programs
+        id: programs
+        run: |
+          rc=0
+          bash packaging/common/build-programs.sh "$TARGET" "$PROGRAMS" || rc=$?
+          case "$rc" in
+            0) echo "ready=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "Programs for $TARGET: not yet" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$rc" ;;
+          esac
+      - name: Build and test the packages
+        if: steps.programs.outputs.ready == 'true'
+        run: |
+          mkdir -p dist/packages
+          shopt -s nullglob
+          # The files of the kinds before, each between two line ends.
+          seen=$'\n'
+          for kind in $KINDS; do
+            build=packaging/$kind/build.sh
+            made=no
+            if [ -f "$build" ]; then
+              bash "$build" "$TARGET" "$PROGRAMS" dist/packages
+              for file in dist/packages/*; do
+                case "$seen" in *$'\n'"$file"$'\n'*) continue ;; esac
+                bash "packaging/$kind/test.sh" "$file"
+                seen=$seen$file$'\n'
+                made=yes
+              done
+            fi
+            if [ "$made" = yes ]; then continue; fi
+            # No file is right only for a kind that is not there, or says so.
+            if [ -f "$build" ] && ! grep -q 'not yet' "$build"; then
+              echo "$build made no file" >&2
+              exit 1
+            fi
+            echo "Package $kind for $TARGET: not yet" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Attach the packages to this run
+        if: steps.programs.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: link705-packages-linux-amd64
+          path: dist/packages
+          retention-days: ${{ github.event.repository.private && 2 || (github.event_name == 'push' && 1 || 7) }}
+          compression-level: 0
+          if-no-files-found: ignore
+      - name: Keep the sources
+        if: steps.programs.outputs.ready == 'true'
+        run: |
+          if [ -f packaging/release/keep-sources.sh ]; then
+            bash packaging/release/keep-sources.sh "$TARGET" "$PROGRAMS" dist/packages dist/package-sources
+          fi
+      - name: Attach the sources to this run
+        if: steps.programs.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: link705-package-sources-linux-amd64
+          path: dist/package-sources
+          retention-days: ${{ github.event.repository.private && 2 || (github.event_name == 'push' && 1 || 7) }}
+          compression-level: 0
+          if-no-files-found: ignore
+
+  mac:
+    name: Mac
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      TARGET: darwin-arm64
+      PROGRAMS: bin/packages/darwin-arm64
+      KINDS: mac
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the programs
+        id: programs
+        run: |
+          rc=0
+          bash packaging/common/build-programs.sh "$TARGET" "$PROGRAMS" || rc=$?
+          case "$rc" in
+            0) echo "ready=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "Programs for $TARGET: not yet" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$rc" ;;
+          esac
+      - name: Build and test the packages
+        if: steps.programs.outputs.ready == 'true'
+        run: |
+          mkdir -p dist/packages
+          shopt -s nullglob
+          # The files of the kinds before, each between two line ends.
+          seen=$'\n'
+          for kind in $KINDS; do
+            build=packaging/$kind/build.sh
+            made=no
+            if [ -f "$build" ]; then
+              bash "$build" "$TARGET" "$PROGRAMS" dist/packages
+              for file in dist/packages/*; do
+                case "$seen" in *$'\n'"$file"$'\n'*) continue ;; esac
+                bash "packaging/$kind/test.sh" "$file"
+                seen=$seen$file$'\n'
+                made=yes
+              done
+            fi
+            if [ "$made" = yes ]; then continue; fi
+            # No file is right only for a kind that is not there, or says so.
+            if [ -f "$build" ] && ! grep -q 'not yet' "$build"; then
+              echo "$build made no file" >&2
+              exit 1
+            fi
+            echo "Package $kind for $TARGET: not yet" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Attach the packages to this run
+        if: steps.programs.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: link705-packages-darwin-arm64
+          path: dist/packages
+          retention-days: ${{ github.event.repository.private && 2 || (github.event_name == 'push' && 1 || 7) }}
+          compression-level: 0
+          if-no-files-found: ignore
+      - name: Keep the sources
+        if: steps.programs.outputs.ready == 'true'
+        run: |
+          if [ -f packaging/release/keep-sources.sh ]; then
+            bash packaging/release/keep-sources.sh "$TARGET" "$PROGRAMS" dist/packages dist/package-sources
+          fi
+      - name: Attach the sources to this run
+        if: steps.programs.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: link705-package-sources-darwin-arm64
+          path: dist/package-sources
+          retention-days: ${{ github.event.repository.private && 2 || (github.event_name == 'push' && 1 || 7) }}
+          compression-level: 0
+          if-no-files-found: ignore

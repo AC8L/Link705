@@ -5,9 +5,11 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/.."
 script="$repo/deploy/helpers/gps.sh"
-tmp="$(mktemp -d)"; trap 'chmod -R u+rwx "${tmp:?}" 2>/dev/null; rm -rf "${tmp:?}"' EXIT
+# A whole path without links: radio-config follows none.
 fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
+tmp="$(mktemp -d)" && [ -d "$tmp" ] && tmp="$(cd "$tmp" && pwd -P)" || fail "there is no temporary folder"
+trap 'chmod -R u+rwx "${tmp:?}" 2>/dev/null; rm -rf "${tmp:?}"' EXIT
 unit="$repo/deploy/link705-gpsd.service"
 rules="$repo/deploy/link705-gps.rules"
 hp="$repo/deploy/link705-gps-hotplug@.service"
@@ -42,6 +44,7 @@ ok override_rules_file_empty_of_rules
 root="$tmp/root"; sys="$tmp/sys"; etc="$root/etc/link705"; byid="$root/dev/serial/by-id"
 mkdir -p "$tmp/bin" "$tmp/lib"
 cp "$repo/deploy/helpers/card-lib.sh" "$tmp/lib/card-lib.sh"
+printf '#!/bin/sh\nexec python3 -I "%s" "$@"\n' "$repo/deploy/helpers/radio-config.py" > "$tmp/lib/radio-config"; chmod 0755 "$tmp/lib/radio-config"
 cat > "$tmp/bin/gpsdctl" <<EOT
 #!/bin/sh
 echo "gpsdctl \$* socket=\${GPSD_SOCKET:-} options=\${GPSD_OPTIONS:-}" >> "$tmp/calls"
@@ -123,7 +126,7 @@ ok hotplug_adds_chosen_port
 # The chosen port is still never handed over when it is a radio's port, by
 # name or by device, or when the radio settings cannot be read.
 for radio in "config.json|{\"cat_device\": \"/dev/serial/by-id/$OTHER\"}" \
-             "tci.env|CAT_DEVICE=/dev/ttyUSB0" \
+             "radio.json|{\"serial_port\": \"/dev/ttyUSB0\"}" \
              "qft8-bridge.env|QFT8_CAT_DEVICE=\"/dev/serial/by-id/$OTHER\"" \
              "config.json|not json {"; do
   reset; printf 'on\n' > "$etc/gps"; tty ttyUSB0 0403; link "$OTHER" ttyUSB0

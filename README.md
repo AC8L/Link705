@@ -31,9 +31,19 @@
     <th>Sound</th>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page of a card on 1.4-beta1: Varanny switched on, serving a TX-500MP on the Digirig Zero hat's Radio B, the qFT8 Bridge, the TCI Server and Tailscale switched off, GPS and the Time server switched on and waiting for a fix, Updates switched off; below them the address (covered), password and bridge name to enter in qFT8, the fields for a password and a bridge name of your own, and the reboot, shut down and factory reset buttons"></a></td>
+    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page of a card on 1.5-beta6: the TCI Server switched on with TCIBridge (beta) chosen, the qFT8 Bridge, Varanny, Tailscale, the Time server and Updates switched off, GPS switched on and waiting for a fix; below them the address (covered), password and bridge name to enter in qFT8, the fields for a password and a bridge name of your own, and the reboot, shut down and factory reset buttons"></a></td>
     <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="190" alt="The Wi-Fi page of a card that is a Wi-Fi Client: the switch between Access Point and Wi-Fi Client, the networks found nearby with the fields for a network's name and password, and the saved networks"></a></td>
     <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page of a card with the Digirig Zero hat: what the levels mean, the hat's box with Radio A and Radio B each at the TX-500MP's 75 % to the radio and 13 % from it, and qFT8's own transmit level"></a></td>
+  </tr>
+  <tr>
+    <th>Radio</th>
+    <th>TCI</th>
+    <th>Varanny</th>
+  </tr>
+  <tr valign="top">
+    <td align="center"><a href="docs/screenshots/Radio.png"><img src="docs/screenshots/Radio.png" width="190" alt="The Radio page of a card on 1.5-beta6, headed Radio Configuration: the line Rig Status: Connected (Lab599 TX-500MP), the field to filter the radio models, the transceiver model from Hamlib's list, the serial / CAT port (the Digirig Zero hat's Radio B), the CAT baud rate, the PTT method and the USB audio interface, the button Save &amp; Apply Settings, and below it the Detect button"></a></td>
+    <td align="center"><a href="docs/screenshots/TCI.png"><img src="docs/screenshots/TCI.png" width="190" alt="The TCI page of a card on 1.5-beta6 with TCIBridge chosen: the choice between the card's own server and TCIBridge (beta), the installed TCIBridge version with Remove, and what is served: TCIBridge, a TX-500MP on the Digirig Zero hat's Radio B, the link to TCIBridge's own page, the address to enter in the program, and the note that the radio is set on the Radio tab or on TCIBridge's own page"></a></td>
+    <td align="center"><a href="docs/screenshots/Varanny.png"><img src="docs/screenshots/Varanny.png" width="190" alt="The Varanny page: the radio served, the modem's name and ports for RadioMail, the addresses of Varanny, rig control and XARA's page, the callsign, the radios detected on the hat's two ports, and the Detect again button"></a></td>
   </tr>
   <tr>
     <th>GPS</th>
@@ -41,19 +51,15 @@
     <th>SSH</th>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/GPS.png"><img src="docs/screenshots/GPS.png" width="190" alt="The GPS page: what the card uses (no fix yet), the time (waiting for GPS time), the source found (a PA1010D on I2C, GPIO 5 and 6), and the choice of a GPS port for a GPS the card cannot recognise"></a></td>
+    <td align="center"><a href="docs/screenshots/GPS.png"><img src="docs/screenshots/GPS.png" width="190" alt="The GPS page: what the card uses (no fix yet), the time (the time server is off), the source found (a PA1010D on I2C, GPIO 5 and 6, no signal), and the choice of a GPS port for a GPS the card cannot recognise"></a></td>
     <td align="center"><a href="docs/screenshots/qFT8-Installed.png"><img src="docs/screenshots/qFT8-Installed.png" width="190" alt="The qFT8 page: the installed version, the latest version available, the version the card was tested with (older than the one installed), and the Remove button"></a></td>
     <td align="center"><a href="docs/screenshots/SSH.png"><img src="docs/screenshots/SSH.png" width="190" alt="The SSH page: SSH is on for the login pi, with the button Switch SSH off"></a></td>
   </tr>
   <tr>
     <th>Tailscale</th>
-    <th>Varanny</th>
-    <th>TCI</th>
   </tr>
   <tr valign="top">
     <td align="center"><a href="docs/screenshots/Tailscale.png"><img src="docs/screenshots/Tailscale.png" width="190" alt="The Tailscale page of a card on 1.1: the installed, the latest and the tested version of Tailscale, and the card's state in its Tailscale network: connected, its name and address (covered), key expiry off, the bridge listening on Tailscale only, the pages answering through Tailscale only"></a></td>
-    <td align="center"><a href="docs/screenshots/Varanny.png"><img src="docs/screenshots/Varanny.png" width="190" alt="The Varanny page: the radio served, the modem's name and ports for RadioMail, the addresses of Varanny, rig control and XARA's page, the callsign, the radios detected on the hat's two ports, and the Detect again button"></a></td>
-    <td align="center"><a href="docs/screenshots/TCI.png"><img src="docs/screenshots/TCI.png" width="190" alt="The TCI page of a card on 1.5-beta1 with TCIBridge chosen: the choice between the card's own server and TCIBridge (beta), the installed TCIBridge version with Remove, and what is served: TCIBridge, a TX-500MP on the Digirig Zero hat's Radio B, the link to TCIBridge's own page and the address to enter in the program"></a></td>
   </tr>
 </table>
 

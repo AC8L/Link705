@@ -52,6 +52,19 @@ for f in rigctl rigctld models.txt COPYING COPYING.LIB; do
 done
 ok "bin/hamlib-arm64 beside BIN_DIR is staged as hamlib/ (without its stamp); without it there is no hamlib/"
 
+# The second Hamlib, of Hamlib Streaming (Experimental), the same way.
+[ ! -e "$tmp/stage/hamlib-stream" ] && [ ! -e "$tmp/stage-h/hamlib-stream" ] || fail "no hamlib-stream-arm64 beside BIN_DIR, and the stage has hamlib-stream/"
+mkdir -p "$tmp/h/hamlib-stream-arm64"
+for f in rigctld COPYING COPYING.LIB .stamp; do echo "stream $f" > "$tmp/h/hamlib-stream-arm64/$f"; done
+bash "$script" "$repo" "$tmp/stage-s" "$tmp/h/linux-arm64" || fail "staging with the second Hamlib failed"
+[ "$(ls -A "$tmp/stage-s/hamlib-stream" | LC_ALL=C sort | tr '\n' ' ')" = "COPYING COPYING.LIB rigctld " ] ||
+  fail "hamlib-stream/ holds: $(ls -A "$tmp/stage-s/hamlib-stream")"
+for f in rigctld COPYING COPYING.LIB; do
+  cmp -s "$tmp/h/hamlib-stream-arm64/$f" "$tmp/stage-s/hamlib-stream/$f" || fail "hamlib-stream/$f differs"
+done
+diff -r "$tmp/stage-h/hamlib" "$tmp/stage-s/hamlib" >&2 || fail "the second Hamlib changed hamlib/"
+ok "bin/hamlib-stream-arm64 beside BIN_DIR is staged as hamlib-stream/ (without its stamp); without it there is no hamlib-stream/"
+
 [ -z "$(find "$tmp/stage" \( -name __pycache__ -o -name .pytest_cache \))" ] || fail "a Python cache is staged"
 ok "no __pycache__ or .pytest_cache"
 

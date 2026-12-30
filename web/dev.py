@@ -4,7 +4,7 @@ at them in a browser on this machine. Not installed on the card.
     .venv/bin/python web/dev.py           # an update of qFT8 being downloaded
     .venv/bin/python web/dev.py idle      # nothing in progress
     .venv/bin/python web/dev.py update    # the Update tab: 1.4 available (update-downloading, update-failed)
-    .venv/bin/python web/dev.py radio     # the Radio tab: TCI on, a TX-500MP saved (radio-none, radio-problem, radio-varanny)
+    .venv/bin/python web/dev.py radio     # the Radio tab: TCI on, a TX-500MP saved (radio-none, radio-problem, radio-varanny, radio-hamlib)
 
 The fake state can be changed in the code below (for example qFT8 not
 installed, or the bridge failed), and so can the sound devices the Sound page
@@ -55,8 +55,9 @@ def main():
         elif word == "restarting":
             state["update"].update(fetch="restarting")
     # The Radio tab: radio (TCI on, the TX-500MP saved on the hat), radio-none
-    # (nothing saved), radio-problem (saved without a sound card) and
-    # radio-varanny (Varanny on instead, a USB radio with a long port name).
+    # (nothing saved), radio-problem (saved without a sound card),
+    # radio-varanny (Varanny on instead, a USB radio with a long port name) and
+    # radio-hamlib (Hamlib Streaming on instead).
     # LINK705_DEV_MODELS: a whole list of Hamlib's models to look at in place
     # of these five.
     models = Path(tempfile.mkdtemp()) / "hamlib-models.txt"
@@ -65,7 +66,7 @@ def main():
     models = Path(os.environ.get("LINK705_DEV_MODELS") or models)
     if which.startswith("radio"):
         word = which[len("radio-"):]
-        mode = "varanny" if word == "varanny" else "tci"
+        mode = word if word in ("varanny", "hamlib") else "tci"
         state["modes"][mode] = "active"
         saved = {"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "serial_port": "/dev/ttySC1",
                  "baud_rate": 9600, "ptt_type": "RIG", "audio_device": "DigirigZero"}
@@ -82,16 +83,18 @@ def main():
                for n in (0, 1)],
             sounds=[{"value": "Device", "label": "USB Audio Device (plughw:Device,0)"},
                     {"value": "DigirigZero", "label": "DigirigZero (plughw:DigirigZero,0)"}])
-        if word in ("", "varanny"):
+        if word in ("", "varanny", "hamlib"):
             served = {"name": saved["rig_name"], "cat_device": saved["serial_port"], "chosen": True,
-                      "cat_baud": saved["baud_rate"], "place": "usb" if word else "radio B"}
-            if word:
+                      "cat_baud": saved["baud_rate"], "place": "usb" if word == "varanny" else "radio B"}
+            if word == "varanny":
                 state["varanny"].update(call="AC8L", radio=served)
+            elif word == "hamlib":
+                state["hamlib"].update(version="5.0", radio=served)
             else:
                 state["tci"] = served
-            # The status line: the TCI server's radio answers; Varanny has no client.
-            state["rig_status"] = {"text": "", "word": "" if word else "connected", "name": saved["rig_name"],
-                                   "service": mode}
+            # The status line: the radio answers; Varanny has no client.
+            state["rig_status"] = {"text": "", "word": "" if word == "varanny" else "connected",
+                                   "name": saved["rig_name"], "service": mode}
     # The version the strip at the bottom shows: the repository's own.
     app = create_app(LoggingCard(state_value=state, sound_value=default_sound()),
                      version_file=str(HERE.parent / "VERSION"), models_file=str(models))

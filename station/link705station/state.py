@@ -52,6 +52,8 @@ EMPTY = {
     "tcibridge": {"installed": False, "version": "", "pinned": "", "chosen": False, "fetch": "",
                   "fetch_reason": "", "fetch_bytes": None, "fetch_total": None, "rig": "",
                   "port": "", "present": False},
+    "hamlib": {"installed": False, "version": "", "port": 4532, "bind": "", "tailscale": "",
+               "max_tx": 180, "radio": TCI_EMPTY},
     "update": {"version": "", "latest": "", "tag": "", "has_file": False, "latest_age": None,
                "notes": "", "newer": False, "installer_card": False, "fetch": "",
                "fetch_reason": "", "fetch_bytes": None, "fetch_total": None, "pending": False,
@@ -212,7 +214,7 @@ def _varanny(paths, tab, on, name):
 
 
 def _modes(status):
-    out = {mode: "inactive" for mode in ("bridge", "emulator", "tci", "varanny")}
+    out = {mode: "inactive" for mode in ("bridge", "emulator", "tci", "varanny", "hamlib")}
     out.update({f"{mode}_error": "" for mode in list(out)})
     if status.service:
         out[status.service] = status.word

@@ -140,6 +140,22 @@ bare 2 "$helpers/tcibridge-ports.sh"
 grep -q -E '^(mount|systemctl|flock)' "$tmp/calls" && fail "a TCIBridge helper's refusal did something: $(tr '\n' '|' < "$tmp/calls")"
 ok "tcibridge (no verb, an unknown one), tcibridge-run check (not installed) and tcibridge-ports (no folder) with no LINK705_* set: no unbound variable, nothing done"
 
+# Hamlib Streaming's helpers: the launcher and the announcer refuse bad input,
+# the precheck finds no rigctld under this machine's /usr/local (a read).
+: > "$tmp/calls"
+bare 2 "$helpers/hamlib-run.sh" bogus
+bare 2 "$helpers/hamlib-run.sh" rx extra
+bare 2 "$helpers/hamlib-announce.sh"
+bare 2 "$helpers/hamlib-announce.sh" bogus
+if [ -x /usr/local/lib/link705/hamlib-stream/rigctld ]; then
+  echo "ok - skipped: hamlib-precheck with no LINK705_* set (this machine has the second rigctld)"
+else
+  bare 1 "$helpers/hamlib-precheck.sh"
+  grep -q -F "hamlib-stream/rigctld is not installed" "$tmp/err" || fail "hamlib-precheck: message: $(cat "$tmp/err")"
+fi
+grep -q -E '^(mount|systemctl|flock|benchprobe)' "$tmp/calls" && fail "a Hamlib Streaming helper's refusal did something: $(tr '\n' '|' < "$tmp/calls")"
+ok "hamlib-run (an unknown verb), hamlib-announce (no verb, an unknown one) and hamlib-precheck (not installed) with no LINK705_* set: no unbound variable, nothing done"
+
 # --- read ---
 # The names card-lib.sh gives a default to.
 lib_defaults=$(sed -n 's/^: "\${\(LINK705_[A-Z_]*\):=.*/\1/p' "$helpers/card-lib.sh")

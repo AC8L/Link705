@@ -39,7 +39,7 @@ fake() { printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n%s\n' "$1" "$tmp" "${2:-
 # Units listed (one per line) in $tmp/units-absent do not exist: cat, disable,
 # stop and restart of them fail (1, 1, 5, 5); stop fails for units listed in
 # $tmp/stop-fails.
-fake systemctl '[ "$1" = is-active ] && { case "$2" in link705-update*) cat '"$tmp"'/update-active 2>/dev/null || echo inactive ;; link705-varanny*) cat '"$tmp"'/varanny-active 2>/dev/null || echo inactive ;; *) cat '"$tmp"'/active 2>/dev/null || echo inactive ;; esac; }
+fake systemctl '[ "$1" = is-active ] && { case "$2" in link705-update*) cat '"$tmp"'/update-active 2>/dev/null || echo inactive ;; link705-varanny*) cat '"$tmp"'/varanny-active 2>/dev/null || echo inactive ;; link705-hamlib*) cat '"$tmp"'/hamlib-active 2>/dev/null || echo inactive ;; *) cat '"$tmp"'/active 2>/dev/null || echo inactive ;; esac; }
 case "$1" in cat|disable|stop|restart) [ -e '"$tmp"'/units-absent ] && grep -q -x -F "$2" '"$tmp"'/units-absent && exit 5 ;; esac
 [ "$1" = stop ] && [ -e '"$tmp"'/stop-fails ] && grep -q -x -F "$2" '"$tmp"'/stop-fails && exit 1
 exit 0'
@@ -250,6 +250,8 @@ dirty() {
   echo '{"cat_device": "/dev/serial/by-id/usb-x"}' > "$root/etc/link705/config.json"; chmod 600 "$root/etc/link705/config.json"
   printf 'TCI_RADIO=qmx\nCAT_DRIVER=hamlib\nCAT_DEVICE=/dev/serial/by-id/usb-QMX\n' >> "$root/etc/link705/tci.env"
   printf 'VARANNY_CALL=AC8L\nXARA_HF_BANDWIDTH=500\n' >> "$root/etc/link705/varanny.env"
+  printf 'HAMLIB_PORT=4599\nHAMLIB_BIND=192.168.1.5\n' >> "$root/etc/link705/hamlib.env"
+  echo 'HAMLIB_BIND=192.' > "$root/etc/link705/hamlib.env.AbCdEf"
   mkdir -p "$root/etc/link705/xara/keying-hf"; echo table > "$root/etc/link705/xara/keying-hf/own-table"; echo top > "$root/etc/link705/xara/note"
   echo 'state.Device {}' > "$root/var/lib/alsa/asound.state"
   echo Device > "$root/etc/link705/sound-saved"
@@ -342,7 +344,7 @@ first_boot_files() { grep -v -E '^\./var/lib/cloud/(instances/[^/]+|data)/.* [0-
 reset_run() {
   /bin/rm -rf "$tmp/run" "$tmp/fetch-busy" "$tmp/radio-busy" "$tmp/ro-fails" "$tmp/setmode-fails" "$tmp/setmode-keeps-bridge" \
     "$tmp/boot-opts" "$tmp/boot-rw-fails" "$tmp/rm-fails" "$tmp/radio-busy-later" "$tmp/radio-n" "$tmp/stray" "$tmp/stray-survives-term" "$tmp/stray-survives-kill" \
-    "$tmp/update-active" "$tmp/varanny-active" "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/tb-fails" "$tmp/units-absent" "$tmp/stop-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
+    "$tmp/update-active" "$tmp/varanny-active" "$tmp/hamlib-active" "$tmp/under-fails" "$tmp/ssh-owner" "$tmp/ssh-fails" "$tmp/ts-fails" "$tmp/tb-fails" "$tmp/units-absent" "$tmp/stop-fails" "$tmp/fstrim-fails" "$tmp/fstrim-hangs" "$tmp/removed"
   : > "$tmp/calls"; echo ro > "$tmp/opts"; echo active > "$tmp/active"
 }
 # update_run_files: what an update leaves in the run directory (made after reset_run, which empties it).
@@ -394,7 +396,7 @@ missing=$(LC_ALL=C comm -23 "$tmp/fresh-reset" "$tmp/after" | tr '\n' '|')
 ok "a used card after the reset is, file by file (contents, modes, links), the card a fresh install makes on the same system, but for the new machine id and cloud-init's files of the first boot (their directories kept); qFT8's home is the skeleton's files again and /opt/qft8 is gone; the wired netplan file, the keys, and everything beside the places emptied are kept"
 
 links_wiped reset
-for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env radio.json; do
+for n in qft8-bridge.env config.json bridge-password.env sound-saved wifi-mode tailscale radio-check tci.env varanny.env hamlib.env radio.json; do
   ls "$root/etc/link705" | grep -q -E "^$(printf '%s' "$n" | sed 's/\./\\./g')\.[A-Za-z0-9]{6}\$" && fail "reset: a leftover of $n is left: $(ls "$root/etc/link705")"
 done
 ok "every file that held a secret (the bridge passwords and their leftover, every file of qFT8's own directory at any depth, the saved networks with their ~ copy and leftover, the netplan files with wifis:, Imager's seed, every file of cloud-init's first boot) was overwritten in place before it was removed: a second name made beforehand holds only zeros"
@@ -408,6 +410,9 @@ cmp -s "$root/etc/link705/varanny.env" "$repo/deploy/varanny.env.example" || fai
 grep -q AC8L "$root/etc/link705/varanny.env" && fail "reset: the callsign is left in varanny.env"
 [ "$(mode "$root/etc/link705/varanny.env")" = 644 ] || fail "reset: varanny.env mode $(mode "$root/etc/link705/varanny.env")"
 grep -q -E "^chown root:root $root/etc/link705/varanny\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: varanny.env was not given to root:root: $(grep '^chown' "$tmp/calls")"
+cmp -s "$root/etc/link705/hamlib.env" "$repo/deploy/hamlib.env.example" || fail "reset: Hamlib Streaming's settings are not the shipped example"
+[ "$(mode "$root/etc/link705/hamlib.env")" = 644 ] || fail "reset: hamlib.env mode $(mode "$root/etc/link705/hamlib.env")"
+grep -q -E "^chown root:root $root/etc/link705/hamlib\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: hamlib.env was not given to root:root: $(grep '^chown' "$tmp/calls")"
 [ -e "$root/etc/link705/xara" ] && fail "reset: /etc/link705/xara is left: $(ls -R "$root/etc/link705/xara")"
 [ "$(mode "$root/etc/link705/tci.env")" = 644 ] || fail "reset: tci.env mode $(mode "$root/etc/link705/tci.env")"
 grep -q -E "^chown root:root $root/etc/link705/tci\.env\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: tci.env was not given to root:root: $(grep '^chown' "$tmp/calls")"
@@ -416,7 +421,7 @@ grep -q -E "^chown root:root $root/etc/link705/qft8-bridge\.env\.[A-Za-z0-9]+\$"
 grep -q -E "^chown root:link705 $root/etc/link705/config\.json\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: config.json was not given to root:link705: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:root $root/etc/link705/sound-saved\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: sound-saved was not given to root:root: $(grep '^chown' "$tmp/calls")"
 grep -q -E "^chown root:root $root/etc/machine-id\.[A-Za-z0-9]+\$" "$tmp/calls" || fail "reset: the machine id was not given to root:root: $(grep '^chown' "$tmp/calls")"
-[ "$(grep -c '^chown ' "$tmp/calls")" = 6 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
+[ "$(grep -c '^chown ' "$tmp/calls")" = 7 ] || fail "reset: other chowns: $(grep '^chown' "$tmp/calls")"
 grep -q -x 'ssid=76;105;110;107;45;55;48;53;' "$ap" && grep -q -x 'psk=abcdefgh' "$ap" || fail "reset: the card's own network is not Link-705 with abcdefgh: $(cat "$ap")"
 [ "$(cat "$netplan/$wired")" = "$(cat "$tmp/fresh-root/etc/netplan/$wired")" ] || fail "reset: the wired network changed"
 outside_kept reset
@@ -606,6 +611,7 @@ for f in etc/avahi/services/link705-gpsd.service etc/avahi/services/link705-ntp.
 # The TCI server's announcement in the same directory, as if set-mode's
 # standby (a fake here) had not taken it away.
 cp "$repo/deploy/avahi-tci.service" "$root/etc/avahi/services/link705-tci.service"
+cp "$repo/deploy/avahi-hamlib.service" "$root/etc/avahi/services/link705-hamlib.service"
 echo 'pool 2.debian.pool.ntp.org iburst' > "$root/etc/chrony/chrony.conf"
 cp "$root/etc/chrony/chrony.conf" "$tmp/chrony.conf.before"; cp "$root/etc/default/gpsd" "$tmp/gpsd.default.before"
 run RESET
@@ -613,6 +619,7 @@ run RESET
 [ ! -s "$tmp/err" ] || fail "gps: said on stderr: $(cat "$tmp/err")"
 for f in $gps_paths; do [ ! -e "$root/$f" ] && [ ! -L "$root/$f" ] || fail "gps: $f is left"; done
 [ ! -e "$root/etc/avahi/services/link705-tci.service" ] || fail "reset: the TCI server's announcement (link705-tci.service) is left"
+[ ! -e "$root/etc/avahi/services/link705-hamlib.service" ] || fail "reset: Hamlib Streaming's announcement (link705-hamlib.service) is left"
 cmp -s "$root/etc/chrony/chrony.conf" "$tmp/chrony.conf.before" || fail "gps: chrony.conf changed or is gone"
 cmp -s "$root/etc/default/gpsd" "$tmp/gpsd.default.before" || fail "gps: /etc/default/gpsd changed or is gone"
 cmp -s "$root/etc/default/gpsd" "$tmp/fresh-root/etc/default/gpsd" || fail "gps: /etc/default/gpsd is not the image's"
@@ -1008,6 +1015,14 @@ grep -q -x 'set-mode standby' "$tmp/calls" || fail "varanny running: set-mode no
 grep -q 'Varanny is still running; nothing was removed' "$tmp/err" || fail "varanny running: not said: $(cat "$tmp/err")"
 untouched "varanny running"
 ok "when link705-varanny still runs after standby: exit 1, said, nothing removed, no restart"
+
+fresh_card; dirty; reset_run; listing "$root" > "$tmp/before"; echo active > "$tmp/hamlib-active"
+run RESET
+[ "$rc" -eq 1 ] || fail "hamlib running: exit $rc"
+grep -q -x 'set-mode standby' "$tmp/calls" || fail "hamlib running: set-mode not run"
+grep -q -x 'factory-reset: Hamlib Streaming is still running; nothing was removed' "$tmp/err" || fail "hamlib running: not said: $(cat "$tmp/err")"
+untouched "hamlib running"
+ok "when link705-hamlib still runs after standby: exit 1, said, nothing removed, no restart"
 
 fresh_card; dirty; reset_run; update_run_files; listing "$root" > "$tmp/before"; listing "$tmp/run" > "$tmp/run-before"; echo active > "$tmp/update-active"
 run RESET

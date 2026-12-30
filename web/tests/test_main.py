@@ -154,7 +154,8 @@ def test_unknown_mode_is_refused(client, card):
 
 OLD_NOTE = ("Only one holds the radio: switching one on switches the others off. All off = standby. "
             "The choice is kept across reboots.")
-NEW_NOTE = ("Only one holds the radio: switching the bridge, TCI or Varanny on switches the others off. "
+NEW_NOTE = ("Only one holds the radio: switching the bridge, TCI, Varanny or Hamlib Streaming on "
+            "switches the others off. "
             "All off = standby. The choice is kept across reboots.")
 
 

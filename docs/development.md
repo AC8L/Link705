@@ -37,10 +37,11 @@ Tailscale on the card ships in version 1.1. It passed its tests (`make test`) an
 - `web/` - the card's web pages (Main, Wi-Fi, Sound, qFT8, Tailscale while its switch is on, SSH on a card flashed from the image or joined to Tailscale, and Initialize once the emulator is built), a Flask program in `web/link705web/`, with their tests in `web/tests/`
 - `scripts/` - the card installer (`install-card.sh`), the qFT8 installer (`install-qft8.sh`: a new version is written to the card before `current` is switched to it, `current` is switched through a new link and a rename so that it is never missing, and a version installed again that is whole on the card is left alone), the bridge's settings updater, the CAT watcher, capture and debugging scripts, and the shell tests
 - Varanny (version 1.4; its design is `docs/2026-12-21-varanny-design.md` in the maintainer's working tree): `deploy/helpers/varanny-run.sh` (the launcher of `link705-varanny.service`: takes the saved radio as `tci-run` does, waits for a callsign and a radio, writes Varanny's settings into `/run/link705-varanny` and runs Varanny), `varanny-modem.sh` (starts XARA), `varanny-cat.sh` (starts rig control: `rigctld` for a Hamlib radio, `python3 -m link705tci.rigctld` for the TX-500MP), `varanny-precheck.sh` and `varanny-save.sh` (the callsign, run as root through sudo by the Varanny tab), with `deploy/varanny.env.example`, `deploy/varanny-asound.conf` (the ALSA devices of the Digirig Zero hat's two radios, given to XARA alone) and the unit `deploy/link705-varanny.service`. Each helper's header comment is its full description. The radio is the saved one, as TCI's (`/etc/link705/radio.json`), and `set-mode` has a fifth mode, `varanny`.
+- Hamlib Streaming (Experimental) (version 1.5; its design is `docs/2026-12-30-hamlib-streaming-design.md` in the maintainer's working tree): `deploy/helpers/hamlib-run.sh` (the launcher of `link705-hamlib.service`), `hamlib-precheck.sh` and `hamlib-announce.sh`, with `deploy/hamlib.env.example`, `deploy/avahi-hamlib.service`, the unit `deploy/link705-hamlib.service` and the pin `deploy/hamlib-stream.source`. Each helper's header comment is its full description. See "Hamlib Streaming (Experimental) on the card"
 - `tci/link705tci/rigctld.py` - Varanny's rig control: Hamlib's rigctld network protocol over the card's own TX-500MP driver, or in front of Hamlib's own `rigctld` for a Hamlib radio (never a CW mode, unkeys on disconnect, on a 60-second key-down and on exit); its tests are in `tci/tests/`
 - `third_party/xara/` - the XaraNext 1.3.0 source archives (MIT) and the card's patches to them (`patches/`: the drive option for the QMX+), with their sums, and a README on replacing them; `scripts/build-xara.sh` builds XARA from them in a Debian 13 arm64 container (offline, features `alsa` and `registered`) into `bin/linux-arm64/xara`
 - `scripts/build-varanny.sh` - builds Varanny (0.3.5, islandmagic/varanny, MIT) from the commit `deploy/varanny.source` names, in the golang arm64 container `deploy/build-images.conf` names (`GOLANG=`), into `bin/linux-arm64/varanny`. Its Go modules are pinned by that commit's `go.sum`. It refuses a program that is not aarch64, needs a library beyond libc's own, or does not give the pinned version. To move the pin: `COMMIT=` and `VERSION=` in `deploy/varanny.source`, the commit in `deploy/licenses/THIRD-PARTY-LICENSES.txt`, and the pinned lines in `scripts/build-varanny_test.sh`. The Go that builds it must be exactly the `toolchain` version, in the container and on the Pi
-- The three build scripts (`build-hamlib.sh`, `build-xara.sh`, `build-varanny.sh`) take the same words: without one they build in a container, with `--native` on this arm64 machine (what the container and `install.sh` run), and with `--check` they only say whether the output is up to date (exit 0) or not (exit 3). `BUILD_JOBS` limits how many jobs a build runs. `--target` before these words builds for an install package instead of the card (`linux-arm64`, `linux-amd64` or `darwin-arm64`), into `bin/packages/<target>/`
+- The three build scripts (`build-hamlib.sh`, `build-xara.sh`, `build-varanny.sh`; `build-hamlib.sh --stream` builds the second Hamlib) take the same words: without one they build in a container, with `--native` on this arm64 machine (what the container and `install.sh` run), and with `--check` they only say whether the output is up to date (exit 0) or not (exit 3). `BUILD_JOBS` limits how many jobs a build runs. `--target` before these words builds for an install package instead of the card (`linux-arm64`, `linux-amd64` or `darwin-arm64`), into `bin/packages/<target>/`
 - `deploy/licenses/` - the licences of XARA (`xara-LICENSE`) and Varanny (`varanny-LICENSE`), which go with their programs
 - `station/` - the program that serves the pages and runs TCI or Varanny on an ordinary Linux computer or a Mac, with its tests; no card gets it (see "The install packages")
 - `packaging/` - what the install packages are built with: the scripts all of them share in `common/`, each kind's own in `deb/`, `appimage/` and `mac/`, and in `release/` what puts them into a release; no card gets it
@@ -139,7 +140,7 @@ A second TCI server, chosen on the TCI tab: Chris Olson AC9KH's TCIBridge (BSD 3
 
 ## Hamlib on the card
 
-The card has one Hamlib, and every service uses it: the card's TCI server, Varanny's rig control, the return to receive, and TCIBridge. It is Sardar's fork, `AC8L/Hamlib` (the branch of Hamlib pull request 2441), which has the TX-500MP as model 2060; no Hamlib release has it yet. Debian's `libhamlib-utils` is no longer installed. No copy of Hamlib's source is in this repository.
+The card has two Hamlibs. This section is about the first, which every service uses but Hamlib Streaming: the card's TCI server, Varanny's rig control, the return to receive (Hamlib Streaming's too), and TCIBridge. It is Sardar's fork, `AC8L/Hamlib` (the branch of Hamlib pull request 2441), which has the TX-500MP as model 2060; no Hamlib release has it yet. Debian's `libhamlib-utils` is no longer installed. No copy of Hamlib's source is in this repository.
 
 - **The pin** is `deploy/hamlib.source`: two lines, `REPO=https://...` and `COMMIT=` with 40 hexadecimal digits.
 - **The build** is `scripts/build-hamlib.sh [OUT]` (default `bin/hamlib-arm64/`). In a Debian 13 arm64 container (Docker) it fetches that one commit, builds `rigctl` and `rigctld` with the library linked into each, and writes `models.txt` (one `<number><TAB><Maker Model>` line a model), `COPYING` and `COPYING.LIB` beside them. It refuses programs that are not aarch64 and a Hamlib whose list lacks `2060 Lab599 TX-500MP`. It needs the network, and does nothing when `OUT` already holds a build of this `hamlib.source`, this `build-images.conf` and this script (`OUT/.stamp`). `make build` and `image/docker-build.sh` run it. With today's pin the build takes about 35 seconds on the build machine, `rigctl` and `rigctld` are about 11.9 MB each, and the list has 322 models.
@@ -148,6 +149,28 @@ The card has one Hamlib, and every service uses it: the card's TCI server, Varan
 - **Back to Hamlib's own:** once the TX-500MP is in a Hamlib release, the build is to use Hamlib's repository at that release, by the same steps.
 
 With this Hamlib the QMX+ (model 2057, `QRPLabs QMX`) has not been tried on the radio [to be confirmed on the bench].
+
+**The second Hamlib** serves only Hamlib Streaming (Experimental). It is `rigctld` alone, built from the branch `link705-stream` of `AC8L/Hamlib`: Hamlib's master with the TX-500MP, a sound card stream source and a guard in `rigctld`. So it is not unmodified, and its source is in that branch only.
+
+- **The pin** is `deploy/hamlib-stream.source`, in the same form as `hamlib.source`. A commit of zeros stands for one that is not chosen yet: the build refuses it, and `scripts/sync-public.sh` refuses to sync it.
+- **The build** is `scripts/build-hamlib.sh --stream [OUT]` (default `bin/hamlib-stream-arm64/`): the same script with its own pin and output folder. The container also gets `libasound2-dev`, and Hamlib is built without libsamplerate, which the card does not have. `OUT` gets `rigctld`, `COPYING` and `COPYING.LIB`. It refuses a `rigctld` that is not aarch64, one without model 2060, without the tokens `stream_sndcard_capture` and `stream_sndcard_playback`, or without `--guard`. `make build`, `image/docker-build.sh` and `install.sh` run it.
+- **On the card:** the stage and the update file carry `hamlib-stream/`; `install-card.sh` puts `rigctld` in `/usr/local/lib/link705/hamlib-stream/` and the licences in `/usr/local/share/link705/licenses/` as `hamlib-stream-COPYING` and `hamlib-stream-COPYING.LIB`. A stage without the folder leaves the card's as it is; a card without it keeps the mode's switch disabled.
+- **To move the second pin:** push the new commit to the branch `link705-stream` of `AC8L/Hamlib`, then put it in `deploy/hamlib-stream.source` and in the paragraph of this Hamlib in `deploy/licenses/THIRD-PARTY-LICENSES.txt` (`scripts/licenses_test.sh` fails when the two differ, or when the paragraph does not name exactly one commit). Check that the paragraph still says what the branch adds, and that the files of Hamlib it names are still right. `scripts/build-hamlib_test.sh` holds the `REPO=` line and the form of the `COMMIT=` line, and refuses a commit of zeros. The Main page's hint names "Hamlib 5.0" as fixed text (`main.html`). Then `bash scripts/build-hamlib.sh --stream`, `make test`, and bump `VERSION`. Clients have to be built from the same commit as the card's `rigctld`.
+
+## Hamlib Streaming (Experimental) on the card
+
+A sixth mode, `hamlib`: `rigctld` of the second Hamlib serves the saved radio, with the radio's sound as Hamlib streams. In short:
+
+- **One unit.** `link705-hamlib.service` conflicts with the other four, which name it in theirs. `set-mode hamlib` runs `hamlib-precheck` before anything is stopped, then `radio detect --if-none` as for TCI and Varanny. `update.sh`, `factory-reset.sh`, `radio.sh` and `card-state` know the mode.
+- **The launcher** (`hamlib-run`) finds the radio as `tci-run` does, returns it to receive before every start, and starts `rigctld` with the sound card's names (`stream_sndcard_capture`, `stream_sndcard_playback`, in the PTT method's `--set-conf`), `--guard --refuse-modes=CW,CWR,CWN --max-tx=HAMLIB_MAX_TX_SECONDS`, the port and the address (`HAMLIB_BIND`, else the Tailscale address while Tailscale is in force, else every address). It restarts `rigctld` when that address changes or a USB radio goes.
+- **The guard is in `rigctld`,** not in a filter in front of it: `rigctld` takes a stream's UDP packets only from the address of the TCP connection that opened the stream, so a relay would break the audio. It refuses commands and modes and unkeys a radio left keyed. It cannot stop what the radio does by itself, and it does not read the PTT back.
+- **A client learns the streams from `\stream_caps`.** A clean start proves no audio: `rigctld -C` accepts a token it does not know.
+- **Rig Status** on the Radio tab: the launcher asks `rigctld` for the frequency at most every 5 seconds and keeps the answer in `/run/link705-hamlib/rig-status`.
+- **The announcement** (`hamlib-announce on|off`) is `_rigctld._tcp` in the form of the open proposal, Hamlib issue 2474; the service type is not registered or adopted. The version in it is read from the second `rigctld --version`.
+- **The pages:** the Main page's row, the Hamlib tab, and the Radio tab. No page writes `hamlib.env`, so there is no sudo rule of its own.
+- **Update and factory reset.** `install-card.sh` installs all of the above, keeps `hamlib.env` (a card that updates gets the example once) and writes or removes the announcement. The factory reset puts `hamlib.env` back and removes the announcement.
+
+**How to test.** `scripts/hamlib-run_test.sh`, `hamlib-unit_test.sh`, `hamlib-announce_test.sh`, the `--stream` cases of `build-hamlib_test.sh`, and the additions to `set-mode_test.sh`, `install-card_test.sh`, `factory-reset_test.sh` and `update_test.sh`; `web/tests/test_hamlib.py` (the pages) and `test_card_state.py`. None needs a radio. The sound card source and the guard are tested in the Hamlib branch (`tests/rigstreamtest-sndcard.sh`, `tests/rigctld-guard.sh`). Nothing of it has run on a real radio or card yet.
 
 ## The install packages
 
@@ -255,7 +278,7 @@ Switching TCI or Varanny on opens no serial port when no radio is saved: the ser
 - `make test-station` - only the station's tests
 - `make venv` - make `.venv/` with Flask, Waitress and pytest, or complete it when one of them is missing; the three targets above do this first
 - `make test-linux` - the shell tests (`make test-sh`) in the pinned Debian image, where `flock` is real (this Mac has none). They run on a copy of the repository, as an ordinary user. It needs Docker and the network, takes about 15 minutes on an arm64 Mac, and is not part of `make test`
-- `make build` - cross-build for linux/arm64 into `bin/linux-arm64/` with the pinned Go (see "What is pinned"), and build XARA (`scripts/build-xara.sh`) and Varanny (`scripts/build-varanny.sh`) into the same directory and Hamlib (`scripts/build-hamlib.sh`), all three from source in Docker containers, so the image, the update file and `make card-install` carry them (Hamlib goes to `bin/hamlib-arm64/`)
+- `make build` - cross-build for linux/arm64 into `bin/linux-arm64/` with the pinned Go (see "What is pinned"), and build XARA (`scripts/build-xara.sh`) and Varanny (`scripts/build-varanny.sh`) into the same directory and both Hamlibs (`scripts/build-hamlib.sh`, and again with `--stream`), all from source in Docker containers, so the image, the update file and `make card-install` carry them (the Hamlibs go to `bin/hamlib-arm64/` and `bin/hamlib-stream-arm64/`)
 - `make image` - build the SD card image into `dist/` in Docker (`image/docker-build.sh`)
 - `make sync-public` - copy the public part of the maintainer's working tree to the public repository (`scripts/sync-public.sh`)
 
@@ -287,6 +310,11 @@ qFT8 bridge:
 - `make bridge-password` - print the bridge's password in force, to type into qFT8 on the client: a password of one's own if one is set on the Main page, otherwise the one qFT8 made itself
 - `make bridge-cat` - show live every CAT command qFT8 sends to the radio, and the replies
 
+Hamlib Streaming:
+
+- `make use-hamlib` - switch Hamlib Streaming (Experimental) on as the Main page's switch does (`set-mode hamlib`)
+- `make hamlib-logs` - follow its journal on the Pi
+
 Varanny:
 
 - `make use-varanny` - switch Varanny on as the Main page's switch does (`set-mode varanny`), which stops the other modes and, when no radio is saved, looks for one
@@ -309,6 +337,7 @@ Every build uses the exact versions below, kept in this repository. One changes 
 | The actions of the workflows | `.github/workflows/build-image.yml`, `.github/workflows/packages.yml` | commit |
 | The stock Raspberry Pi OS image | `image/base-image.conf` | date and SHA-256 |
 | Hamlib | `deploy/hamlib.source` | commit |
+| The Hamlib of Hamlib Streaming (Experimental) | `deploy/hamlib-stream.source` | commit |
 | XARA and its Rust crates | `third_party/xara/SHA256SUMS` | archives in this repository, SHA-256 |
 | Varanny | `deploy/varanny.source` | commit; its Go modules by that commit's `go.sum`; built with the pinned Go |
 | The Digirig Zero driver | `deploy/digirig-zero/sources.conf` | commit and SHA-256 |
@@ -326,7 +355,7 @@ Every build uses the exact versions below, kept in this repository. One changes 
 
 `scripts/pins_test.sh`, part of `make test`, fails when the four do not name one version. `make build` and `make test` use the `toolchain` version whatever Go is installed: the `go` command downloads it once, checked by Go's checksum database. `install.sh` and `image/docker-build.sh` refuse pins that do not agree. The workflow gives `setup-go` the version from the `toolchain` line, because that action reads only the `go` line itself.
 
-**To move an image**, take the digest of the whole multi-platform image, the `Digest:` line of `docker buildx imagetools inspect debian:trixie`, and put it in `deploy/build-images.conf`. XARA, Hamlib and Varanny are then built again. **To move an action**, put the commit of the new release on every line that names the action, in both workflow files, with the release as the comment: `gh api repos/actions/checkout/git/ref/tags/v4.4.0`. If the answer's type is `tag`, follow it to its commit. **To move Hamlib**, see "Hamlib on the card"; for XARA, `third_party/xara/README.md`; for Varanny, the line on `scripts/build-varanny.sh` under "Layout".
+**To move an image**, take the digest of the whole multi-platform image, the `Digest:` line of `docker buildx imagetools inspect debian:trixie`, and put it in `deploy/build-images.conf`. XARA, both Hamlibs and Varanny are then built again. **To move an action**, put the commit of the new release on every line that names the action, in both workflow files, with the release as the comment: `gh api repos/actions/checkout/git/ref/tags/v4.4.0`. If the answer's type is `tag`, follow it to its commit. **To move Hamlib**, either of the two, see "Hamlib on the card"; for XARA, `third_party/xara/README.md`; for Varanny, the line on `scripts/build-varanny.sh` under "Layout".
 
 A moved pin that changes what a card gets needs a new `VERSION`, as any such change does.
 

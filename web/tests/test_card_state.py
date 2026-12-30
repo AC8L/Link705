@@ -172,16 +172,17 @@ def card(tmp_path):
 SAVED = {"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "serial_port": "/dev/ttySC1",
          "baud_rate": 9600, "ptt_type": "RIG", "audio_device": "DigirigZero"}
 TOP = {"card", "hosts", "radio", "models", "ports", "modes", "bridge", "qft8", "network",
-       "default_login", "default_login_user", "ssh", "tailscale", "tci", "tcibridge", "varanny", "gps", "timeserver",
-       "update", "radio_tab", "rig_status"}
+       "default_login", "default_login_user", "ssh", "tailscale", "tci", "tcibridge", "varanny", "hamlib", "gps",
+       "timeserver", "update", "radio_tab", "rig_status"}
 SHAPE = {
     "radio": {"model", "cat_device", "cat_baud", "gps_device", "check"},
-    "modes": {"bridge", "emulator", "tci", "varanny", "bridge_error", "emulator_error", "tci_error",
-              "varanny_error"},
+    "modes": {"bridge", "emulator", "tci", "varanny", "hamlib", "bridge_error", "emulator_error", "tci_error",
+              "varanny_error", "hamlib_error"},
     "tci": {"name", "cat_device", "cat_baud", "chosen", "place"},
     "radio_tab": {"saved", "ports", "sounds", "problem"},
     "rig_status": {"text", "word", "name", "service"},
     "varanny": {"call", "modem", "port", "vara_port", "rig_port", "ui_port", "installed", "waiting", "radio"},
+    "hamlib": {"installed", "version", "port", "bind", "tailscale", "max_tx", "radio"},
     "bridge": {"name", "name_own", "name_set", "has_password", "tx_volume"},
     "qft8": {"installed", "fetch", "fetch_reason", "version", "previous", "tested", "latest",
              "latest_age", "unpacked", "fetch_bytes", "fetch_total", "present"},
@@ -943,11 +944,12 @@ QMX_SERVED = {"name": "QRP Labs QMX+", "cat_device": "/dev/serial/by-id/usb-QMX"
 
 
 @pytest.mark.parametrize("part, serving", [("tci", "run/link705-tci/serving"),
-                                           ("varanny", "run/link705-varanny/serving")])
+                                           ("varanny", "run/link705-varanny/serving"),
+                                           ("hamlib", "run/link705-hamlib/serving")])
 def test_the_radio_served_is_the_serving_files_by_its_name(card, part, serving):
     def served():
         s = card.run()
-        return s["tci"] if part == "tci" else s["varanny"]["radio"]
+        return s["tci"] if part == "tci" else s[part]["radio"]
     assert served() == TCI_EMPTY
     card.saved_radio()
     # Its port is not there: waited for, not served.
@@ -1050,7 +1052,7 @@ def test_rig_status_is_empty_while_nothing_serves_a_radio(card):
     assert card.run()["rig_status"] == NO_RIG
 
 
-@pytest.mark.parametrize("service", ["tci", "varanny"])
+@pytest.mark.parametrize("service", ["tci", "varanny", "hamlib"])
 def test_rig_status_is_the_word_beside_the_serving_file(card, service):
     folder = card.root / ("run/link705-%s" % service)
     write(folder / "serving", SERVING)
@@ -1197,6 +1199,148 @@ def test_varanny_unreadable_settings_give_the_defaults(card):
     (card.root / "etc/link705").mkdir(parents=True, exist_ok=True)
     (card.root / "etc/link705/varanny.env").mkdir()
     assert card.run()["varanny"] == VARANNY_EMPTY
+
+
+def test_hamlib_mode_and_its_error(card):
+    for word in ("active", "inactive", "failed"):
+        card.state("active.link705-hamlib", word + "\n")
+        card.state("journal", "hamlib-run: rigctld ended (exit 1)\n")
+        m = card.run()["modes"]
+        assert m["hamlib"] == word and m["varanny"] == m["tci"] == "inactive"
+        assert m["hamlib_error"] == ("hamlib-run: rigctld ended (exit 1)" if word == "failed" else "")
+    assert "journalctl -u link705-hamlib -n 5 -o cat --no-pager" in card.calls()
+    card.run("--clear-failed")
+    assert "systemctl reset-failed link705-hamlib" in card.calls()
+
+
+HAMLIB_EMPTY = {"installed": False, "version": "", "port": 4532, "bind": "", "tailscale": "", "max_tx": 180,
+                "radio": TCI_EMPTY}
+
+
+def hamlib_env(card, text):
+    write(card.root / "etc/link705/hamlib.env", text)
+
+
+def hamlib_program(card, body="echo 'rigctld Hamlib 5.0.0~git 2026-12-30T00:00:00Z SHA=abc123 64-bit'\n"):
+    """A second rigctld that records being asked."""
+    card.script("hamlib-stream/rigctld", 'echo "rigctld $*" >> "%s/calls"\n%s' % (card.fakes, body))
+
+
+def test_hamlib_part_of_a_card_with_nothing_of_it(card):
+    assert card.run()["hamlib"] == HAMLIB_EMPTY
+    card.state("active.link705-hamlib", "active\n")
+    assert card.run()["hamlib"] == HAMLIB_EMPTY
+
+
+def test_hamlib_settings_are_read(card):
+    hamlib_env(card, "# HAMLIB_PORT=1\nHAMLIB_PORT=4600\nHAMLIB_BIND=192.168.1.5\nHAMLIB_MAX_TX_SECONDS=600\n")
+    assert card.run()["hamlib"] == dict(HAMLIB_EMPTY, port=4600, bind="192.168.1.5", max_tx=600)
+    # As systemd and hamlib-precheck read them: spaces and one pair of quotes dropped.
+    hamlib_env(card, "HAMLIB_PORT= 04600 \nHAMLIB_BIND='192.168.1.5'\nHAMLIB_MAX_TX_SECONDS=\"1\"\n")
+    assert card.run()["hamlib"] == dict(HAMLIB_EMPTY, port=4600, bind="192.168.1.5", max_tx=1)
+
+
+@pytest.mark.parametrize("bad", ["", "abc", "-5", "80x", "0", "65536", "1 2", "\u0663", "9" * 5000, "<b>", "\x1b[1m",
+                                 "1.2.3", "::1", "01.2.3.4", "1.2.3.4 x"])
+def test_hamlib_settings_that_are_none_are_the_defaults(card, bad):
+    hamlib_env(card, "HAMLIB_PORT=%s\nHAMLIB_BIND=%s\nHAMLIB_MAX_TX_SECONDS=%s\n" % (bad, bad, bad))
+    hamlib_program(card)
+    assert card.run()["hamlib"] == dict(HAMLIB_EMPTY, installed=True)
+
+
+@pytest.mark.parametrize("key, setting, default, text, want", [
+    ("max_tx", "HAMLIB_MAX_TX_SECONDS", 180, text, want) for text, want in
+    (("0", 180), ("1", 1), ("001", 1), ("0001", 180), ("600", 600), ("0600", 180), ("00600", 180), ("601", 180))] + [
+    ("port", "HAMLIB_PORT", 4532, text, want) for text, want in
+    (("0", 4532), ("1", 1), ("00001", 1), ("000001", 4532), ("65535", 65535), ("065535", 4532), ("65536", 4532))])
+def test_hamlib_numbers_are_those_the_precheck_accepts(card, key, setting, default, text, want):
+    hamlib_env(card, "%s=%s\n" % (setting, text))
+    assert card.run()["hamlib"][key] == want
+    # The precheck itself, asked the same: it refuses what gives the default here.
+    hamlib_program(card)
+    r = subprocess.run(["bash", str(REPO / "deploy/helpers/hamlib-precheck.sh")], capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin", "LINK705_LIB": str(card.lib),
+                            "HAMLIB_ENV_FILE": str(card.root / "etc/link705/hamlib.env")})
+    assert (r.returncode == 0) == (want != default), r.stderr
+
+
+def test_hamlib_keys_with_spaces_before_them_are_found(card):
+    hamlib_env(card, "  HAMLIB_PORT=4600\n\tHAMLIB_BIND=192.168.1.5\n HAMLIB_MAX_TX_SECONDS=90\n")
+    assert card.run()["hamlib"] == dict(HAMLIB_EMPTY, port=4600, bind="192.168.1.5", max_tx=90)
+    # The last line of a key counts, however it is written; a comment is none.
+    hamlib_env(card, "HAMLIB_PORT=1\n  HAMLIB_PORT=2\nHAMLIB_PORT=3\n# HAMLIB_PORT=4\n #HAMLIB_PORT=5\n")
+    assert card.run()["hamlib"]["port"] == 3
+    hamlib_env(card, "HAMLIB_PORT=3\n  HAMLIB_PORT=2\n")
+    assert card.run()["hamlib"]["port"] == 2
+
+
+def test_hamlib_unreadable_settings_give_the_defaults(card):
+    (card.root / "etc/link705/hamlib.env").mkdir()
+    assert card.run()["hamlib"] == HAMLIB_EMPTY
+
+
+def test_hamlib_installed_is_a_plain_executable_file(card):
+    program = card.lib / "hamlib-stream/rigctld"
+    hamlib_program(card)
+    assert card.run()["hamlib"]["installed"] is True
+    program.chmod(0o644)
+    assert card.run()["hamlib"]["installed"] is False
+    program.unlink()
+    program.mkdir()
+    assert card.run()["hamlib"]["installed"] is False
+    program.rmdir()
+    program.symlink_to("/bin/sh")
+    assert card.run()["hamlib"]["installed"] is False
+
+
+def test_hamlib_version_is_asked_only_while_the_mode_is_on_or_failed(card):
+    hamlib_program(card)
+    assert card.run()["hamlib"]["version"] == "" and "rigctld --version" not in card.calls()
+    for n, word in enumerate(("active", "failed"), 1):
+        card.state("active.link705-hamlib", word + "\n")
+        assert card.run()["hamlib"]["version"] == "5.0"
+        assert card.calls().count("rigctld --version") == n
+
+
+@pytest.mark.parametrize("body", [
+    "echo 'rigctld Hamlib 5.0.0'; exit 1\n", "exit 0\n", "echo 'rigctld 5.0'\n", "echo 'Hamlib <b>5.0'\n",
+    "printf '\\377\\376\\000'\n", "echo 'Hamlib 5.0.0'; exec sleep 30\n",
+    "sleep 4; echo 'rigctld Hamlib 5.0.0'\n"])
+def test_hamlib_version_that_cannot_be_had_is_empty(card, body):
+    hamlib_program(card, body)
+    card.state("active.link705-hamlib", "active\n")
+    began = time.monotonic()
+    assert card.run()["hamlib"] == dict(HAMLIB_EMPTY, installed=True)
+    assert time.monotonic() - began < 20
+
+
+def test_hamlib_version_is_waited_for_2_seconds():
+    assert "\nHAMLIB_VERSION_TIMEOUT = 2\n" in SCRIPT.read_text()
+
+
+def test_hamlib_tailscale_is_the_address_rigctld_was_given(card):
+    given = card.root / "run/link705-hamlib/bind"
+    for text, want in (("100.64.0.5\n", "100.64.0.5"), ("100.127.255.254", "100.127.255.254"), ("", ""),
+                       ("192.168.1.5\n", ""), ("100.128.0.1\n", ""), ("100.64.0.5\n100.64.0.6\n", ""),
+                       ("<b>\n", ""), ("100.64.0.5" + " " * 100, "")):
+        write(given, text)
+        assert card.run()["hamlib"]["tailscale"] == want, text
+    # An address set by hand is not Tailscale's doing, whatever it is.
+    write(given, "100.64.0.5\n")
+    for bind in ("100.64.0.5", "nonsense"):
+        hamlib_env(card, "HAMLIB_BIND=%s\n" % bind)
+        assert card.run()["hamlib"]["tailscale"] == "", bind
+
+
+def test_hamlib_bind_file_that_is_not_a_plain_file_gives_no_address(card):
+    given = card.root / "run/link705-hamlib/bind"
+    write(card.tmp / "elsewhere", "100.64.0.5\n")
+    given.parent.mkdir(parents=True)
+    given.symlink_to(card.tmp / "elsewhere")
+    assert card.run()["hamlib"]["tailscale"] == ""
+    given.unlink()
+    os.mkfifo(given)
+    assert card.run()["hamlib"]["tailscale"] == ""      # must not hang
 
 
 def test_models_carry_usb_name_and_hat(card):

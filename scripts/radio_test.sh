@@ -76,7 +76,11 @@ exit \$(cat "$tmp/detect.rc")
 EOT
 # Nothing here may be sent to a radio.
 for p in benchprobe rigctl; do printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$p" "$tmp" > "$tmp/bin/$p"; done
-chmod 0755 "$tmp/bin/"* "$tmp/lib/radio-config"
+# hamlib-announce: logged with the held variable; fails when
+# $tmp/announce-fails exists; says something on standard output, as the real
+# one does with nothing to announce.
+printf '#!/bin/sh\necho "hamlib-announce $* card=$LINK705_CARD_HELD" >> "%s/calls"\necho "hamlib-announce: a word"\n[ ! -e "%s/announce-fails" ]\n' "$tmp" "$tmp" > "$tmp/lib/hamlib-announce"
+chmod 0755 "$tmp/bin/"* "$tmp/lib/radio-config" "$tmp/lib/hamlib-announce"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib" \
   TCI_PYTHON="$tmp/bin/fakepython" TCI_PYDIR="$tmp/pydir"
 unset LINK705_RADIO_HELD LINK705_CARD_HELD LINK705_MODELS LINK705_RADIOS
@@ -104,7 +108,7 @@ reset() {
   rm -rf "${tmp:?}/run" "${tmp:?}"/active.* "${tmp:?}"/enabled.* "${tmp:?}"/at-* "${tmp:?}"/*-fails \
     "${tmp:?}/radio-busy" "${tmp:?}/real" "${tmp:?}/config-broken" "${tmp:?}/from-env.in" "${root:?}"
   : > "$tmp/calls"; echo ro > "$tmp/opts"
-  mkdir -p "$etc" "$radios" "$root/run/link705-tci" "$root/run/link705-varanny"
+  mkdir -p "$etc" "$radios" "$root/run/link705-tci" "$root/run/link705-varanny" "$root/run/link705-hamlib"
   cp "$repo"/deploy/radios/*.model "$radios/"
   printf '2057\tQRP Labs QMX/QMX+\n2060\tLab599 TX-500MP\n' > "$models"
   printf '%s\n' "$old" > "$saved"
@@ -131,7 +135,17 @@ in_order() {
     last=$n
   done
 }
-units="link705-tci link705-varanny"
+units="link705-tci link705-varanny link705-hamlib"
+# announced <case> <unit>: Hamlib Streaming's announcement, which names the
+# radio, is written again once, after the unit's start, and for no other unit.
+announced() {
+  if [ "$2" = link705-hamlib ]; then
+    [ "$(count 'hamlib-announce .*')" -eq 1 ] || fail "$1: not announced once: $(calls)"
+    in_order "$1" "systemctl start $2" 'hamlib-announce on card='
+  else
+    ! grep -q '^hamlib-announce' "$tmp/calls" || fail "$1: announced: $(calls)"
+  fi
+}
 
 # --- save ---
 for word in model port sound hat; do
@@ -162,6 +176,7 @@ for unit in $units; do
   [ "$(stat -c %a "$saved" 2>/dev/null || stat -f %Lp "$saved")" = 644 ] || fail "$unit running: mode"
   in_order "$unit running" "systemctl stop $unit" 'mount -o remount,rw /' 'mount -o remount,ro /' \
     'systemctl try-restart link705-gpsd' "systemctl start $unit"
+  announced "$unit running" "$unit"
   holds "$tmp/at-stop" "$old" || fail "$unit running: written before the stop: the old radio is returned to receive by the new settings"
   holds "$tmp/at-start" "$new" || fail "$unit running: started before the write"
   [ "$(count 'mount -o remount,rw /')" -eq 1 ] || fail "$unit running: more than one open: $(calls)"
@@ -240,6 +255,7 @@ for unit in $units; do
   cmp -s "$tmp/from-env.in" "$tmp/detect.out" || fail "detect, $unit: from-env was given: $(cat "$tmp/from-env.in")"
   in_order "detect, $unit" "systemctl stop $unit" "python .*" "radio-config from-env --radios $radios" \
     'mount -o remount,rw /' 'mount -o remount,ro /' "systemctl start $unit"
+  announced "detect, $unit" "$unit"
   [ "$(count 'mount -o remount,rw /')" -eq 1 ] || fail "detect, $unit: more than one open: $(calls)"
   [ "$(grep -c -E '^systemctl (stop|start) ' "$tmp/calls")" -eq 2 ] || fail "detect, $unit: another unit touched: $(calls)"
   [ ! -e "$root/run/$unit/serving" ] || fail "detect, $unit: the old run's record was left"
@@ -264,6 +280,7 @@ for unit in $units; do
   cmp -s "$saved" "$tmp/before" || fail "none recognised, $unit: radio.json changed"
   grep -q '^mount' "$tmp/calls" && fail "none recognised, $unit: the card was opened: $(calls)"
   in_order "none recognised, $unit" "systemctl stop $unit" "python .*" "systemctl start $unit"
+  announced "none recognised, $unit" "$unit"
 done
 ok "detect, none recognised: exit 3, radio.json byte for byte as it was, the service started again"
 
@@ -291,7 +308,7 @@ ok "detect: the detector, from-env, the write or the stop failing: exit 1, the o
 reset; echo failed > "$tmp/active.link705-varanny"; : > "$tmp/enabled.link705-varanny"
 run detect || fail "a failed service: exit $?"
 in_order "a failed service" "python .*" "systemctl reset-failed link705-varanny" "systemctl start link705-varanny"
-grep -q -E 'systemctl (stop|start) link705-tci' "$tmp/calls" && fail "a failed service: the other one was touched: $(calls)"
+grep -q -E 'systemctl (stop|start) link705-(tci|hamlib)|hamlib-announce' "$tmp/calls" && fail "a failed service: the other one was touched: $(calls)"
 reset; run detect || fail "both off: exit $?"
 grep -q -E '^systemctl (stop|start)' "$tmp/calls" && fail "both off: touched: $(calls)"
 ok "detect starts a service that is on and had failed, and none that is off"
@@ -316,6 +333,17 @@ for damaged in '' 'not json {' '{}' '{"rig_name": "x"}' "{\"what\": 1, \"rig_mod
 done
 holds "$tmp/elsewhere" "$old" || fail "--if-none: the file behind a link was written"
 ok "detect --if-none with no radio.json, a damaged one, one without a radio or a link: none is saved, the ports are asked and the file is replaced"
+
+# The announcement that cannot be written fails neither a save nor a detect.
+for args in "save ${five[*]}" detect; do
+  reset link705-hamlib; : > "$tmp/announce-fails"
+  # shellcheck disable=SC2086
+  run $args || fail "announce fails, $args: exit $?"
+  holds "$saved" "$new" || fail "announce fails, $args: not saved"
+  grep -q -x "radio: Hamlib Streaming's announcement on the network could not be written again; switch Hamlib Streaming off and on to try again" "$tmp/err" || fail "announce fails, $args: not said: $(cat "$tmp/err")"
+  [ "$(cat "$tmp/opts")" = ro ] || fail "announce fails, $args: card left writable"
+done
+ok "with Hamlib Streaming on, save and detect write its announcement again after the start; a failure there is said and fails neither"
 
 # As set-mode calls it: a service that is on is set-mode's to start, once the card is closed.
 reset; rm "$saved"; : > "$tmp/enabled.link705-tci"

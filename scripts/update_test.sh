@@ -318,7 +318,7 @@ if [ -e "$tmp/setmode-\$1-fails" ]; then
   exit 1
 fi
 rm -f "$tmp"/enabled.*
-case "\$1" in bridge) u=qft8-bridge ;; emulator) u=link705d ;; tci) u=link705-tci ;; varanny) u=link705-varanny ;; *) u="" ;; esac
+case "\$1" in bridge) u=qft8-bridge ;; emulator) u=link705d ;; tci) u=link705-tci ;; varanny) u=link705-varanny ;; hamlib) u=link705-hamlib ;; *) u="" ;; esac
 [ -n "\$u" ] && echo enabled > "$tmp/enabled.\$u"
 exit 0
 EOT
@@ -358,9 +358,10 @@ exit 0
 EOT
 chmod 0644 "$tmp/stage-proto/scripts/install-card.sh"
 mkdir -p "$tmp/stage-proto/deploy/helpers"; echo helper > "$tmp/stage-proto/deploy/helpers/x.sh"
-# Varanny's programs and Hamlib, without which make-update-file.sh makes no release.
+# Varanny's programs and the two Hamlibs, without which make-update-file.sh makes no release.
 mkdir -p "$tmp/stage-proto/bin"; for p in xara varanny; do printf '#!/bin/sh\n' > "$tmp/stage-proto/bin/$p"; done
 mkdir -p "$tmp/stage-proto/hamlib"; for p in rigctl rigctld models.txt; do echo "$p" > "$tmp/stage-proto/hamlib/$p"; done
+mkdir -p "$tmp/stage-proto/hamlib-stream"; for p in rigctld COPYING COPYING.LIB; do echo "$p" > "$tmp/stage-proto/hamlib-stream/$p"; done
 
 # update_file <version in the file> <raspios> <kernels> [<name>]: $tmp/srv
 # gets <name>-update.tar.gz (link705-1.4 when not given: the name for the
@@ -658,6 +659,29 @@ upd run; rc=$?
 [ $rc -eq 0 ] || fail "varanny enabled: exit $rc: $(cat "$status")"
 [ "$(steps)" = "download $dlbase/SHA256SUMS|download $dlbase/link705-1.4-update.tar.gz|set-mode standby|install-card|set-mode varanny|power reboot|" ] || fail "varanny enabled: the mode is not kept: $(steps)"
 ok "a card in Varanny mode keeps it over an update: the marker's mode=varanny is switched on again, and the mode is read from link705-varanny"
+
+# The same for Hamlib Streaming; and one that still runs after standby stops
+# the update before anything is installed.
+card; rm -f "$tmp/enabled.qft8-bridge"; good_marker
+sed -i.bak 's/^mode=bridge$/mode=hamlib/' "$marker"; rm -f "$marker.bak"
+upd run; rc=$?
+[ $rc -eq 0 ] || fail "hamlib marker: exit $rc: $(cat "$status")"
+[ "$(steps)" = "set-mode standby|install-card|set-mode hamlib|power reboot|" ] || fail "hamlib marker: steps $(steps)"
+card; rm -f "$tmp/enabled.qft8-bridge"; echo enabled > "$tmp/enabled.link705-hamlib"
+upd run; rc=$?
+[ $rc -eq 0 ] || fail "hamlib enabled: exit $rc: $(cat "$status")"
+[ "$(steps)" = "download $dlbase/SHA256SUMS|download $dlbase/link705-1.4-update.tar.gz|set-mode standby|install-card|set-mode hamlib|power reboot|" ] || fail "hamlib enabled: the mode is not kept: $(steps)"
+card; rm -f "$tmp/enabled.qft8-bridge"; echo enabled > "$tmp/enabled.link705-hamlib"; : > "$tmp/setmode-hamlib-fails"
+upd run; rc=$?
+[ $rc -eq 0 ] || fail "hamlib cannot start: exit $rc: $(cat "$status")"
+grep -q -x 'systemctl enable link705-hamlib' "$tmp/calls" || fail "hamlib cannot start: its unit is not enabled: $(cat "$tmp/calls")"
+card; rm -f "$tmp/enabled.qft8-bridge"; echo enabled > "$tmp/enabled.link705-hamlib"; echo active > "$tmp/active.link705-hamlib"
+upd run; rc=$?
+rm -f "$tmp/active.link705-hamlib"
+[ $rc -ne 0 ] || fail "hamlib still runs: exit 0"
+[ "$(cat "$status")" = "failed: the radio could not be put in standby; nothing was installed" ] || fail "hamlib still runs: status $(cat "$status")"
+grep -q '^install-card' "$tmp/calls" && fail "hamlib still runs: installed: $(steps)"
+ok "a card in Hamlib Streaming keeps it over an update (the marker, the enabled unit, and enabled alone when it cannot start now); link705-hamlib still running after standby: nothing is installed"
 
 card; good_marker; echo x >> "$staging/link705-1.4-update.tar.gz"; rm -f "$tmp/enabled.qft8-bridge"
 upd run; rc=$?

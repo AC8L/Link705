@@ -104,6 +104,21 @@
   {{ switch("emulator", modes.emulator, not emulator_ready) }}
 </tr>
 {% endif %}
+{# Hamlib Streaming (Experimental): rigctld of the second Hamlib. It holds the
+   radio as the bridge, TCI and Varanny do (set-mode switches the others off).
+   Greyed on a card without the program. #}
+{% if "hamlib" in edition.rows %}
+<tr class="mode" id="hamlib">
+  {{ status(shown.hamlib) }}
+  <td>
+    <div class="name">Hamlib Streaming (Experimental)</div>
+    <div class="state {{ hamlib_row.state }}">{{ hamlib_row.line }}{% if hamlib_row.more %}<span class="more"> · {{ hamlib_row.more }}{% if hamlib_row.tab == "radio" %} <a href="/radio">Radio tab</a>{% endif %}</span>{% endif %}</div>
+    <div class="hint">rigctld of Hamlib 5.0, with the radio's audio</div>
+    {% if modes.hamlib == "failed" %}<div class="reason">{{ modes.hamlib_error or "failed" }}</div>{% endif %}
+  </td>
+  {{ switch("hamlib", modes.hamlib, not hamlib_installed) }}
+</tr>
+{% endif %}
 {# Tailscale: its own row, switched like the bridge. The row does not say
    how to connect: the box "Enter in qFT8 on the client" does, and it alone.
    Which network a card that has joined is in is said here while that box's

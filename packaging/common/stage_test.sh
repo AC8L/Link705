@@ -69,7 +69,7 @@ cat > "$tmp/both" <<'EOT'
 755 lib/web/
 644 lib/web/link705web/ __init__.py app.py card.py editions.py grid.py
 644 lib/web/link705web/static/ apple-touch-icon.png icon-32.png logo.svg radio.js style.css
-644 lib/web/link705web/templates/ base.html confirm.html factory_reset.html gps.html initialize.html main.html
+644 lib/web/link705web/templates/ base.html confirm.html factory_reset.html gps.html hamlib.html initialize.html main.html
 644 lib/web/link705web/templates/ message.html qft8.html radio.html sound.html ssh.html tailscale.html tci.html
 644 lib/web/link705web/templates/ update.html varanny.html wifi.html
 644 share/ hamlib-models.txt kind varanny-asound.conf version

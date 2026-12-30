@@ -48,6 +48,27 @@ listed "$card" > "$tmp/listed"
 for p in link705d benchprobe capdump varanny xara rigctl rigctld; do
   sed 's/: .*//' "$tmp/listed" | grep -qw "$p" || fail "the list names nothing in $p"
 done
+grep -q '^  Hamlib, for Hamlib Streaming (Experimental)' "$card" && grep -q 'deploy/hamlib-stream.source' "$card" &&
+  grep -q 'hamlib-stream-COPYING.LIB' "$card" || fail "the list does not name the second Hamlib, its source and its licences"
+# stream_commit <list>: the commits its paragraph on the second Hamlib names.
+stream_commit() {
+  awk '/^  Hamlib, for Hamlib Streaming \(Experimental\)/ { on = 1 }
+    on && links && /^  [^ ]/ { exit }
+    on && /^    https/ { links = 1 }
+    on' "$1" | grep -o -w -E '[0-9a-f]{40}'
+}
+pin=$(sed -n 's/^COMMIT=//p' "$repo/deploy/hamlib-stream.source")
+[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "deploy/hamlib-stream.source names no commit"
+found=$(stream_commit "$card")
+[ -n "$found" ] || fail "the list's paragraph on the second Hamlib names no commit; deploy/hamlib-stream.source has $pin"
+[ "$found" = "$pin" ] || fail "the list's paragraph on the second Hamlib names $found, and deploy/hamlib-stream.source has $pin"
+other=$(printf '%s' "$pin" | tr '0-9a-f' '1-9a-f0')
+sed "s/$pin/$other/" "$card" > "$tmp/other-commit"
+plant "another commit of the second Hamlib" "$tmp/other-commit"
+[ "$(stream_commit "$tmp/other-commit")" = "$other" ] || fail "another commit of the second Hamlib is not seen"
+sed "s/$pin/a commit/" "$card" > "$tmp/no-commit"
+[ -z "$(stream_commit "$tmp/no-commit")" ] || fail "a paragraph that names no commit of the second Hamlib is not seen"
+ok "the list names the commit of the second Hamlib that deploy/hamlib-stream.source pins"
 # The modules of the card's own Go programs, with the versions of go.mod.
 awk '/^\t/ && $2 ~ /^v/ { print $1 " " $2 }' "$repo/go.mod" > "$tmp/modules"
 [ -s "$tmp/modules" ] || fail "go.mod's modules were not found"

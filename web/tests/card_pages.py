@@ -65,6 +65,12 @@ def varanny_waiting(state, card):
     state["varanny"].update(call="", waiting="callsign")
 
 
+def hamlib_on(state, card):
+    state["modes"]["hamlib"] = "active"
+    state["hamlib"].update(version="5.0", radio=dict(RADIO))
+    with_radio(state)
+
+
 def tcibridge_chosen(state, card):
     tci_on(state, card)
     state["tcibridge"].update(installed=True, version="1.0.6-link705.1", chosen=True, present=True,
@@ -104,6 +110,7 @@ STATES = {
     "tci-failed": (tci_failed, {}),
     "varanny-on": (varanny_on, {}),
     "varanny-waiting": (varanny_waiting, {}),
+    "hamlib-on": (hamlib_on, {}),
     "tcibridge-chosen": (tcibridge_chosen, {}),
     "extras-on": (extras_on, {}),
     "ssh-offered": (ssh_offered, {}),

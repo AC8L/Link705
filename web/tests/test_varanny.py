@@ -13,7 +13,8 @@ QMX_PORT = "/dev/serial/by-id/usb-QRP_Labs_QMX_Transceiver-if00"
 REPO = Path(__file__).resolve().parents[2]
 
 OFF_LINE = "Varanny is Off · switch it on to use the radio from RadioMail"
-NOTE = ("Only one holds the radio: switching the bridge, TCI or Varanny on switches the others off. "
+NOTE = ("Only one holds the radio: switching the bridge, TCI, Varanny or Hamlib Streaming on "
+        "switches the others off. "
         "All off = standby. The choice is kept across reboots.")
 NO_PASSWORD = ("Varanny, the modem and rig control have no password: anyone on the same network can use "
                "the radio through them. The radio is set on the Radio tab.")
@@ -68,7 +69,7 @@ def varanny_on(card, mode="active", call="AC8L", serving="tx500mp", waiting=""):
 
 def test_the_row_sits_under_the_tci_server(client):
     text = page(client.get("/"))
-    assert text.index('id="tci"') < text.index('id="varanny"') < text.index('id="tailscale"')
+    assert text.index('id="tci"') < text.index('id="varanny"') < text.index('id="hamlib"') < text.index('id="tailscale"')
     assert '<div class="name">Varanny</div>' in row(text, "varanny")
 
 

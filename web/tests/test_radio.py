@@ -25,7 +25,8 @@ QMX = {"rig_model": 2057, "rig_name": "QRP Labs QMX+", "serial_port": QMX_PORT,
        "baud_rate": 115200, "ptt_type": "RIG", "audio_device": "Transceiver"}
 GOOD = {"model": "[2060] Lab599 TX-500MP", "port": "/dev/ttySC1", "baud": "9600", "ptt": "RIG",
         "audio": "DigirigZero"}
-OFF = "The Radio tab is for the TCI Server and Varanny: switch one of them on on the Main page."
+OFF = ("The Radio tab is for the TCI Server, Varanny and Hamlib Streaming: switch one of them on on the "
+       "Main page.")
 MODEL_TEXT = "Choose a radio model from the list."
 PORT_TEXT = "Choose one of the ports listed."
 SOUND_TEXT = "Choose one of the sound cards listed."
@@ -96,8 +97,8 @@ def rig_status(r):
 # When it is shown
 
 @pytest.mark.parametrize("word", ["active", "failed"])
-@pytest.mark.parametrize("mode", ["tci", "varanny"])
-def test_the_radio_tab_is_shown_while_tci_or_varanny_is_on_or_failed(client, card, mode, word):
+@pytest.mark.parametrize("mode", ["tci", "varanny", "hamlib"])
+def test_the_radio_tab_is_shown_while_a_service_that_uses_it_is_on_or_failed(client, card, mode, word):
     on(card, mode, word)
     assert "Radio" in tab_labels(page(client.get("/")))
     text = page(client.get("/radio"))
@@ -116,9 +117,11 @@ def test_the_tab_order(client, card):
     assert tab_labels(page(client.get("/radio"))) == ["Main", "Wi-Fi", "Sound", "Radio", "TCI", "Update"]
     card.state_value["modes"].update(tci="inactive", varanny="active")
     assert tab_labels(page(client.get("/radio"))) == ["Main", "Wi-Fi", "Sound", "Radio", "Varanny", "Update"]
+    card.state_value["modes"].update(varanny="inactive", hamlib="active")
+    assert tab_labels(page(client.get("/radio"))) == ["Main", "Wi-Fi", "Sound", "Radio", "Hamlib", "Update"]
 
 
-def test_the_page_when_both_are_off_has_no_form(client):
+def test_the_page_when_all_are_off_has_no_form(client):
     r = client.get("/radio")
     assert r.status_code == 200 and OFF in words(r)
     assert "<form" not in page(r) and '<nav class="tabs">' in page(r)
@@ -271,13 +274,14 @@ def test_save_calls_the_helper_with_the_five_values(client, card, typed, sent):
     assert ("state", False) in card.calls[card.calls.index(call):]
 
 
-@pytest.mark.parametrize("mode, who", [("tci", "The TCI Server"), ("varanny", "Varanny")])
+@pytest.mark.parametrize("mode, who", [("tci", "The TCI Server"), ("varanny", "Varanny"),
+                                       ("hamlib", "Hamlib Streaming")])
 def test_save_says_what_was_restarted(client, card, mode, who):
     on(card, mode)
     assert notice(client.post("/radio/save", data=GOOD)) == ("ok", "Saved. %s was restarted with this radio." % who)
 
 
-@pytest.mark.parametrize("mode", ["tci", "varanny"])
+@pytest.mark.parametrize("mode", ["tci", "varanny", "hamlib"])
 @pytest.mark.parametrize("before, after", [("failed", "failed"), ("active", "failed"), ("active", "inactive")])
 def test_save_says_restarted_only_of_a_service_that_runs_afterwards(client, card, mode, before, after):
     on(card, mode, before)
@@ -449,6 +453,10 @@ def serving(card, word="", name="Lab599 TX-500MP", service="tci", text=""):
     (dict(word=""), "Rig Status: Starting..."),
     # Varanny holds the radio only while a client's session runs.
     (dict(word="", service="varanny"), "Rig Status: Idle (Lab599 TX-500MP)"),
+    # Hamlib Streaming: its launcher asks rigctld, and has no answer yet at first.
+    (dict(word="", service="hamlib"), "Rig Status: Starting..."),
+    (dict(word="connected", service="hamlib"), "Rig Status: Connected (Lab599 TX-500MP)"),
+    (dict(word="disconnected", service="hamlib"), "Rig Status: Disconnected from rig"),
     # Nothing serves a radio.
     (dict(word="", name="", service=""), "Rig Status: Disconnected from rig"),
     # TCIBridge's own words, whatever else is there.
@@ -565,7 +573,7 @@ def test_both_verbs_have_time_for_a_stop_and_a_start(monkeypatch):
     Card().radio_detect()
     assert seen["save"] == {"timeout": 120}
     assert seen["detect"] == {"timeout": 120, "ok_codes": (0, 3)}
-    for unit in ("tci", "varanny"):
+    for unit in ("tci", "varanny", "hamlib"):
         text = (REPO / ("deploy/link705-%s.service" % unit)).read_text()
         stop = int(re.search(r"^TimeoutStopSec=(\d+)$", text, re.M).group(1))
         assert min(k["timeout"] for k in seen.values()) >= 3 * stop, unit

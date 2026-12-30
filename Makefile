@@ -27,7 +27,7 @@ CARD_INSTALL_DIR = /var/tmp/link705-install
 CARD_RUN = r=/usr/local/lib/link705/card-run; [ -x $$r ] || r=;
 
 .PHONY: test test-sh test-docs venv test-web test-tci test-station test-linux build card-install deploy logs probe bridge-fetch bridge-install \
-	use-bridge use-link705d use-tci use-varanny tci-logs varanny-logs bridge-logs bridge-password bridge-cat image update-file sync-public
+	use-bridge use-link705d use-tci use-varanny use-hamlib tci-logs varanny-logs hamlib-logs bridge-logs bridge-password bridge-cat image update-file sync-public
 
 # The Go programs are built and tested with exactly the Go of go.mod's
 # toolchain line, whatever Go is installed: go fetches that one once if it has
@@ -138,6 +138,7 @@ test-sh-services:
 	bash scripts/tci-run_test.sh
 	bash scripts/tci-unit_test.sh
 	bash scripts/tci-announce_test.sh
+	bash scripts/hamlib-announce_test.sh
 	bash scripts/tcibridge-audio_test.sh
 	bash scripts/tcibridge-ports_test.sh
 	bash scripts/tcibridge-run_test.sh
@@ -147,6 +148,8 @@ test-sh-services:
 	bash scripts/varanny-run_test.sh
 	bash scripts/varanny-launch_test.sh
 	bash scripts/varanny-unit_test.sh
+	bash scripts/hamlib-run_test.sh
+	bash scripts/hamlib-unit_test.sh
 	bash scripts/qft8-fetch_test.sh
 	bash scripts/bridge-once_test.sh
 	bash scripts/install-card_test.sh
@@ -167,6 +170,7 @@ build:
 	bash scripts/build-xara.sh
 	bash scripts/build-hamlib.sh
 	bash scripts/build-varanny.sh
+	bash scripts/build-hamlib.sh --stream
 
 # Installs everything on the card, or brings it up to date: the programs, the
 # helpers, the web pages, the units, the settings files if missing, and the
@@ -235,6 +239,13 @@ use-varanny:
 
 varanny-logs:
 	ssh $(PI) journalctl -u link705-varanny -f -n 50
+
+# Hamlib Streaming (Experimental), with the radio found as for TCI.
+use-hamlib:
+	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode hamlib
+
+hamlib-logs:
+	ssh $(PI) journalctl -u link705-hamlib -f -n 50
 
 bridge-logs:
 	ssh $(PI) journalctl -u qft8-bridge -f -n 50

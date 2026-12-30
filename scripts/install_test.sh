@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Tests for the part of install.sh that builds Hamlib, XARA and Varanny on the
-# Pi: only one run at a time; nothing installed and no swap file when all three
-# are up to date; the free space asked for before anything is
+# Tests for the part of install.sh that builds Hamlib, XARA, Varanny and the
+# second Hamlib (of Hamlib Streaming) on the Pi: only one run at a time;
+# nothing installed and no swap file when all four are up to date; the free space asked for before anything is
 # installed; the jobs and the swap file for a machine's memory, and that the
 # swap file is always overwritten and taken away, also when nobody reads the
 # output any more; a build that fails stops the installer.
 # install.sh itself is never run (it needs a Pi and root): the lines between
 # its two "outside programs" marks, which only define functions, are taken out
 # and run here with fakes for the package tools, the swap tools and df, and
-# stand-ins for the three build scripts. Every case has a directory of its own
+# stand-ins for the build scripts. Every case has a directory of its own
 # ($CASE).
 set -u
 # A caller that ignores SIGPIPE (GitHub's runner does) hands that on to every
@@ -134,6 +134,10 @@ new() {
   mkdir -p "$CASE/src/scripts" "$CASE/cache/work/bin"
   script hamlib rigctl rigctld models.txt COPYING COPYING.LIB
   script xara xara; script varanny varanny
+  # The second Hamlib is build-hamlib.sh --stream: a stand-in of its own.
+  script hamlib-stream rigctld COPYING COPYING.LIB
+  { echo '[ "$1" != --stream ] || { shift; exec bash "$CASE/src/scripts/build-hamlib-stream.sh" "$@"; }'
+    cat "$CASE/src/scripts/build-hamlib.sh"; } > "$CASE/both" && mv "$CASE/both" "$CASE/src/scripts/build-hamlib.sh"
   gone="swapoff $CASE/cache/swap
 dd if=/dev/zero of=$CASE/cache/swap bs=1048576 count=2 conv=notrunc
 sync size=2097152 left=0"
@@ -188,35 +192,42 @@ swapon $CASE/cache/swap
 build-hamlib --native $CASE/cache/programs/hamlib-arm64 $e
 build-xara --native $CASE/cache/programs/bin $e
 build-varanny --native $CASE/cache/programs/bin $e
+build-hamlib-stream --native $CASE/cache/programs/hamlib-stream-arm64 $e
 $gone"
 [ "$(cat "$CASE/calls")" = "$want" ] || fail "first run on 416 MB: $(cat "$CASE/calls")"
 no_swap || fail "the swap file was left"
-for f in hamlib-arm64/rigctl hamlib-arm64/rigctld hamlib-arm64/models.txt hamlib-arm64/COPYING hamlib-arm64/COPYING.LIB bin/xara bin/varanny; do
+for f in hamlib-arm64/rigctl hamlib-arm64/rigctld hamlib-arm64/models.txt hamlib-arm64/COPYING hamlib-arm64/COPYING.LIB bin/xara bin/varanny \
+  hamlib-stream-arm64/rigctld hamlib-stream-arm64/COPYING hamlib-stream-arm64/COPYING.LIB; do
   [ -f "$CASE/cache/work/$f" ] && [ -f "$CASE/cache/programs/$f" ] || fail "$f is not kept, or not where stage-card.sh looks"
 done
 [ -z "$(ls -A "$CASE/cache/work/tmp" 2>/dev/null)" ] || fail "the builds' temporary directory was not emptied"
 grep -q 'stay installed' "$CASE/stdout" && grep -q 'long on a Pi Zero 2 W' "$CASE/stdout" || fail "first run says: $(cat "$CASE/stdout")"
-[ "$(grep -E '^(==|Building|Over)' "$CASE/stdout" | tail -n 4)" = "Building Hamlib (1 of 3). Nothing more is printed until it is done.
-Building XARA (2 of 3).
-Building Varanny (3 of 3). Nothing more is printed until it is done.
+[ "$(grep -E '^(==|Building|Over)' "$CASE/stdout" | tail -n 5)" = "Building Hamlib (1 of 4). Nothing more is printed until it is done.
+Building XARA (2 of 4).
+Building Varanny (3 of 4). Nothing more is printed until it is done.
+Building the Hamlib of Hamlib Streaming (Experimental) (4 of 4). Nothing more is printed until it is done.
 Overwriting and removing the swap file." ] || fail "the steps are not said: $(cat "$CASE/stdout")"
-ok "416 MB: the tools, a 1 GB swap file, the three builds with one job on the card's disk, the swap file overwritten, synced and removed, each step said"
+ok "416 MB: the tools, a 1 GB swap file, the four builds with one job on the card's disk, the swap file overwritten, synced and removed, each step said"
 
-new; for n in hamlib xara varanny; do : > "$CASE/current-$n"; done; echo 5 > "$CASE/free"
-mkdir -p "$CASE/cache/programs/hamlib-arm64" "$CASE/cache/programs/bin"
+new; for n in hamlib xara varanny hamlib-stream; do : > "$CASE/current-$n"; done; echo 5 > "$CASE/free"
+mkdir -p "$CASE/cache/programs/hamlib-arm64" "$CASE/cache/programs/hamlib-stream-arm64" "$CASE/cache/programs/bin"
 for f in rigctl rigctld models.txt COPYING COPYING.LIB; do echo kept > "$CASE/cache/programs/hamlib-arm64/$f"; done
+for f in rigctld COPYING COPYING.LIB; do echo kept > "$CASE/cache/programs/hamlib-stream-arm64/$f"; done
 for f in xara varanny; do echo kept > "$CASE/cache/programs/bin/$f"; done
 go_on
 [ "$rc" -eq 0 ] && [ "$(cat "$CASE/calls")" = planned ] || fail "all up to date: exit $rc: $(calls) $(cat "$CASE/err")"
-[ "$(cat "$CASE/cache/work/bin/varanny" "$CASE/cache/work/bin/xara" "$CASE/cache/work/hamlib-arm64/rigctld" | tr '\n' ' ')" = 'kept kept kept ' ] || fail "the kept programs are not staged"
-ok "a run with all three up to date installs, builds and asks for nothing, and takes the kept programs"
+[ "$(cat "$CASE/cache/work/bin/varanny" "$CASE/cache/work/bin/xara" "$CASE/cache/work/hamlib-arm64/rigctld" "$CASE/cache/work/hamlib-stream-arm64/rigctld" | tr '\n' ' ')" = 'kept kept kept kept ' ] || fail "the kept programs are not staged"
+ok "a run with all four up to date installs, builds and asks for nothing, and takes the kept programs"
+rm "$CASE/current-hamlib-stream"; echo 9000 > "$CASE/free"; : > "$CASE/calls"; go_on
+[ "$rc" -eq 0 ] && [ "$(grep -o '^build-[a-z-]*' "$CASE/calls")" = build-hamlib-stream ] || fail "only the second Hamlib to be built: exit $rc: $(calls)"
+ok "a card that has the other three from an earlier run builds only the second Hamlib"
 
 # Memory: jobs and swap.
 for c in '416 416 1 1' '905 0 2 1' '905 1200 2 0' '1850 0 4 1' '3800 0 4 0' '7900 200 4 0'; do
   read -r m s jobs swapped <<< "$c"
   new; memory "$m" "$s"; go_on
   [ "$rc" -eq 0 ] || fail "$m MB: exit $rc: $(cat "$CASE/err")"
-  [ "$(grep -c "^build-.* jobs=$jobs .* swap=$swapped\$" "$CASE/calls")" -eq 3 ] || fail "$m MB and $s MB swap: $(calls)"
+  [ "$(grep -c "^build-.* jobs=$jobs .* swap=$swapped\$" "$CASE/calls")" -eq 4 ] || fail "$m MB and $s MB swap: $(calls)"
   no_swap || fail "$m MB: the swap file was left"
 done
 ok "one job for each 450 MB of memory, at most one a processor; a swap file only when memory and swap are under 2 GB"
@@ -239,7 +250,7 @@ for c in '416 no no 3700' '416 no yes 3300' '3800 no no 2600' '416 yes yes 2200'
 done
 ok "too little free space is refused with both numbers before anything is installed; tools that are there are not installed again"
 
-for n in hamlib xara varanny; do
+for n in hamlib xara varanny hamlib-stream; do
   new; : > "$CASE/fails-$n"; go_on
   [ "$rc" -eq 1 ] && grep -q "was not changed" "$CASE/err" || fail "$n fails: exit $rc: $(cat "$CASE/err")"
   no_swap || fail "$n fails: the swap file was left"

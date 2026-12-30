@@ -37,6 +37,10 @@ printf 'xara stand-in\n' > "$src/bin/xara"
 printf 'varanny stand-in\n' > "$src/bin/varanny"
 mkdir -p "$src/hamlib"
 for f in rigctl rigctld models.txt COPYING COPYING.LIB; do printf '%s stand-in\n' "$f" > "$src/hamlib/$f"; done
+mkdir -p "$src/hamlib-stream"
+for f in rigctld COPYING COPYING.LIB; do printf 'streaming %s stand-in\n' "$f" > "$src/hamlib-stream/$f"; done
+# Its rigctld answers --version, which hamlib-announce asks for.
+printf '#!/bin/sh\necho "rigctld Hamlib 5.0.0~git"\n' > "$src/hamlib-stream/rigctld"
 cp -R "$repo/deploy" "$src/deploy"
 cp -R "$repo/web/link705web" "$src/web/link705web"
 mkdir -p "$src/tci" && cp -R "$repo/tci/link705tci" "$src/tci/link705tci" && rm -rf "$src/tci/link705tci/__pycache__"
@@ -126,6 +130,12 @@ want "$lib/hamlib" 755
 want "$share/hamlib-models.txt" 644 "$src/hamlib/models.txt"
 want "$share/licenses/hamlib-COPYING" 644 "$src/hamlib/COPYING"
 want "$share/licenses/hamlib-COPYING.LIB" 644 "$src/hamlib/COPYING.LIB"
+# The second Hamlib, of Hamlib Streaming (Experimental).
+want "$lib/hamlib-stream" 755
+want "$lib/hamlib-stream/rigctld" 755 "$src/hamlib-stream/rigctld"
+[ "$(ls -A "$root/$lib/hamlib-stream")" = rigctld ] || fail "table: hamlib-stream/ holds: $(ls -A "$root/$lib/hamlib-stream")"
+want "$share/licenses/hamlib-stream-COPYING" 644 "$src/hamlib-stream/COPYING"
+want "$share/licenses/hamlib-stream-COPYING.LIB" 644 "$src/hamlib-stream/COPYING.LIB"
 for f in "$repo"/deploy/helpers/*; do
   b=$(basename "$f")
   case "$b" in
@@ -166,6 +176,12 @@ want "$share/licenses/varanny-LICENSE" 644 "$repo/deploy/licenses/varanny-LICENS
 want "$share/licenses/THIRD-PARTY-LICENSES.txt" 644 "$repo/deploy/licenses/THIRD-PARTY-LICENSES.txt"
 for n in varanny-run varanny-modem varanny-cat varanny-precheck varanny-save; do want "$lib/$n" 755 "$repo/deploy/helpers/$n.sh"; done
 want "$lib/tci/link705tci/rigctld.py" 644 "$repo/tci/link705tci/rigctld.py"
+# Hamlib Streaming (Experimental): the factory copy of its settings, the
+# settings themselves, and the source of its announcement.
+want "$share/hamlib.env.example" 644 "$repo/deploy/hamlib.env.example"
+want "$share/avahi-hamlib.service" 644 "$repo/deploy/avahi-hamlib.service"
+want etc/link705/hamlib.env 644 "$repo/deploy/hamlib.env.example"
+for n in hamlib-run hamlib-precheck hamlib-announce; do want "$lib/$n" 755 "$repo/deploy/helpers/$n.sh"; done
 want etc/link705/varanny.env 644 "$repo/deploy/varanny.env.example"
 want "$share/readonly-extras.conf" 644 "$repo/deploy/readonly-extras.conf"
 want "$share/readonly-units.conf" 644 "$repo/deploy/readonly-units.conf"
@@ -183,7 +199,7 @@ done || exit 1
 (cd "$repo/web/link705web" && find . -type d ! -name __pycache__ ! -name .pytest_cache) | while IFS= read -r d; do
   want "opt/link705/web/link705web/${d#./}" 755
 done || exit 1
-for u in qft8-bridge link705d link705-tci link705-varanny link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults \
+for u in qft8-bridge link705d link705-tci link705-varanny link705-hamlib link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults \
   link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot; do
   want "etc/systemd/system/$u.service" 644 "$repo/deploy/$u.service"
 done
@@ -814,6 +830,41 @@ grep -q -x "Hamlib's programs are not in this install: the TCI Server and Varann
 [ -e "$rooth/usr/local/bin/link705d" ] && [ -e "$rooth/$share/version" ] || fail "no hamlib/: the rest was not installed"
 ok "a stage without hamlib/ installs everything else, says so in one line, and leaves the card's Hamlib as it was"
 
+# --- the second Hamlib: its three files come together or not at all ---
+for f in rigctld COPYING COPYING.LIB; do
+  mv "$src/hamlib-stream/$f" "$tmp/$f.away"
+  roots="$tmp/roots-$f"; fresh "$roots"
+  install "$roots"
+  mv "$tmp/$f.away" "$src/hamlib-stream/$f"
+  [ "$rc" -eq 1 ] || fail "no hamlib-stream/$f: exit $rc, not 1"
+  grep -q "hamlib-stream/$f is missing" "$tmp/err" || fail "no hamlib-stream/$f: the file is not named: $(cat "$tmp/err")"
+  [ -n "$(ls -A "$roots/usr" 2>/dev/null)" ] && fail "no hamlib-stream/$f: files were installed all the same: $(ls -R "$roots/usr")"
+done
+ok "a stage with only some of the second Hamlib's three files is refused (exit 1), naming a missing one, before anything is written"
+
+# Without the folder: on a card that has it, and on one that does not.
+mv "$src/hamlib-stream" "$tmp/hamlib-stream.away"
+for had in yes no; do
+  roots="$tmp/roots-$had"; fresh "$roots"
+  if [ "$had" = yes ]; then
+    mkdir -p "$roots/$lib/hamlib-stream" "$roots/$share/licenses"
+    printf 'streaming rigctld of an earlier install\n' > "$roots/$lib/hamlib-stream/rigctld"
+    printf 'its licence\n' > "$roots/$share/licenses/hamlib-stream-COPYING"
+  fi
+  install "$roots"
+  [ "$rc" -eq 0 ] || fail "no hamlib-stream/ (the card had it: $had): exit $rc: $(cat "$tmp/err")"
+  [ "$(grep -c '^Hamlib Streaming (Experimental) is not in this install: ' "$tmp/out")" -eq 1 ] || fail "no hamlib-stream/: not said in one line: $(cat "$tmp/out")"
+  if [ "$had" = yes ]; then
+    [ "$(cat "$roots/$lib/hamlib-stream/rigctld")" = 'streaming rigctld of an earlier install' ] &&
+      [ "$(cat "$roots/$share/licenses/hamlib-stream-COPYING")" = 'its licence' ] || fail "no hamlib-stream/: the card's own was changed"
+  else
+    [ ! -e "$roots/$lib/hamlib-stream" ] || fail "no hamlib-stream/: a folder was made on a card without it"
+  fi
+  [ -e "$roots/$lib/hamlib/rigctld" ] && [ -e "$roots/$share/version" ] || fail "no hamlib-stream/: the rest was not installed"
+done
+mv "$tmp/hamlib-stream.away" "$src/hamlib-stream"
+ok "a stage without hamlib-stream/ installs everything else, says so in one line, and leaves the card's second Hamlib as it was"
+
 # --- Varanny: its two programs come together or not at all; the settings are made once and kept ---
 # One of the two without the other is refused, naming the missing one.
 for prog in xara varanny; do
@@ -854,6 +905,7 @@ rootb="$tmp/rootb"; fresh "$rootb"; install "$rootb"
 [ "$rc" -eq 0 ] || fail "both programs: exit $rc"
 grep -q "Varanny's programs" "$tmp/out" && fail "both programs: the line was said: $(cat "$tmp/out")"
 grep -q "Hamlib's programs" "$tmp/out" && fail "both programs: Hamlib's line was said: $(cat "$tmp/out")"
+grep -q "Hamlib Streaming" "$tmp/out" && fail "both programs: the second Hamlib's line was said: $(cat "$tmp/out")"
 ok "with both programs in the stage nothing is said about them"
 
 # A card that updates from 1.3.2 has no varanny.env: it is made from the
@@ -905,6 +957,55 @@ grep -q "install-card: the TCI server's announcement on the network could not be
 [ ! -e "$rootu/$announce" ] || fail "announcement, bad port: announced"
 ok "a card that updates with TCI switched on gets the announcement with its own TCI_PORT; with TCI off it has none and one left behind is removed; a fault is said and the install goes on"
 
+# --- Hamlib Streaming (Experimental): settings and announcement ---
+# A card that updates from 1.5-beta7 has no hamlib.env, no unit and no second
+# Hamlib: it gets all three, with the mode off and not announced.
+rooth="$tmp/rooth-stream"; fresh "$rooth"
+hunit="$rooth/etc/systemd/system/multi-user.target.wants/link705-hamlib.service"
+hann="$rooth/etc/avahi/services/link705-hamlib.service"
+henv="$rooth/etc/link705/hamlib.env"
+install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib update: first run: $rc: $(cat "$tmp/err")"
+rm -rf "$henv" "$rooth/$lib/hamlib-stream" "$rooth/$lib"/hamlib-* "$rooth/$share/hamlib.env.example" "$rooth/$share/avahi-hamlib.service" "$rooth/etc/systemd/system/link705-hamlib.service"
+install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib update: exit $rc: $(cat "$tmp/err")"
+cmp -s "$henv" "$repo/deploy/hamlib.env.example" && [ "$(mode "$henv")" = 644 ] || fail "hamlib update: hamlib.env is not the example, 644"
+grep -q -x "made $henv from the example" "$tmp/out" || fail "hamlib update: not said: $(cat "$tmp/out")"
+[ -e "$rooth/etc/systemd/system/link705-hamlib.service" ] || fail "hamlib update: no unit"
+[ ! -e "$hunit" ] && [ ! -L "$hunit" ] || fail "hamlib update: the unit is enabled"
+[ ! -e "$hann" ] || fail "hamlib update: announced on a card with the mode off"
+printf 'HAMLIB_PORT=4599\n' >> "$henv"; before=$(cat "$henv")
+install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib kept: exit $rc: $(cat "$tmp/err")"
+[ "$(cat "$henv")" = "$before" ] || fail "hamlib kept: an edited hamlib.env was changed"
+grep -q -x "kept $henv" "$tmp/out" || fail "hamlib kept: not said: $(cat "$tmp/out")"
+ok "a card without hamlib.env gets it from the example, 644, with Hamlib Streaming installed, not enabled and not announced; an edited hamlib.env is kept"
+
+mkdir -p "${hunit%/*}"; ln -s /etc/systemd/system/link705-hamlib.service "$hunit"
+printf '{\n  "rig_model": 2057,\n  "rig_name": "QRP Labs QMX+",\n  "serial_port": "/dev/ttySC1",\n  "baud_rate": 115200,\n  "ptt_type": "RIG",\n  "audio_device": "Transceiver"\n}\n' > "$rooth/etc/link705/radio.json"
+install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib on: exit $rc: $(cat "$tmp/err")"
+[ -f "$hann" ] || fail "hamlib on: not announced: $(cat "$tmp/err")"
+[ "$(mode "$hann")" = 644 ] || fail "hamlib on: the announcement's mode"
+for l in '    <port>4599</port>' '  <name replace-wildcards="yes">QRP Labs QMX+ (%h)</name>' '    <txt-record>protocol=hamlib,5.0</txt-record>' '    <txt-record>model=2057</txt-record>'; do
+  grep -q -x -F -- "$l" "$hann" || fail "hamlib on: the announcement lacks '$l': $(cat "$hann")"
+done
+[ -L "$hunit" ] || fail "hamlib on: the mode link was lost"
+rm "$hunit"
+install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib off: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$hann" ] || fail "hamlib off: the announcement is left"
+ok "a card that updates with Hamlib Streaming on is announced again, with its own port and radio and the installed version; with it off, one left behind is removed"
+
+# On, but no second Hamlib after the install (a stage without it): the card is
+# left as it is, said, and the install ends well.
+ln -s /etc/systemd/system/link705-hamlib.service "$hunit"; rm -rf "$rooth/$lib/hamlib-stream"
+mv "$src/hamlib-stream" "$tmp/hamlib-stream.away"
+install "$rooth"
+mv "$tmp/hamlib-stream.away" "$src/hamlib-stream"
+[ "$rc" -eq 0 ] || fail "hamlib on, no program: exit $rc: $(cat "$tmp/err")"
+[ -L "$hunit" ] || fail "hamlib on, no program: the mode link was removed"
+[ "$(cat "$henv")" = "$before" ] || fail "hamlib on, no program: hamlib.env was changed"
+[ ! -e "$hann" ] || fail "hamlib on, no program: announced"
+grep -q -x "install-card: Hamlib Streaming's announcement on the network could not be switched on; switch Hamlib Streaming off and on to try again" "$tmp/err" || fail "hamlib on, no program: not said: $(cat "$tmp/err")"
+[ "$(cat "$rooth/$share/version")" = "$(cat "$repo/VERSION")" ] || fail "hamlib on, no program: the install did not finish"
+ok "Hamlib Streaming on and no second Hamlib in the install or on the card: the mode stays chosen, nothing is announced, that is said, and the install ends well"
+
 # --- provision-pi.sh is retired ---
 [ -e "$repo/scripts/provision-pi.sh" ] && fail "scripts/provision-pi.sh still exists"
 grep -q provision "$repo/Makefile" && fail "the Makefile still mentions provision: $(grep -n provision "$repo/Makefile")"
@@ -922,7 +1023,9 @@ recipe deploy | grep -q -F '$(CARD_RUN) sudo $$r sh -c "install -m 0755 '"'"'"$$
 [ "$(recipe use-link705d)" = '	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode emulator' ] || fail "use-link705d: $(recipe use-link705d)"
 [ "$(recipe use-tci)" = '	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode tci' ] || fail "use-tci: $(recipe use-tci)"
 grep -q -x 'QFT8_STAGING = /var/lib/link705/staging-manual' "$repo/Makefile" || fail "bridge-install: does not stage in staging-manual"
-ok "make deploy copies and restarts in one opened card; use-bridge and use-link705d go through set-mode; bridge-install stages apart from qft8-fetch"
+[ "$(recipe use-hamlib)" = '	ssh -t $(PI) sudo /usr/local/lib/link705/set-mode hamlib' ] || fail "use-hamlib: $(recipe use-hamlib)"
+[ "$(recipe hamlib-logs)" = '	ssh $(PI) journalctl -u link705-hamlib -f -n 50' ] || fail "hamlib-logs: $(recipe hamlib-logs)"
+ok "make deploy copies and restarts in one opened card; use-bridge, use-link705d, use-tci and use-hamlib go through set-mode; bridge-install stages apart from qft8-fetch"
 
 # ===== The system and live parts, and opening and closing the card =====
 # No --root here: LINK705_ROOT puts every path under a stand-in (as for the
@@ -1015,7 +1118,7 @@ grep -q -x 'under-clean  card=rw,noatime' "$tmp/calls" || fail "full run: under-
 ok "the first boot's files under the in-memory mounts are cleaned once per run (under-clean), in the files part, with the card open"
 
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl try-restart link705-varanny|systemctl restart link705-mdns-name.service|"
+want_live="systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl try-restart link705-varanny|systemctl try-restart link705-hamlib|systemctl restart link705-mdns-name.service|"
 [ "$live" = "$want_live" ] || fail "live part: calls were $live"
 grep -q -x "no sound card is named in $sys/etc/link705/qft8-bridge.env: sound levels left as they are" "$tmp/out" ||
   fail "live part, no sound card named: the skip is not said plainly: $(cat "$tmp/out")"
@@ -1046,7 +1149,7 @@ fresh_sys; mkdir -p "$sys/etc/link705"; filled_settings "$sys/etc/link705/qft8-b
 full
 [ "$rc" -eq 0 ] || fail "filled settings: exit $rc: $(cat "$tmp/err")"
 live=$(grep -E '^(systemctl (daemon-reload|restart|is-active|try-restart)|systemd-tmpfiles|nmcli|amixer|alsactl|sleep)' "$tmp/calls" | tr '\n' '|')
-[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl try-restart link705-varanny|systemctl restart link705-mdns-name.service|" ] ||
+[ "$live" = "systemctl daemon-reload|systemd-tmpfiles --create $sys/etc/tmpfiles.d/link705.conf|nmcli connection reload|nmcli -t -f DEVICE,STATE,CON-UUID device|amixer -c Device sget Speaker|amixer -c Device -q sset Speaker 100%|amixer -c Device -q sset Mic capture 100%|alsactl store Device|systemctl restart link705-web|sleep 3|systemctl is-active --quiet link705-web|systemctl try-restart qft8-bridge|systemctl try-restart link705d|systemctl try-restart link705-tci|systemctl try-restart link705-varanny|systemctl try-restart link705-hamlib|systemctl restart link705-mdns-name.service|" ] ||
   fail "filled settings: live calls were $live"
 ok "the live part on a card whose settings name the sound card: the transmit and receive levels set then stored, between nmcli reload and the pages' restart"
 

@@ -39,8 +39,8 @@ CARD_TEXTS = {
     "other_site": "This change did not come from the card's own pages.",
     "names": "These pages answer only under the card's own names. Open them under one of these:",
     "too_large": "This request is too large for the card.",
-    "main_note": ("Only one holds the radio: switching the bridge, TCI or Varanny on switches the others off. "
-                  "All off = standby. The choice is kept across reboots."),
+    "main_note": ("Only one holds the radio: switching the bridge, TCI, Varanny or Hamlib Streaming on "
+                  "switches the others off. All off = standby. The choice is kept across reboots."),
     "sound_default": ("The card's default of 100 % may be too much for a radio other than the TX-500MP: lower it "
                       "with the radio on a dummy load; where qFT8 can set the device's level itself, qFT8's own "
                       "transmit level below is the one to lower."),
@@ -48,6 +48,8 @@ CARD_TEXTS = {
                        "found: transmit (playback) 100 %, receive (capture) 100 %, Auto Gain Control off. Save "
                        "makes the levels shown the ones kept from then on."),
     "sound_none": "No USB sound device is plugged in, and no Digirig Zero hat is fitted.",
+    "radio_off": ("The Radio tab is for the TCI Server, Varanny and Hamlib Streaming: switch one of them on on "
+                  "the Main page."),
 }
 
 PACKAGE_TEXTS = {
@@ -63,6 +65,7 @@ PACKAGE_TEXTS = {
                        "found: transmit (playback) 100 %, receive (capture) 100 %, Auto Gain Control off. Save "
                        "makes the levels shown the ones kept from then on."),
     "sound_none": "No radio is saved, or its sound device is not plugged in.",
+    "radio_off": "The Radio tab is for the TCI Server and Varanny: switch one of them on on the Main page.",
 }
 
 PACKAGE_PORT = 8705
@@ -78,11 +81,11 @@ MAC = Edition(
 
 EDITIONS = {
     "card": Edition(
-        tabs=frozenset({"main", "wifi", "sound", "radio", "tci", "varanny", "initialize", "tailscale", "gps",
-                        "qft8", "update", "ssh"}),
-        rows=frozenset({"bridge", "tci", "varanny", "emulator", "tailscale", "gps", "timeserver", "updates",
-                        "qft8_box", "power"}),
-        modes=("bridge", "emulator", "tci", "varanny", "standby"),
+        tabs=frozenset({"main", "wifi", "sound", "radio", "tci", "varanny", "hamlib", "initialize", "tailscale",
+                        "gps", "qft8", "update", "ssh"}),
+        rows=frozenset({"bridge", "tci", "varanny", "emulator", "hamlib", "tailscale", "gps", "timeserver",
+                        "updates", "qft8_box", "power"}),
+        modes=("bridge", "emulator", "tci", "varanny", "hamlib", "standby"),
         routes=None,
         texts=CARD_TEXTS,
         port=None),

@@ -65,16 +65,17 @@
 
 | Page | What it does |
 |---|---|
-| **Main** | Switch the **qFT8 Bridge** on and off and see its state. Switch on the **TCI Server** or **Varanny** instead: only one of the three holds the radio, so switching one on switches the others off, and all off is standby. The switches for **Tailscale**, **GPS**, the **Time server** and **Updates**. Below them: the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager, and it signs the card out of Tailscale and removes Tailscale. Every file it removes that held a secret is overwritten first, and it asks the SD card to drop its unused space; whether old data can then still be read is up to the SD card, so flash the card again before giving it to someone else (the page says so when the card could not ask). |
+| **Main** | Switch the **qFT8 Bridge** on and off and see its state. Switch on the **TCI Server**, **Varanny** or **Hamlib Streaming (Experimental)** instead: only one of these and the bridge holds the radio, so switching one on switches the others off, and all off is standby. The switches for **Tailscale**, **GPS**, the **Time server** and **Updates**. Below them: the name and password to enter in qFT8, a password or name of your own, reboot, shutdown, and a **factory reset** that returns the card to the state a fresh install leaves it in, with its users kept, without reflashing. It also removes the logs from before the card became read-only, which can hold a Wi-Fi password set in Imager, and it signs the card out of Tailscale and removes Tailscale. Every file it removes that held a secret is overwritten first, and it asks the SD card to drop its unused space; whether old data can then still be read is up to the SD card, so flash the card again before giving it to someone else (the page says so when the card could not ask). |
 | **Wi-Fi** | Switch the card between Access Point (its own network) and Wi-Fi Client (a network nearby); rename the card's own network or change its password; join and forget saved networks. |
 | **Sound** | Transmit and receive levels of every USB sound device and of the Digirig Zero hat, with defaults for a device you have not saved, kept across reboots. |
 | **qFT8** | Install, update, go back to an earlier version or remove qFT8, with a progress bar. Shows the installed and the latest version. |
 | **Tailscale** | Shown only while the Tailscale switch on the Main page is on. Install or update Tailscale, with a progress bar; join your Tailscale network once, with a sign-in link; see the card's state, its name and the address to type into qFT8. |
 | **SSH** | The **SSH login** of a card flashed from the image (SSH is off until you generate a password there). Shown on a card flashed from the image, and on any card that has joined Tailscale, where it says that SSH answers only at the card's Tailscale address. |
 | **GPS** | Shown only while the GPS switch on the Main page is on. What the card uses, the time, every GPS source with its state, and the choice of a GPS port for a GPS the card cannot recognise. See [GPS and the time server](#gps-and-the-time-server). |
-| **Radio** | Shown while the TCI Server or Varanny is on or has failed. The radio both of them serve: its status, model, CAT port, baud rate, PTT method and sound card, and **Detect**. See [The radio for TCI and Varanny](#the-radio-for-tci-and-varanny). |
+| **Radio** | Shown while the TCI Server, Varanny or Hamlib Streaming is on or has failed. The radio they serve: its status, model, CAT port, baud rate, PTT method and sound card, and **Detect**. See [The radio for TCI and Varanny](#the-radio-for-tci-and-varanny). |
 | **TCI** | Shown while the TCI Server is on or has failed. Which TCI server runs, what is served, and the address for your program. See [TCI Server](#tci-server). |
 | **Varanny** | Shown while Varanny is on or has failed. What it serves, the modem to choose in RadioMail, and the callsign the modem identifies with. See [Winlink with RadioMail](#winlink-with-radiomail-varanny-and-xara). |
+| **Hamlib** | Shown while Hamlib Streaming (Experimental) is on or has failed. What is served, the address and port for your program, the Hamlib version and the limits. See [Hamlib Streaming (Experimental)](#hamlib-streaming-experimental). |
 | **Update** | Shown only while the Updates switch on the Main page is on. The card's version, the latest release, and the button that updates the card. See [Updating a card](#updating-a-card). |
 | **Digirig Zero hat** | Not a page of its own: fit the [hat](#digirig-zero-hat) and the card finds it at boot. The Sound page shows it as one box with the transmit and receive levels of Radio A and Radio B, with defaults for the TX-500MP, and the bridge offers its serial ports to qFT8: `/dev/ttySC0` for Radio A, `/dev/ttySC1` for Radio B. |
 
@@ -119,8 +120,8 @@ power bank:
   [Remote operation with Tailscale](#remote-operation-with-tailscale).
 - **Nothing to configure for qFT8.** Your radio's type, port and sound
   device are chosen in qFT8 on your device, as usual. The card passes every
-  radio plugged into it straight through. (The TCI Server and Varanny are
-  told the radio once, on the [Radio tab](#the-radio-for-tci-and-varanny).)
+  radio plugged into it straight through. (The TCI Server, Varanny and
+  Hamlib Streaming are told the radio once, on the [Radio tab](#the-radio-for-tci-and-varanny).)
 - **Managed from a browser.** A small web interface handles Wi-Fi, sound
   levels, the bridge's password, installing and updating qFT8, Tailscale,
   reboot, shutdown and factory reset.
@@ -251,8 +252,8 @@ No card? Link705 also runs as a program [on a Linux computer](#on-a-linux-comput
    network and the read-only file system. It is safe to run again: the same
    one line **updates** a Link705 card and keeps its settings; a card that
    is already read-only is writable for the run and read-only again after.
-   Hamlib, XARA and Varanny are built on the Pi too, each from a source fixed
-   in this repository: no published program of them is downloaded. For that
+   Hamlib, XARA, Varanny and a second Hamlib (for Hamlib Streaming) are built
+   on the Pi too, each from a source fixed in this repository: no published program of them is downloaded. For that
    the installer adds Debian's compilers (C and Rust) and build tools, about
    850 MB, which stay installed. On a Pi with little memory, such as the Pi
    Zero 2 W, it uses a swap file of 1 GB while it builds. After the builds it
@@ -288,7 +289,7 @@ The image lands in `dist/` as `link705-<version>.img.xz`;
 flash it as in [A](#a-flash-the-ready-image). The build downloads the stock
 **Raspberry Pi OS Lite (64-bit)** image from raspberrypi.com, checks it against
 the SHA-256 pinned in [`image/base-image.conf`](image/base-image.conf),
-builds the Go programs, Hamlib, XARA and Varanny from source, and runs the
+builds the Go programs, both Hamlibs, XARA and Varanny from source, and runs the
 card's own installer,
 [`scripts/install-card.sh`](scripts/install-card.sh), inside the image.
 On an arm64 machine (Apple Silicon Mac, Raspberry Pi 4/5) it takes a few
@@ -302,8 +303,8 @@ Options pass through to the builder, for example a different Wi-Fi country
 ```
 
 On a Linux machine you can also run the builder directly: `make build`, then
-`sudo image/build-image.sh`. `make build` needs Go and Docker: Hamlib, XARA
-and Varanny are built in containers. The builder's options are described at
+`sudo image/build-image.sh`. `make build` needs Go and Docker: both Hamlibs,
+XARA and Varanny are built in containers. The builder's options are described at
 the top of [`image/build-image.sh`](image/build-image.sh).
 
 ### First use
@@ -339,8 +340,8 @@ the radio and the mode. A power cut during the install is finished at the next b
 
 If the TCI tab was on **Automatic** before 1.5-beta4: the card no longer looks
 for a radio at every switch-on. The update saves the radio that is in the
-card's settings; with none there, the card looks for one when TCI or Varanny
-is switched on, until one is saved. After changing radios, press **Detect** on the
+card's settings; with none there, the card looks for one when TCI, Varanny or
+Hamlib Streaming is switched on, until one is saved. After changing radios, press **Detect** on the
 [Radio tab](#the-radio-for-tci-and-varanny), or choose the new one there and
 press **Save & Apply Settings**.
 
@@ -359,8 +360,8 @@ press **Save & Apply Settings**.
 - A card set up with the one-line installer updates with the installer:
   `curl -fsSL https://raw.githubusercontent.com/AC8L/Link705/main/install.sh | sudo bash`
   It builds from source again only what has changed since its last run on the
-  card, Hamlib, XARA and Varanny included. The first run that builds these
-  three is long on a Pi Zero 2 W and needs 3.7 GB free on the card.
+  card, both Hamlibs, XARA and Varanny included. The first run that builds them
+  is long on a Pi Zero 2 W and needs 3.7 GB free on the card.
 
 ### Remote operation with Tailscale
 
@@ -667,9 +668,9 @@ with the hat's DIP 8 OFF.
 
 ## The radio for TCI and Varanny
 
-The TCI Server and Varanny serve one radio, and you tell the card which once,
-on the **Radio** tab. The tab is shown while TCI or Varanny is on or has
-failed. The qFT8 Bridge does not use it: there the radio is chosen in qFT8.
+The TCI Server, Varanny and Hamlib Streaming serve one radio, and you tell the
+card which once, on the **Radio** tab. The tab is shown while TCI, Varanny or
+Hamlib Streaming is on or has failed. The qFT8 Bridge does not use it: there the radio is chosen in qFT8.
 The tab has the fields of [TCIBridge](#tcibridge-beta)'s own page, under the
 same names.
 
@@ -678,7 +679,9 @@ every two seconds: **Connected (Lab599 TX-500MP)** while it does,
 **Disconnected from rig** while it does not (switched off, unplugged, or no
 radio that can be served), **Starting...** until the TCI Server has asked it.
 Varanny talks to the radio only while a program's session runs; between
-sessions the line says **Idle** with the radio's name. With TCIBridge as the
+sessions the line says **Idle** with the radio's name. With Hamlib Streaming it
+says **Starting...** until the radio has first been asked, then **Connected
+(Lab599 TX-500MP)** or **Disconnected from rig**. With TCIBridge as the
 TCI server the line is TCIBridge's own.
 
 | Field | What to choose |
@@ -702,7 +705,8 @@ radio only with a sound card beside it, its own or one on the same USB hub.
 When it recognises none, nothing is changed. The GPS's ports are never opened.
 A program using the radio is cut off while Detect runs.
 
-With no radio saved, switching TCI or Varanny on runs this search once. With
+With no radio saved, switching TCI, Varanny or Hamlib Streaming on runs this
+search once. With
 a radio saved, the card opens no other port to look for one: a saved radio
 that is unplugged is waited for. After changing radios, press **Detect** or
 choose the new one and **Save & Apply Settings**.
@@ -726,8 +730,8 @@ such a radio.
 The card holds RTS and DTR off on a radio's port, but for the one line you
 chose as PTT Method, and a short RTS pulse at the moment a port is opened is
 possible. Keep DIP 7 OFF unless you need RTS keying, and use a dummy load the
-first time you press Detect, switch TCI or Varanny on, or save a radio on the
-hat.
+first time you press Detect, switch TCI, Varanny or Hamlib Streaming on, or
+save a radio on the hat.
 
 ## TCI Server
 
@@ -947,6 +951,103 @@ A few things to know:
   [to be confirmed on the bench].
 - On the Digirig Zero hat, DIP switch 7 and the dummy load advice under
   [The radio for TCI and Varanny](#the-radio-for-tci-and-varanny) apply.
+
+## Hamlib Streaming (Experimental)
+
+Hamlib 5.0, which is not released yet, brings streams: audio carried beside the
+CAT commands. It has none for the card's radios. **The sound card audio source
+that gives them one, and the guard in `rigctld`, are this project's additions**,
+on the branch
+[`link705-stream`](https://github.com/AC8L/Hamlib/tree/link705-stream) of
+AC8L/Hamlib; they are not part of Hamlib. With this mode on, the card runs
+`rigctld` built from that branch, for the radio saved on the
+[Radio tab](#the-radio-for-tci-and-varanny). A program then has the radio's CAT and audio through one connection to the card:
+control over TCP, the audio over UDP. It is for trying Hamlib's streaming with
+the card's radios before Hamlib 5.0 is released. **It has not been tried on a
+radio yet.**
+
+1. Plug the radio into the card: a USB radio into a USB port, or a radio with
+   cables, such as the TX-500MP, on the Digirig Zero hat's Radio A or Radio B.
+2. On the **Main** page, switch **Hamlib Streaming (Experimental)** on. It
+   switches the qFT8 Bridge, the TCI Server and Varanny off, and switching one
+   of them on switches it off. With no radio saved, the card looks for one;
+   otherwise it serves the saved one.
+3. Open the **Hamlib** tab. It gives the address and port for your program.
+   The port is 4532.
+
+**What your program needs.** It has to be built from the same Hamlib commit as
+the card's `rigctld`, because the protocol of the streams may still change. The
+commit is the one in
+[`deploy/hamlib-stream.source`](deploy/hamlib-stream.source). The program uses
+Hamlib's model 2 (NET rigctl) with the card's address and port, for example
+`link705.local:4532`.
+
+**Try it** with Hamlib's own test program, `rigstreamtest`. On your computer:
+
+```
+git clone https://github.com/AC8L/Hamlib.git
+cd Hamlib
+git checkout <the commit in deploy/hamlib-stream.source>
+./bootstrap && ./configure && make
+tests/rigstreamtest -m 2 -r link705.local:4532 --list-streams
+tests/rigstreamtest -m 2 -r link705.local:4532 -t audio_rx -s 48000 -c 1 -d 10 -w receive.wav
+```
+
+The first command lists the streams the card offers, `audio_rx` and
+`audio_tx`. The second records ten seconds of the radio's receive audio. Ask
+for 48000 Hz (`-s 48000`), the card's only rate: without libsamplerate on your
+computer the program's default of 24000 is refused. A server that
+starts cleanly is no proof that it has audio, so look for the two streams in
+the list.
+
+**Finding the card.** While the mode is on and a radio is saved, the card
+announces the server on the network (Bonjour, service type `_rigctld._tcp`, as
+"<radio's name> (<card name>)", with the Hamlib version, the radio's model
+number and its name). `_rigctld._tcp` is not a name of Hamlib's own yet: it
+follows an open proposal
+([Hamlib issue 2474](https://github.com/Hamlib/Hamlib/issues/2474)) and may
+change.
+
+**Tailscale.** While Tailscale is in force, the server listens on the card's
+Tailscale address only, as the qFT8 bridge does; otherwise it listens on every
+address, also while Tailscale is switched on but not connected. The bridge does
+the same, but it asks for a password and this server has none. When the mode
+starts, after a boot for example, and the card cannot tell yet whether
+Tailscale is in force, the server listens on every address until it can. When
+the address changes, the server restarts, and connected programs are cut off.
+The announcement on the local network stays while the server listens on the
+Tailscale address, but leads nowhere there. The UDP ports of the streams are
+open on every address in any case.
+
+**The limits.**
+
+- **No password and no encryption.** Anyone who can reach the port can use the
+  radio and key your transmitter. Use it on a network you trust.
+- **Audio at 48000 Hz only,** one channel, 16-bit, from the radio's sound card
+  or the radio's side (Radio A or Radio B) of the Digirig Zero hat. No I/Q. One receive and one transmit
+  stream at a time.
+- **CW and CW-R are refused,** and so are commands that no control or
+  streaming program needs, such as raw commands, memories and Morse.
+- **The radio is returned to receive** when the connection of the program that
+  keyed it ends, when a transmit stream goes silent and is closed, after
+  3 minutes (the default) of transmitting, and when the server stops or
+  restarts.
+- **What the card cannot stop.** A CW mode chosen on the radio itself, or a
+  VFO already in CW when a program switches to it. Whatever the radio does by
+  itself, such as VOX, or a tuner function on a radio whose Hamlib driver has
+  one. The TX-500MP's driver offers no tuner function and no VOX switch; VOX set
+  on the radio itself still keys it. And the card takes the radio's driver at
+  its word: it does not read the radio back to see that it is in receive.
+- **If the server hangs.** The time limit and the return to receive when a
+  connection ends are the work of the server, `rigctld`, itself. If it hangs
+  while the radio is transmitting, nothing on the card ends the transmission by
+  itself. If it crashes or is stopped, the card returns the radio to receive,
+  then and again before the next start.
+- With **PTT Method** set to **VOX / None** the card cannot key or unkey the
+  radio.
+- On the Digirig Zero hat, DIP switch 7 and the dummy load advice under
+  [The radio for TCI and Varanny](#the-radio-for-tci-and-varanny) apply. Use a
+  dummy load the first time.
 
 ## GPS and the time server
 
@@ -1188,6 +1289,16 @@ not been tried.
 
 ## Status
 
+**1.5-beta8.** A new mode to try, [Hamlib Streaming
+(Experimental)](#hamlib-streaming-experimental): a switch on the Main page that
+runs `rigctld` of a Hamlib 5.0 build with the radio's audio as Hamlib streams,
+for programs built from the same Hamlib. The sound card audio source and the
+guard in that build are this project's additions, not part of Hamlib. It serves the radio saved on the
+Radio tab, is announced on the network by Bonjour and refuses CW. The card
+builds it from a second Hamlib of its own; the one that TCI and Varanny use is
+unchanged. It has not been tried on a radio yet. A card on 1.3 or later updates
+to it from its Update tab (with **Betas** switched on).
+
 **1.5-beta7.** The TCI Server always tells a program the card's own name,
 `link705` or `link705-<card name>`. A setting for trials that could give
 another name (`TCI_DEVICE_AS`, for RadioMail builds that listed only an
@@ -1272,7 +1383,8 @@ until it works.
 
 Not yet tried on a real card: `install.sh`'s build of Link705's programs,
 Hamlib, XARA and Varanny on the Pi (tested only in an arm64 container, the
-last three with a Pi Zero 2 W's memory). Reports are welcome.
+last three with a Pi Zero 2 W's memory). Nor has the build of the second
+Hamlib, of Hamlib Streaming. Reports are welcome.
 
 ## How the image is built
 
@@ -1289,7 +1401,7 @@ A change that is documentation only (`README.md`, `LICENSE`, `docs/`,
 makes no release: no card would get anything new.
 
 For development: `make test` runs the shell, web and Go tests, `make build`
-cross-compiles the Go programs and builds Hamlib, XARA and Varanny in
+cross-compiles the Go programs and builds both Hamlibs, XARA and Varanny in
 containers (it needs Docker), and `make card-install PI=<user>@<host>`
 installs the working tree on a card over SSH. See
 [`docs/development.md`](docs/development.md) and
@@ -1300,13 +1412,13 @@ installs the working tree on a card over SSH. See
 | Path | Contents |
 |---|---|
 | `web/` | The card's web pages: a small Flask app, plain files that are easy to change, with their tests |
-| `deploy/` | systemd units, the helpers behind the pages, radio model files, settings examples |
+| `deploy/` | systemd units, the helpers behind the pages, radio model files, settings examples, and the pins of the programs built from source (`hamlib.source`, `hamlib-stream.source`, `varanny.source`) |
 | `tci/` | The TCI server and Varanny's rig control: plain Python (the standard library only), with their tests |
 | `station/` | The program that serves the pages and runs the services on a computer without the card's system |
 | `packaging/` | The deb and the AppImage: build scripts, pinned sources, tests |
 | `third_party/xara/` | The source archives of XARA, the modem Varanny starts, with their sums |
 | `install.sh` | The one-line installer for a running Raspberry Pi OS card |
-| `scripts/` | The card installer, the qFT8 installer, the builds of Hamlib, XARA and Varanny, and the shell tests |
+| `scripts/` | The card installer, the qFT8 installer, the builds of both Hamlibs, XARA and Varanny, and the shell tests |
 | `image/` | The image builder (`docker-build.sh`, `build-image.sh`), the pinned stock image, and the card's first-boot step |
 | `cmd/`, `internal/` | Go programs: `link705d` (IC-705 emulator, in progress), `benchprobe` (bench tool), `capdump` (Icom LAN capture decoder) |
 | `docs/` | Setting up and using the card, and development notes |
@@ -1332,7 +1444,12 @@ currently maintained by [NR5P](https://github.com/NR5P/xara)), **Varanny**
 (`MIT`), built unmodified from
 [islandmagic/varanny](https://github.com/islandmagic/varanny), and **Hamlib**
 (`GPLv2+` programs, `LGPLv2.1+` library), built unmodified from
-[AC8L/Hamlib](https://github.com/AC8L/Hamlib), which has the TX-500MP. The
+[AC8L/Hamlib](https://github.com/AC8L/Hamlib), which has the TX-500MP. For
+Hamlib Streaming (Experimental) they bundle a second **Hamlib** `rigctld`,
+under the same licences, built from the branch
+[`link705-stream`](https://github.com/AC8L/Hamlib/tree/link705-stream) of
+AC8L/Hamlib; this one is not unmodified: this project added a sound card
+stream source and a guard in `rigctld`. The
 image also has the Linux **ES8328 driver** (`GPLv2`, with Digirig's patch) and
 Raspberry Pi OS with Debian's packages. **qFT8**
 (© Luis Quesada Torres, all rights reserved), **Tailscale**

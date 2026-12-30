@@ -172,7 +172,7 @@ def unit_state(unit):
 def modes(clear_failed):
     out = {}
     for key, unit in (("bridge", "qft8-bridge"), ("emulator", "link705d"), ("tci", "link705-tci"),
-                      ("varanny", "link705-varanny")):
+                      ("varanny", "link705-varanny"), ("hamlib", "link705-hamlib")):
         state, systemd_failed = unit_state(unit)
         error = ""
         if state == "failed":
@@ -182,8 +182,8 @@ def modes(clear_failed):
                 run("systemctl", "reset-failed", unit)
         out[key] = state
         out[key + "_error"] = error
-    return {k: out[k] for k in ("bridge", "emulator", "tci", "varanny", "bridge_error",
-                                "emulator_error", "tci_error", "varanny_error")}
+    return {k: out[k] for k in ("bridge", "emulator", "tci", "varanny", "hamlib", "bridge_error",
+                                "emulator_error", "tci_error", "varanny_error", "hamlib_error")}
 
 
 def card_state():
@@ -351,6 +351,8 @@ NO_RADIO_TAB = {"saved": {}, "ports": [], "sounds": [], "problem": ""}
 
 VARANNY_EMPTY = {"call": "", "modem": "link705 HF", "port": 8273, "vara_port": 8300,
                  "rig_port": 4532, "ui_port": 8085, "installed": False, "waiting": "", "radio": TCI_EMPTY}
+HAMLIB_EMPTY = {"installed": False, "version": "", "port": 4532, "bind": "", "tailscale": "",
+                "max_tx": 180, "radio": TCI_EMPTY}
 
 
 def env_values(path, text=None):
@@ -495,10 +497,11 @@ NO_TCIBRIDGE = {"installed": False, "version": "", "pinned": "", "chosen": False
 
 
 # The Radio tab's "Rig Status". The program that holds a radio's CAT port (the
-# TCI server, Varanny's rig control) keeps one word, connected or
+# TCI server, Varanny's rig control, Hamlib Streaming's launcher) keeps one word, connected or
 # disconnected, in the file rig-status beside its launcher's serving file
 # while it runs; TCIBridge says its own words on its own page.
-RIG_STATUS_DIRS = (("tci", "/run/link705-tci"), ("varanny", "/run/link705-varanny"))
+RIG_STATUS_DIRS = (("tci", "/run/link705-tci"), ("varanny", "/run/link705-varanny"),
+                   ("hamlib", "/run/link705-hamlib"))
 NO_RIG_STATUS = {"text": "", "word": "", "name": "", "service": ""}
 
 
@@ -541,7 +544,7 @@ def rig_status():
     """text: TCIBridge's own words when it runs and answers. Else word: what
     the program holding the radio last recorded, connected or disconnected,
     or "" (none runs, or it has recorded nothing yet); name: the radio's name
-    in the serving file; service: tci or varanny, the one that serves a radio
+    in the serving file; service: tci, varanny or hamlib, the one that serves a radio
     or has a word (tci while TCIBridge runs), else ""."""
     if tcibridge_running():
         return dict(NO_RIG_STATUS, text=tcibridge_status(), service="tci")
@@ -556,8 +559,8 @@ def rig_status():
 
 
 def served_radio(serving, tab):
-    """The radio part of the report, from a serving file (tci-run's or
-    varanny-run's, the same keys): the radio's name, port and baud rate, where
+    """The radio part of the report, from a serving file (tci-run's,
+    varanny-run's or hamlib-run's, the same keys): the radio's name, port and baud rate, where
     it is, and whether one is served. Before that file is written (just
     switched on or saved) it is the saved radio of tab (radio_tab), when that
     can be served and its port is there."""
@@ -618,6 +621,57 @@ def varanny(tab):
                              for n in ("varanny", "xara")),
             "waiting": waiting if waiting in ("callsign", "radio") else "",
             "radio": served_radio("/run/link705-varanny/serving", tab)}
+
+
+HAMLIB_VERSION_RE = re.compile(r"Hamlib ([0-9]{1,4}\.[0-9]{1,4})")
+HAMLIB_VERSION_TIMEOUT = 2
+
+
+def hamlib_number(word, high, default):
+    """word as a whole number of 1 to high, else default. As hamlib-precheck
+    takes it: with no more digits than high has."""
+    n = int(word) if re.fullmatch(r"[0-9]{1,%d}" % len(str(high)), word) else 0
+    return n if 1 <= n <= high else default
+
+
+def ipv4_address(text):
+    """text when it is an IPv4 address, else ""."""
+    try:
+        return str(ipaddress.IPv4Address(text))
+    except ValueError:
+        return ""
+
+
+def hamlib(tab, mode):
+    """Hamlib Streaming (Experimental). installed: the second Hamlib's rigctld
+    is there, a plain executable file. version: its "<major>.<minor>", asked of
+    the program only while the mode is on or failed, else "" (also without an
+    answer). port, bind, max_tx: the settings of /etc/link705/hamlib.env, the
+    defaults for what hamlib-precheck would refuse. tailscale: the Tailscale
+    address rigctld listens on alone, as hamlib-run records it, while no
+    address is set by hand; else "". radio: the radio it serves, as the tci
+    part gives it (from its own serving file)."""
+    text = read_text(under_root("/etc/link705/hamlib.env")) or ""
+
+    def setting(key):
+        # The key's last line, as hamlib-precheck and systemd read it: spaces
+        # before the key and around the value and one pair of quotes dropped.
+        v = (re.findall(r"^[^\S\n]*%s=(.*)$" % key, text, re.M) or [""])[-1].strip()
+        return v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'" else v
+
+    program = os.path.join(LIB, "hamlib-stream/rigctld")
+    installed = os.path.isfile(program) and not os.path.islink(program) and os.access(program, os.X_OK)
+    version = None
+    if installed and mode in ("active", "failed"):
+        said, status = run(program, "--version", timeout=HAMLIB_VERSION_TIMEOUT, code=True) or ("", 1)
+        version = HAMLIB_VERSION_RE.search(said) if status == 0 else None
+    given = (read_small(under_root("/run/link705-hamlib/bind"), 64) or "").strip()
+    return {"installed": installed, "version": version.group(1) if version else "",
+            "port": hamlib_number(setting("HAMLIB_PORT"), 65535, HAMLIB_EMPTY["port"]),
+            "bind": ipv4_address(setting("HAMLIB_BIND")),
+            "tailscale": "" if setting("HAMLIB_BIND") else ts_address(given),
+            "max_tx": hamlib_number(setting("HAMLIB_MAX_TX_SECONDS"), 600, HAMLIB_EMPTY["max_tx"]),
+            "radio": served_radio("/run/link705-hamlib/serving", tab)}
 
 
 def radio(config, models):
@@ -1770,6 +1824,10 @@ def main():
     tab = safely(radio_tab, dict(NO_RADIO_TAB))
     tci = safely(tci_settings, TCI_EMPTY, tab)
     own = safely(own_bridge_name, "link705")
+    words = safely(modes, {"bridge": "inactive", "emulator": "inactive", "tci": "inactive",
+                           "varanny": "inactive", "hamlib": "inactive", "bridge_error": "",
+                           "emulator_error": "", "tci_error": "", "varanny_error": "",
+                           "hamlib_error": ""}, clear)
     state = {
         "card": safely(card_state, "rw"),
         "hosts": safely(hosts, []),
@@ -1777,12 +1835,11 @@ def main():
                                 "gps_device": "", "check": ""}, config, models),
         "models": models,
         "ports": safely(ports, [], config, tci, tab),
-        "modes": safely(modes, {"bridge": "inactive", "emulator": "inactive", "tci": "inactive",
-                                "varanny": "inactive", "bridge_error": "", "emulator_error": "",
-                                "tci_error": "", "varanny_error": ""}, clear),
+        "modes": words,
         "tci": tci,
         "radio_tab": tab,
         "varanny": safely(varanny, dict(VARANNY_EMPTY), tab),
+        "hamlib": safely(hamlib, dict(HAMLIB_EMPTY), tab, words["hamlib"]),
         "bridge": safely(bridge, {"name": own, "name_own": own, "name_set": False,
                                   "has_password": False, "tx_volume": None}),
         "qft8": safely(qft8, {"installed": False, "fetch": "", "fetch_reason": "", "version": "",

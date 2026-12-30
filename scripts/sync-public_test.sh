@@ -82,6 +82,18 @@ printf '%064d  link705-tcibridge-1.0.6-link705.1-arm64.tar.gz\n' 1 > "$p/deploy/
 git -C "$p" add -A; git -C "$p" commit -q -m four
 "$BASH" "$p/scripts/sync-public.sh" "$w" > "$tmp/out" 2>&1 || fail "a real TCIBridge checksum was refused: $(cat "$tmp/out")"
 cmp -s "$p/deploy/tcibridge.sha256" "$w/deploy/tcibridge.sha256" || fail "the checksum file was not copied"
+# The second Hamlib's commit of all zeros: not pinned yet, the same.
+git -C "$w" add -A; git -C "$w" commit -q -m synced
+printf 'REPO=https://github.com/AC8L/Hamlib.git\nCOMMIT=%040d\n' 0 > "$p/deploy/hamlib-stream.source"
+git -C "$p" add -A; git -C "$p" commit -q -m zeros
+"$BASH" "$p/scripts/sync-public.sh" "$w" > "$tmp/out" 2>&1 && fail "the second Hamlib's commit of zeros was not refused"
+grep -q "refused, nothing copied: deploy/hamlib-stream.source" "$tmp/out" || fail "the refusal does not name the source file: $(cat "$tmp/out")"
+[ -z "$(git -C "$w" status --porcelain)" ] || fail "something was copied after the commit of zeros was refused"
+printf 'REPO=https://github.com/AC8L/Hamlib.git\nCOMMIT=%040d\n' 1 > "$p/deploy/hamlib-stream.source"
+git -C "$p" add -A; git -C "$p" commit -q -m pinned
+"$BASH" "$p/scripts/sync-public.sh" "$w" > "$tmp/out" 2>&1 || fail "a real commit of the second Hamlib was refused: $(cat "$tmp/out")"
+cmp -s "$p/deploy/hamlib-stream.source" "$w/deploy/hamlib-stream.source" || fail "the second Hamlib's source file was not copied"
+ok "the second Hamlib's commit of all zeros (not pinned yet): refused, named, nothing copied; a real one is synced"
 ok "TCIBridge's checksum of all zeros (release not published): refused, named, nothing copied; a real one is synced"
 
 # Pictures: what scripts/image-metadata.py finds, cannot read or is not there

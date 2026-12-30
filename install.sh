@@ -17,12 +17,13 @@
 # minutes on a Pi Zero 2 W; Go's caches are kept in /var/cache/link705-build,
 # so later runs are quicker.
 #
-# Hamlib, XARA and Varanny are built here from source too, each from the source
-# its script in scripts/ pins (build-hamlib.sh, build-xara.sh,
-# build-varanny.sh): no published program of them is downloaded. The compilers
-# are installed from Debian first and stay installed; on a Pi with little
-# memory a swap file is made for the builds, then overwritten and removed. The
-# first time this is long on a Pi Zero 2 W. What was built is kept in
+# Hamlib, XARA, Varanny and a second Hamlib, the one of Hamlib Streaming
+# (Experimental), are built here from source too, each from the source its
+# script in scripts/ pins (build-hamlib.sh, build-xara.sh, build-varanny.sh,
+# build-hamlib.sh --stream): no published program of them is downloaded. The
+# compilers are installed from Debian first and stay installed; on a Pi with
+# little memory a swap file is made for the builds, then overwritten and
+# removed. The first time this is long on a Pi Zero 2 W. What was built is kept in
 # /var/cache/link705-build too, and a later run builds only what has changed.
 #
 # Only one run at a time: a second one is refused and changes nothing.
@@ -61,10 +62,11 @@ lock=/run/link705-install.lock
 held=no
 
 # >>> outside programs (scripts/install_test.sh runs the lines up to the <<<)
-# Hamlib, XARA and Varanny are built here from their pinned sources by
-# scripts/build-hamlib.sh, build-xara.sh and build-varanny.sh. What they made
-# is kept in $cache/programs, with their stamps, so a later run builds only
-# what has changed.
+# Hamlib, XARA, Varanny and the second Hamlib (hamlib-stream) are built here
+# from their pinned sources by scripts/build-hamlib.sh, build-xara.sh,
+# build-varanny.sh and build-hamlib.sh --stream. What they made is kept in
+# $cache/programs, with their stamps, so a later run builds only what has
+# changed.
 
 # take_lock: one run at a time, because every run uses, and at its end removes,
 # the same work directory and swap file. What the run starts holds the lock
@@ -94,7 +96,7 @@ drop_swap() {
   rm -f "$swap"
 }
 
-# plan_programs: which of the three are to be built (todo), with how many jobs,
+# plan_programs: which of the four are to be built (todo), with how many jobs,
 # whether with a swap file, and whether there is room for it. go is empty when
 # Go is still to be installed. Nothing is installed or built here.
 #
@@ -102,9 +104,11 @@ drop_swap() {
 # Memory: XARA's build takes about 430 MB with one job, 700 with two and 980
 # with four, so in a Pi Zero 2 W's 416 MB it is killed even with one job when
 # there is no swap; Varanny's takes about 350 and Hamlib's 240 at most. Disk:
-# the three builds' files take at most 850 MB and Link705's own build 150 (1100
+# the builds' files take at most 850 MB and Link705's own build 150 (1100
 # is asked), the swap file 1024 (1100), the tools 1060 while they are installed
-# (1100), and Go 300 with its archive (400).
+# (1100), and Go 300 with its archive (400). The second Hamlib is not measured:
+# it is taken to need what the first does, since it is a newer state of the same
+# source built the same way, and each build removes its files when it ends.
 plan_programs() {
   local mem total need free p
   todo='' tools=''
@@ -112,6 +116,7 @@ plan_programs() {
   for p in xara varanny; do
     bash "$src/scripts/build-$p.sh" --check "$cache/programs/bin" >/dev/null 2>&1 || todo="$todo $p"
   done
+  bash "$src/scripts/build-hamlib.sh" --stream --check "$cache/programs/hamlib-stream-arm64" >/dev/null 2>&1 || todo="$todo hamlib-stream"
   [ -n "$todo" ] || return 0
 
   for p in build-essential git ca-certificates autoconf automake libtool pkg-config patch rustc cargo libasound2-dev xz-utils; do
@@ -128,16 +133,16 @@ plan_programs() {
   [ -n "$go" ] || need=$((need + 400))
   free=$(df -Pm "$cache" | awk 'NR == 2 { print $4 }')
   [ "$free" -ge "$need" ] ||
-    die "building Hamlib, XARA and Varanny needs $need MB free on the card, and $free MB are free; this card's Link705 was not changed"
+    die "building both Hamlibs, XARA and Varanny needs $need MB free on the card, and $free MB are free; this card's Link705 was not changed"
 }
 
 # build_programs: the tools, the swap file, the builds that plan_programs found
 # to be needed, and the programs copied to where stage-card.sh looks for them.
 build_programs() {
-  local p out name quiet n=0 of unchanged="this card's Link705 was not changed"
+  local p out name quiet script word n=0 of unchanged="this card's Link705 was not changed"
   if [ -n "$todo" ]; then
     if [ -n "$tools" ]; then
-      say "installing the tools that build Hamlib, XARA and Varanny (they stay installed):$tools"
+      say "installing the tools that build both Hamlibs, XARA and Varanny (they stay installed):$tools"
       # shellcheck disable=SC2086
       apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $tools >/dev/null ||
         die "could not install the build tools; $unchanged"
@@ -155,20 +160,25 @@ build_programs() {
     for p in $todo; do
       out=$cache/programs/bin
       quiet=' Nothing more is printed until it is done.'
+      script=build-$p.sh word=''
       case "$p" in
         hamlib) name=Hamlib out=$cache/programs/hamlib-arm64 ;;
         xara) name=XARA quiet='' ;;
         varanny) name=Varanny ;;
+        hamlib-stream)
+          name='the Hamlib of Hamlib Streaming (Experimental)' out=$cache/programs/hamlib-stream-arm64
+          script=build-hamlib.sh word=--stream ;;
       esac
       n=$((n + 1))
       echo "Building $name ($n of $of).$quiet"
       TMPDIR=$work/tmp BUILD_JOBS=$jobs GO=$go GOCACHE=$cache/go-build GOMODCACHE=$cache/mod GOPATH=$cache/gopath \
-        bash "$src/scripts/build-$p.sh" --native "$out" || die "the build of $name failed; $unchanged"
+        bash "$src/scripts/$script" ${word:+"$word"} --native "$out" || die "the build of $name failed; $unchanged"
     done
     rm -rf "$work/tmp"
     drop_swap || die "$unchanged"
   fi
   cp -a "$cache/programs/hamlib-arm64" "$work/hamlib-arm64"
+  cp -a "$cache/programs/hamlib-stream-arm64" "$work/hamlib-stream-arm64"
   cp -a "$cache/programs/bin/xara" "$cache/programs/bin/varanny" "$work/bin/"
 }
 # <<< outside programs
@@ -246,7 +256,7 @@ want=$(bash "$src/scripts/pinned-go.sh" "$src") || die "cannot tell which Go bui
 archive=$(bash "$src/scripts/pinned-go.sh" --archive "$src") || die "cannot tell which Go builds this source (see above)"
 gofile=${archive%% *} gosha=${archive#* }
 go=$(bash "$src/scripts/pinned-go.sh" --pick "$src" "$(command -v go || true)" /usr/local/go/bin/go) || go=''
-# What is to be built of Hamlib, XARA and Varanny, and whether there is room,
+# What is to be built of both Hamlibs, XARA and Varanny, and whether there is room,
 # before anything is installed.
 plan_programs
 if [ -z "$go" ]; then
@@ -270,7 +280,7 @@ say "building the programs with $("$go" env GOVERSION) (a few minutes on a Pi Ze
 (cd "$src" && CGO_ENABLED=0 GOTOOLCHAIN=local GOCACHE="$cache/go-build" GOMODCACHE="$cache/mod" GOPATH="$cache/gopath" \
   "$go" build -trimpath -o "$work/bin/" ./cmd/...) || die "the build failed"
 
-# Hamlib, XARA and Varanny, into the places where stage-card.sh looks for them.
+# Both Hamlibs, XARA and Varanny, into the places where stage-card.sh looks for them.
 build_programs
 
 bash "$src/scripts/stage-card.sh" "$src" "$stage" "$work/bin" || die "could not stage the files"

@@ -25,6 +25,17 @@ Bundled in the card's image and update file
   7fb4b57917b9d50cec2aee4f5a040e2f369edbb8. Source:
     https://github.com/AC8L/Hamlib
     https://github.com/Hamlib/Hamlib/pull/2441
+  Hamlib, for Hamlib Streaming (Experimental) (a second rigctld, the library
+  linked into it): the program GPL-2.0-or-later, the library LGPL-2.1-or-later
+  (hamlib-stream-COPYING and hamlib-stream-COPYING.LIB beside this file), but
+  for the files of Hamlib named below, which are in this one too. Built from
+  one commit of the branch link705-stream of AC8L/Hamlib,
+  194d7cf506ae41ae9d4b869bab15a597d4f138ae, the one that
+  deploy/hamlib-stream.source in Link705's repository names. It is not
+  unmodified: it is Hamlib's master with the TX-500MP, a sound card stream
+  source and a guard in rigctld, added by this project. Source:
+    https://github.com/AC8L/Hamlib/tree/link705-stream
+    https://github.com/AC8L/Link705/blob/main/deploy/hamlib-stream.source
   The libraries built into these programs and into link705d, benchprobe and
   capdump: named in the next part. Their notices are below, each with its
   source.

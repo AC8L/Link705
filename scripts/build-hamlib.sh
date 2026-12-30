@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/build-hamlib.sh [--target TARGET] [--native | --check] [OUT]
+# scripts/build-hamlib.sh [--target TARGET | --stream] [--native | --check] [OUT]
 #
 # Builds the card's Hamlib: rigctl and rigctld with the library linked into
 # each, from the one commit deploy/hamlib.source names (REPO= and COMMIT=,
@@ -52,6 +52,17 @@
 # or logs name /usr/local or a folder of Homebrew or MacPorts fails. The
 # programs run on macOS 13 or later.
 #
+# --stream, as the first word, builds the card's second Hamlib instead, the one
+# of Hamlib Streaming (Experimental), from the commit deploy/hamlib-stream.source
+# names (HAMLIB_STREAM_SOURCE names another file). It needs libasound2-dev too,
+# for the sound card stream source, and is built without libsamplerate, which
+# the card does not have. OUT is then bin/hamlib-stream-arm64 if not given, and
+# gets rigctld, COPYING and COPYING.LIB only. A rigctld without the
+# configuration tokens stream_sndcard_capture and stream_sndcard_playback (a
+# build that found no ALSA), without --guard, or without model 2060 is refused.
+# A commit of zeros stands for one that is not chosen yet, and is refused. Not
+# together with --target.
+#
 # --check builds and removes nothing: exit 0 if OUT is up to date, else 3.
 #
 # Exit codes: 0 done or up to date, 1 failed, 2 refused input, 3 not up to date
@@ -79,6 +90,14 @@ is_aarch64_elf() { [ "$(od -An -tx1 -j18 -N2 "$1" 2>/dev/null | tr -d ' \n')" = 
 target='' arch=aarch64 platform=linux/arm64 image=DEBIAN
 is_right() { is_aarch64_elf "$1"; }
 common=$here/../packaging/common
+usage="usage: build-hamlib.sh [--target TARGET | --stream] [--native | --check] [OUT]"
+stream=0
+if [ "${1-}" = --stream ]; then
+  stream=1
+  shift
+  for a in "$@"; do [ "$a" != --target ] || die "--stream is for the card only, not with --target" 2; done
+fi
+for a in "$@"; do [ "$a" != --stream ] || die "--stream is the first word, and not with --target; $usage" 2; done
 if [ "${1-}" = --target ]; then
   [ -f "$common/targets.sh" ] || die "$common/targets.sh is missing" 2
   common=$(cd "$common" && pwd)
@@ -92,12 +111,22 @@ case "${1-}" in
   --native) native=1; shift ;;
   --check) check=1; shift ;;
 esac
-[ "$#" -le 1 ] || die "usage: build-hamlib.sh [--target TARGET] [--native | --check] [OUT]" 2
+[ "$#" -le 1 ] || die "$usage" 2
+# The variable that names the source file, for the container too.
+source_var=HAMLIB_SOURCE
 if [ -n "$target" ]; then out=bin/packages/$target/hamlib; else out=bin/hamlib-arm64; fi
-out=${1:-$here/../$out}
 source_file=${HAMLIB_SOURCE:-$here/../deploy/hamlib.source}
+programs=(rigctl rigctld)
 images=${BUILD_IMAGES:-$here/../deploy/build-images.conf}
 files=(rigctl rigctld models.txt COPYING COPYING.LIB)
+if [ "$stream" = 1 ]; then
+  source_var=HAMLIB_STREAM_SOURCE
+  out=bin/hamlib-stream-arm64
+  source_file=${HAMLIB_STREAM_SOURCE:-$here/../deploy/hamlib-stream.source}
+  programs=(rigctld)
+  files=(rigctld COPYING COPYING.LIB)
+fi
+out=${1:-$here/../$out}
 
 [[ "${BUILD_JOBS:-1}" =~ ^[1-9][0-9]*$ ]] || die "BUILD_JOBS is not a number from 1 up: $BUILD_JOBS" 2
 [ -f "$source_file" ] || die "$source_file is missing" 2
@@ -105,6 +134,8 @@ repo=$(sed -n 's/^REPO=//p' "$source_file")
 commit=$(sed -n 's/^COMMIT=//p' "$source_file")
 [[ "$repo" =~ ^https://[^[:space:]]+$ ]] || die "$source_file has no REPO=https://... line" 2
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "$source_file has no COMMIT= line of 40 hexadecimal digits" 2
+[ "$stream" = 0 ] || [[ ! "$commit" =~ ^0+$ ]] ||
+  die "the streaming Hamlib is not pinned yet: $source_file has a COMMIT of zeros" 2
 source_file=$(cd "$(dirname "$source_file")" && pwd)/$(basename "$source_file")
 [ -z "$image" ] || image=$(bash "$here/pinned-image.sh" "$image" "$images") || exit 2
 source_tar=hamlib-$commit.tar
@@ -113,7 +144,9 @@ images=$(cd "$(dirname "$images")" && pwd)/$(basename "$images")
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
-if [ -z "$target" ]; then
+if [ "$stream" = 1 ]; then
+  stamp=$({ echo stream; cat "$source_file" "$images" "$here/build-hamlib.sh"; } | sha256 | cut -d' ' -f1)
+elif [ -z "$target" ]; then
   stamp=$(cat "$source_file" "$images" "$here/build-hamlib.sh" | sha256 | cut -d' ' -f1)
 else
   stamp=$({ echo "$target $image"; cat "$source_file" "$here/build-hamlib.sh" "$common/targets.sh"
@@ -122,10 +155,15 @@ else
       grep -E '^(m4|pkgconf|autoconf|automake|libtool) ' "$common/sources.conf"
     fi; } | sha256 | cut -d' ' -f1)
 fi
+# all_right <dir>: each program there is one for the machine it is built for.
+all_right() {
+  local p
+  for p in "${programs[@]}"; do is_right "$1/$p" || return 1; done
+}
 if [ "$(cat "$out/.stamp" 2>/dev/null)" = "$stamp" ]; then
   whole=yes
   for f in "${files[@]}"; do [ -s "$out/$f" ] || whole=no; done
-  is_right "$out/rigctl" && is_right "$out/rigctld" || whole=no
+  all_right "$out" || whole=no
   if [ "$whole" = yes ]; then
     echo "build-hamlib: $out is up to date"
     finished=yes
@@ -161,15 +199,23 @@ if [ "$native" = 0 ] && [ -n "$platform" ]; then
       bash /scripts/build-hamlib.sh --target '"$target"' --native /out
       cd /out && chown "$HOST_UID:$HOST_GID" rigctl rigctld models.txt COPYING COPYING.LIB .stamp hamlib-*.tar'
   fi
+  if [ "$stream" = 1 ]; then
+    inside='
+      set -euo pipefail
+      apt-get update -qq
+      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config libasound2-dev >/dev/null
+      bash /scripts/build-hamlib.sh --stream --native /out
+      cd /out && chown "$HOST_UID:$HOST_GID" rigctld COPYING COPYING.LIB .stamp'
+  fi
   docker run --rm --platform "$platform" \
     -v "$here":/scripts:ro -v "$source_file":/hamlib.source:ro -v "$images":/build-images.conf:ro -v "$out":/out \
-    -e HAMLIB_SOURCE=/hamlib.source -e BUILD_IMAGES=/build-images.conf -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+    -e "$source_var=/hamlib.source" -e BUILD_IMAGES=/build-images.conf -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     -e BUILD_JOBS ${more[@]+"${more[@]}"} \
     "$image" bash -c "$inside"
   for f in "${files[@]}"; do
     [ -s "$out/$f" ] || { [ -z "$target" ] || clear_out; die "the container did not leave $out/$f"; }
   done
-  if ! is_right "$out/rigctl" || ! is_right "$out/rigctld"; then
+  if ! all_right "$out"; then
     clear_out
     die "the container built programs that are not for $arch"
   fi
@@ -218,18 +264,19 @@ cd "$work/hamlib"
 [ -z "$target" ] || GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c tar.umask=0002 \
   archive --format=tar --prefix="hamlib-$commit/" -o "$work/$source_tar" "$commit"
 step bootstrap ./bootstrap
-step configure ./configure --prefix="$work/inst" --enable-static --disable-shared --without-cxx-binding \
-  --without-libusb --without-readline
+options=(--enable-static --disable-shared --without-cxx-binding --without-libusb --without-readline)
+[ "$stream" = 0 ] || options+=(--without-samplerate)
+step configure ./configure --prefix="$work/inst" "${options[@]}"
 step make make -j"$jobs"
 step install make install
 [ -n "$platform" ] || mac_check "$work"/{bootstrap,configure,make,install}.log config.log
 cd "$work"
 strip "$work/inst/bin/rigctl" "$work/inst/bin/rigctld"
-for p in rigctl rigctld; do
+for p in "${programs[@]}"; do
   is_right "$work/inst/bin/$p" || die "the build made a $p that is not for $arch"
   [ -z "$target" ] || only_system_libs "$work/inst/bin/$p"
 done
-"$work/inst/bin/rigctl" -l > "$work/list" || die "rigctl -l failed"
+"$work/inst/bin/${programs[0]}" -l > "$work/list" || die "${programs[0]} -l failed"
 # The columns start where the header's titles do.
 awk '
   function trim(s) { sub(/^ +/, "", s); sub(/ +$/, "", s); return s }
@@ -241,8 +288,19 @@ awk '
 grep -q "^2060$(printf '\t')Lab599 TX-500MP\$" "$work/models.txt" ||
   die "the Hamlib built here does not list model 2060, Lab599 TX-500MP"
 
-install -m 0755 "$work/inst/bin/rigctl" "$work/inst/bin/rigctld" "$out/"
-install -m 0644 "$work/models.txt" "$work/hamlib/COPYING" "$work/hamlib/COPYING.LIB" "$out/"
+if [ "$stream" = 1 ]; then
+  "$work/inst/bin/rigctld" -L -m 1 > "$work/tokens" || die "rigctld -L failed"
+  for t in stream_sndcard_capture stream_sndcard_playback; do
+    grep -q -w -e "$t" "$work/tokens" ||
+      die "the rigctld built here has no $t: it was built without ALSA (libasound2-dev), or its commit has no sound card stream source"
+  done
+  "$work/inst/bin/rigctld" --help > "$work/help" || die "rigctld --help failed"
+  grep -q -w -e '--guard' "$work/help" || die "the rigctld built here has no --guard"
+fi
+
+for p in "${programs[@]}"; do install -m 0755 "$work/inst/bin/$p" "$out/"; done
+[ "$stream" = 1 ] || install -m 0644 "$work/models.txt" "$out/"
+install -m 0644 "$work/hamlib/COPYING" "$work/hamlib/COPYING.LIB" "$out/"
 [ -z "$target" ] || install -m 0644 "$work/$source_tar" "$out/"
 # On the disk before the stamp says so: a power cut must not leave a stamp
 # beside a program that is not whole.

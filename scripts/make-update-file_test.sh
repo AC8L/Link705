@@ -21,6 +21,8 @@ bash "$repo/scripts/stage-card.sh" "$repo" "$tmp/stage" "$tmp/bin" 1.3.0+abc1234
 # (Whatever stage-card.sh found beside $tmp/bin: stand-ins for Hamlib.)
 mkdir -p "$tmp/stage/hamlib"
 for f in rigctl rigctld models.txt; do echo "$f" > "$tmp/stage/hamlib/$f"; done
+mkdir -p "$tmp/stage/hamlib-stream"
+for f in rigctld COPYING COPYING.LIB; do echo "$f" > "$tmp/stage/hamlib-stream/$f"; done
 chmod 755 "$tmp/stage/scripts/install-card.sh" "$tmp/stage/bin/link705d"; chmod 600 "$tmp/stage/VERSION"
 printf '%s\n' raspios=2025-12-04 'kernels=6.12.47+rpt-rpi-2712 6.12.47+rpt-rpi-v8' > "$tmp/base-os"
 
@@ -33,7 +35,7 @@ file="$tmp/out/link705-1.3.0-abc1234-update.tar.gz"
 ok "writes OUT/NAME-update.tar.gz and prints its path"
 
 tar -tzf "$file" > "$tmp/list" || fail "the file is not a readable tar.gz"
-for f in MANIFEST VERSION scripts/install-card.sh bin/link705d; do
+for f in MANIFEST VERSION scripts/install-card.sh bin/link705d hamlib-stream/rigctld hamlib-stream/COPYING hamlib-stream/COPYING.LIB; do
   grep -x -e "$f" "$tmp/list" >/dev/null || fail "$f is not at the tar's top level: $(head -5 "$tmp/list")"
 done
 # app.py imports it: without it no page is served.
@@ -127,6 +129,17 @@ for prog in rigctl rigctld models.txt; do
   [ ! -e "$tmp/stage2/MANIFEST" ] || fail "no hamlib/$prog: MANIFEST was written"
 done
 ok "a stage without hamlib/rigctl, hamlib/rigctld or hamlib/models.txt exits 2, naming the file, and writes nothing"
+# Nor without any file of the second Hamlib: the card takes all three or none.
+for f in rigctld COPYING COPYING.LIB; do
+  rm -rf "$tmp/out2" "$tmp/stage2"; cp -a "$tmp/stage" "$tmp/stage2"; rm -f "$tmp/stage2/MANIFEST" "$tmp/stage2/hamlib-stream/$f"
+  bash "$script" --stage "$tmp/stage2" --base-os "$tmp/base-os" --commit 0123456789ab --out "$tmp/out2" --name link705-1.3.0 >"$tmp/stdout" 2>"$tmp/err"
+  rc=$?
+  [ "$rc" -eq 2 ] || fail "no hamlib-stream/$f: exit $rc, not 2"
+  grep -q "hamlib-stream/$f " "$tmp/err" || fail "no hamlib-stream/$f: the file is not named: $(cat "$tmp/err")"
+  [ ! -e "$tmp/out2" ] || fail "no hamlib-stream/$f: something was written to OUT"
+  [ ! -e "$tmp/stage2/MANIFEST" ] || fail "no hamlib-stream/$f: MANIFEST was written"
+done
+ok "a stage without hamlib-stream/rigctld, COPYING or COPYING.LIB exits 2, naming the file, and writes nothing"
 
 bash "$script" --stage "$tmp/stage" >"$tmp/stdout" 2>"$tmp/err"; [ $? -eq 2 ] || fail "missing options: not exit 2"
 grep -q '^usage:' "$tmp/err" || fail "no usage on stderr"

@@ -4,9 +4,9 @@
 # Turns a stock Raspberry Pi OS Lite (64-bit) card into a Link-705 card, or
 # brings one up to date. Run as root (sudo) from the directory that
 # "make card-install" fills: bin/ (link705d, benchprobe, and Varanny's xara
-# and varanny), deploy/, web/link705web/, scripts/ and hamlib/. A stage
-# without xara and varanny, or without hamlib/, is taken too, and the card keeps
-# what it has of them. Safe to run again: the settings, the saved networks,
+# and varanny), deploy/, web/link705web/, scripts/, hamlib/ and hamlib-stream/.
+# A stage without xara and varanny, without hamlib/ or without hamlib-stream/ is
+# taken too, and the card keeps what it has of them. Safe to run again: the settings, the saved networks,
 # the card's own network as its owner saved it, the chosen mode, qFT8 and the
 # bridge's password are all kept. A card that is on a saved
 # Wi-Fi network during the run, and has no setting of the Wi-Fi page's switch
@@ -71,7 +71,7 @@ SOUND_USER_UNITS="pipewire.socket pipewire-pulse.socket wireplumber.service pipe
 AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 
 # The units the files part installs, and the ones the system part enables.
-# No mode (qft8-bridge, link705d, link705-tci, link705-varanny) is enabled or disabled here: a new card
+# No mode (qft8-bridge, link705d, link705-tci, link705-varanny, link705-hamlib) is enabled or disabled here: a new card
 # starts in standby, and a card with a mode chosen keeps it. The qFT8
 # download (link705-qft8-fetch) and removal (link705-qft8-remove) are
 # installed but not enabled: the buttons on the qFT8 page start them, and the
@@ -99,7 +99,7 @@ AP_UUID=1f70507a-0705-4a05-8705-a00000000705
 # settings made on its page (link705-tcibridge-save, started by PATH_UNITS'
 # link705-tcibridge-save.path, which the TCI unit's drop-in wants). None is
 # enabled here, and the drop-in is put in place only by the tab's choice.
-UNITS="qft8-bridge link705d link705-tci link705-varanny link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot link705-gpsd link705-gps-i2c@ link705-gps-hotplug@ link705-tcibridge-fetch link705-tcibridge-save"
+UNITS="qft8-bridge link705d link705-tci link705-varanny link705-hamlib link705-web link705-net link705-qft8-fetch link705-qft8-remove link705-mdns-name link705-sound-defaults link705-tailscaled link705-tailscale-watch link705-tailscale-up link705-tailscale-fetch link705-update link705-update-resume link705-hat-boot link705-gpsd link705-gps-i2c@ link705-gps-hotplug@ link705-tcibridge-fetch link705-tcibridge-save"
 PATH_UNITS="link705-tcibridge-save"
 OLD_UNITS="link705-tailscale-remove"
 ENABLED_UNITS="link705-web link705-net link705-mdns-name link705-sound-defaults link705-update-resume link705-hat-boot"
@@ -158,6 +158,7 @@ src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 for f in VERSION deploy/tcibridge-bin/rigctld.py deploy/tcibridge-bin/audio.sh deploy/tcibridge-bin/nothing.sh deploy/tcibridge-asound.conf deploy/link705-tci-tcibridge.conf deploy/tcibridge.version deploy/tcibridge.sha256 deploy/link705-tcibridge-save.path bin/link705d bin/benchprobe deploy/link705-web.sudoers deploy/helpers/card-lib.sh deploy/helpers/hat-lib.sh deploy/digirig-zero-mixer-off.conf deploy/helpers/tailscale.sh deploy/helpers/tailscale-bind.sh deploy/helpers/tailscale-watch.sh deploy/tailscale.version deploy/tailscale.sha256 deploy/bridge-name-default.sh deploy/mdns-name.sh web/link705web/app.py \
   tci/link705tci/__main__.py deploy/link705-tci.service deploy/tci.env.example \
   deploy/link705-varanny.service deploy/varanny.env.example deploy/varanny-asound.conf deploy/licenses/xara-LICENSE deploy/licenses/varanny-LICENSE deploy/licenses/THIRD-PARTY-LICENSES.txt \
+  deploy/link705-hamlib.service deploy/hamlib.env.example deploy/avahi-hamlib.service \
   scripts/install-qft8.sh scripts/bridge-env-update.sh scripts/watch-cat.sh; do
   [ -f "$src/$f" ] || die "$src/$f is missing: run this from the directory make card-install fills"
 done
@@ -176,6 +177,12 @@ if [ -e "$src/hamlib" ]; then
     [ -f "$src/hamlib/$f" ] || die "$src/hamlib/$f is missing, but $src/hamlib is there: run this from the directory make card-install fills"
   done
 fi
+# And the second Hamlib, of Hamlib Streaming: its three files, or none.
+if [ -e "$src/hamlib-stream" ]; then
+  for f in rigctld COPYING COPYING.LIB; do
+    [ -f "$src/hamlib-stream/$f" ] || die "$src/hamlib-stream/$f is missing, but $src/hamlib-stream is there: run this from the directory make card-install fills"
+  done
+fi
 
 lib="$R/usr/local/lib/link705"
 share="$R/usr/local/share/link705"
@@ -184,6 +191,7 @@ settings="$R/etc/link705/qft8-bridge.env"
 config="$R/etc/link705/config.json"
 tci_env="$R/etc/link705/tci.env"
 varanny_env="$R/etc/link705/varanny.env"
+hamlib_env="$R/etc/link705/hamlib.env"
 radio_json="$R/etc/link705/radio.json"
 tcibridge_old="$R/etc/link705/tcibridge.json"
 sudo_rule="$R/etc/sudoers.d/link705-web"
@@ -347,7 +355,7 @@ tci_is_on() {
 
 files_part() {
   echo "== files"
-  local f b name tci_announce radio_was=''
+  local f b name tci_announce hamlib_announce radio_was=''
 
   for f in "$src"/bin/*; do put "$f" "$R/usr/local/bin/$(basename "$f")" 755; done
   # Without Varanny's programs (a stage put together without them) everything
@@ -395,19 +403,20 @@ files_part() {
   dir "$share" 755
   dir "$share/radios" 755
   for f in "$src"/deploy/radios/*; do put "$f" "$share/radios/$(basename "$f")" 644; done
-  # The settings examples (the bridge's, config.json's, TCI's and Varanny's)
+  # The settings examples (the bridge's, config.json's, TCI's, Varanny's
+  # and Hamlib Streaming's)
   # stay on the card as the factory copies, which factory-reset puts back;
   # with them the pinned versions and checksums, the read-only lists and
   # Varanny's ALSA file.
-  for name in qft8.sha256 qft8.version tailscale.sha256 tailscale.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json tci.env.example varanny.env.example varanny-asound.conf tcibridge.sha256 tcibridge.version tcibridge-asound.conf link705-tci-tcibridge.conf; do
+  for name in qft8.sha256 qft8.version tailscale.sha256 tailscale.version readonly-extras.conf readonly-units.conf qft8-bridge.env.example config.example.json tci.env.example varanny.env.example hamlib.env.example varanny-asound.conf tcibridge.sha256 tcibridge.version tcibridge-asound.conf link705-tci-tcibridge.conf; do
     put "$src/deploy/$name" "$share/$name" 644
   done
   # The licences of XARA and Varanny, and of the libraries built into the
   # card's programs, which travel with them.
   dir "$share/licenses" 755
   for name in xara-LICENSE varanny-LICENSE THIRD-PARTY-LICENSES.txt; do put "$src/deploy/licenses/$name" "$share/licenses/$name" 644; done
-  # Sardar's Hamlib (build-hamlib.sh), the only one the card's services use,
-  # its model list and its licences. Without hamlib/ in the stage, what the
+  # Sardar's Hamlib (build-hamlib.sh), the one the card's services use, but for
+  # Hamlib Streaming (below), its model list and its licences. Without hamlib/ in the stage, what the
   # card has already is left as it is.
   if [ -d "$src/hamlib" ]; then
     dir "$lib/hamlib" 755
@@ -416,6 +425,14 @@ files_part() {
     for name in COPYING COPYING.LIB; do put "$src/hamlib/$name" "$share/licenses/hamlib-$name" 644; done
   else
     echo "Hamlib's programs are not in this install: the TCI Server and Varanny serve only the TX-500MP on a card that does not have them already."
+  fi
+  # The second Hamlib (build-hamlib.sh --stream), for Hamlib Streaming only.
+  if [ -d "$src/hamlib-stream" ]; then
+    dir "$lib/hamlib-stream" 755
+    put "$src/hamlib-stream/rigctld" "$lib/hamlib-stream/rigctld" 755
+    for name in COPYING COPYING.LIB; do put "$src/hamlib-stream/$name" "$share/licenses/hamlib-stream-$name" 644; done
+  else
+    echo "Hamlib Streaming (Experimental) is not in this install: it stays off on a card that does not have it already."
   fi
   # The card's version is not written here: it is the run's very last action
   # (see the end of this file).
@@ -463,11 +480,12 @@ files_part() {
   # The GPS: the card's own udev rule, and an empty 60-gpsd.rules over Debian's
   # (it hands every USB serial port to gpsd); /etc/default/gpsd; the files
   # that gps on and gps timeserver-on copy from $share, and the one
-  # tci-announce does (the TCI server's announcement); i2c-dev at boot.
+  # tci-announce does (the TCI server's announcement), and the one
+  # hamlib-announce does (Hamlib Streaming's); i2c-dev at boot.
   put "$src/deploy/link705-gps.rules" "$gps_udev_rule" 644
   put "$src/deploy/gpsd-no-hotplug.rules" "$gpsd_udev_override" 644
   put "$src/deploy/gpsd.default" "$R/etc/default/gpsd" 644
-  for name in avahi-gpsd.service avahi-ntp.service avahi-tci.service nm-dnsmasq-ntp.conf; do
+  for name in avahi-gpsd.service avahi-ntp.service avahi-tci.service avahi-hamlib.service nm-dnsmasq-ntp.conf; do
     put "$src/deploy/$name" "$share/$name" 644
   done
   put "$src/deploy/modules-i2c.conf" "$R/etc/modules-load.d/link705-i2c.conf" 644
@@ -531,6 +549,14 @@ files_part() {
     install -m 644 "$src/deploy/varanny.env.example" "$varanny_env"
     echo "made $varanny_env from the example"
   fi
+  # Hamlib Streaming's settings the same way: the unit cannot start without
+  # the file.
+  if [ -e "$hamlib_env" ]; then
+    echo "kept $hamlib_env"
+  else
+    install -m 644 "$src/deploy/hamlib.env.example" "$hamlib_env"
+    echo "made $hamlib_env from the example"
+  fi
 
   # The saved radio (radio.json, the Radio tab's). A card from before 1.5-beta4 has
   # none: made once from the radio it serves now, so that it goes on serving
@@ -558,6 +584,14 @@ files_part() {
       echo "made $radio_json, the card's saved radio, from $radio_was"
     fi
   fi
+
+  # Hamlib Streaming's announcement (hamlib-announce), as the TCI server's
+  # above: written again on a card with that mode on, which may have a newer
+  # Hamlib now; none with it off. It names the saved radio, so it comes after
+  # radio.json. Never fatal.
+  if [ -L "$R/etc/systemd/system/multi-user.target.wants/link705-hamlib.service" ]; then hamlib_announce=on; else hamlib_announce=off; fi
+  LINK705_ROOT="$R" LINK705_LIB="$lib" LINK705_SHARE="$share" bash "$lib/hamlib-announce" "$hamlib_announce" ||
+    echo "install-card: Hamlib Streaming's announcement on the network could not be switched $hamlib_announce; switch Hamlib Streaming off and on to try again" >&2
 
   # The GPS port of an earlier version (config.json's gps_device, the old
   # Initialize GPS field): carried over once, into gps.env, which the gps
@@ -870,8 +904,8 @@ system_part() {
   for u in $UNITS; do chown root:root "$R/etc/systemd/system/$u.service"; done
   for u in $PATH_UNITS; do chown root:root "$R/etc/systemd/system/$u.path"; done
   chown root:root "$udev_rule" "$gps_udev_rule" "$gpsd_udev_override"
-  chown root:root "$R/etc/link705" "$settings" "$tci_env" "$varanny_env"
-  chmod 644 "$tci_env" "$varanny_env"
+  chown root:root "$R/etc/link705" "$settings" "$tci_env" "$varanny_env" "$hamlib_env"
+  chmod 644 "$tci_env" "$varanny_env" "$hamlib_env"
   [ -L "$sound_saved" ] || [ ! -f "$sound_saved" ] || chown root:root "$sound_saved"
   chmod 644 "$settings"
   chown root:link705 "$config"
@@ -1046,6 +1080,7 @@ live_part() {
   live_step systemctl try-restart link705d
   live_step systemctl try-restart link705-tci
   live_step systemctl try-restart link705-varanny
+  live_step systemctl try-restart link705-hamlib
   # The card answers at <bridge name>.local now, without a reboot: the unit
   # runs mdns-name, which tells avahi the name. Never fatal.
   systemctl restart link705-mdns-name.service ||

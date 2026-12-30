@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="box first">
+  <h2>Server</h2>
+  {% if h.address %}<div class="kv"><span>Address</span><span>{{ h.address }}</span></div>{% endif %}
+  <div class="kv"><span>Port</span><span>{{ h.port }}</span></div>
+  {% if h.version %}<div class="kv"><span>Hamlib</span><span>{{ h.version }}</span></div>{% endif %}
+  <div class="kv"><span>Radio</span><span>{% if h.chosen %}{{ h.name }} · {{ h.place }}{% else %}no radio{% endif %}</span></div>
+  <div class="kv"><span>Transmit limit</span><span>{{ h.max_tx }} seconds</span></div>
+</div>
+
+<div class="box">
+  <h2>Limits</h2>
+  <p class="note">Audio at 48000 Hz only.</p>
+  <p class="note">CW and CW-R are refused.</p>
+  <p class="note">A CW mode chosen on the radio itself is not stopped.</p>
+  <p class="note">A client has to be built from the same Hamlib as the card's.</p>
+</div>
+{% endblock %}

@@ -128,6 +128,10 @@ $remedy}"
 if grep -q -E '^0{64}([[:space:]]|$)' "$tmp/deploy/tcibridge.sha256" 2>/dev/null; then
   die "refused, nothing copied: deploy/tcibridge.sha256 still holds the placeholder (all zeros): publish the TCIBridge release for the card and put its file's SHA-256 there"
 fi
+# So does a commit of all zeros for the second Hamlib: nothing builds with it.
+if grep -q -E '^COMMIT=0+[[:space:]]*$' "$tmp/deploy/hamlib-stream.source" 2>/dev/null; then
+  die "refused, nothing copied: deploy/hamlib-stream.source still holds the placeholder (a commit of zeros): put the commit of the streaming Hamlib there"
+fi
 
 excl=()
 for p in $PUBLIC_OWN; do excl+=(--exclude "/$p"); done

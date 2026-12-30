@@ -6,7 +6,7 @@
 # The image is DEBIAN of deploy/build-images.conf (here a made-up one), and a
 # changed one builds again. No test builds anything or uses the network: git, docker, make, strip, uname
 # and nproc are fakes, and the source's bootstrap and configure are scripts
-# the fake git makes.
+# the fake git makes. --stream, the second Hamlib, has cases of its own.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/build-hamlib.sh"
@@ -255,6 +255,145 @@ run --native "$tmp/outn"
 [ "$rc" -eq 1 ] && grep -q x86_64 "$tmp/err" || fail "--native on x86_64: exit $rc: $(cat "$tmp/err")"
 [ ! -s "$tmp/calls" ] || fail "--native on x86_64 ran: $(calls)"
 ok "--native on another machine type exits 1 naming it, building nothing"
+
+# --stream: the second Hamlib, for Hamlib Streaming (Experimental). Its pin is a
+# real commit, not the placeholder of zeros.
+pin="$here/../deploy/hamlib-stream.source"
+[ -f "$pin" ] || fail "deploy/hamlib-stream.source is missing"
+[ "$(wc -l < "$pin" | tr -d ' ')" -eq 2 ] && [ "$(sed -n 1p "$pin")" = 'REPO=https://github.com/AC8L/Hamlib.git' ] &&
+  sed -n 2p "$pin" | grep -q -x -E 'COMMIT=[0-9a-f]{40}' || fail "deploy/hamlib-stream.source is not the two pinned lines"
+! grep -q -E '^COMMIT=0+$' "$pin" || fail "deploy/hamlib-stream.source still holds the placeholder, a commit of zeros"
+ok "deploy/hamlib-stream.source names the repository and a commit"
+
+echo aarch64 > "$tmp/machine"; echo "$commit" > "$tmp/head"; echo "DEBIAN=$debian" > "$images"
+ssrc="$tmp/hamlib-stream.source"
+printf 'REPO=https://example.invalid/Hamlib-stream.git\nCOMMIT=%s\n' "$commit" > "$ssrc"
+export HAMLIB_STREAM_SOURCE="$ssrc"
+printf 'stream_sndcard_capture: "a"\nstream_sndcard_playback: "b"\n' > "$tmp/tokens"
+printf 'Usage: rigctld [OPTION]...\n      --guard   x\n' > "$tmp/help"
+# stream_program <machine byte> <listing file>: the built rigctld, which also
+# lists its tokens and its options.
+stream_program() {
+  printf '#!/bin/sh\n#1234567'
+  printf "\\$1\\000\n"
+  printf 'case "$*" in -l) cat "%s" ;; "-L -m 1") cat "%s" ;; --help) cat "%s" ;; *) exit 9 ;; esac\n' "$2" "$tmp/tokens" "$tmp/help"
+}
+stream_program 267 "$tmp/listing" > "$tmp/built"
+
+: > "$tmp/calls"
+printf 'REPO=https://example.invalid/x.git\nCOMMIT=%040d\n' 0 > "$bad"
+for words in '--stream' '--stream --native' '--stream --check'; do
+  # shellcheck disable=SC2086
+  HAMLIB_STREAM_SOURCE="$bad" run $words "$tmp/out-bad"
+  [ "$rc" -eq 2 ] && grep -q 'the streaming Hamlib is not pinned yet' "$tmp/err" || fail "$words, a commit of zeros: exit $rc: $(cat "$tmp/err")"
+done
+printf 'REPO=https://example.invalid/x.git\nCOMMIT=main\n' > "$bad"
+HAMLIB_STREAM_SOURCE="$bad" run --stream "$tmp/out-bad"; [ "$rc" -eq 2 ] || fail "--stream, no commit: exit $rc, not 2"
+HAMLIB_STREAM_SOURCE="$tmp/none" run --stream "$tmp/out-bad"; [ "$rc" -eq 2 ] || fail "--stream, no source file: exit $rc, not 2"
+for words in '--stream --target linux-arm64' '--target linux-arm64 --stream' '--target linux-arm64 --native --stream' \
+  '--stream --native --target linux-arm64' '--native --stream' '--check --stream' '--stream --stream'; do
+  # shellcheck disable=SC2086
+  run $words; [ "$rc" -eq 2 ] || fail "$words: exit $rc, not 2: $(cat "$tmp/err")"
+done
+[ ! -s "$tmp/calls" ] && [ ! -e "$tmp/out-bad" ] || fail "a refused --stream ran something or made OUT: $(calls)"
+ok "--stream with a commit of zeros (not pinned yet), with no commit, with --target, or not as the first word, is refused (exit 2), nothing run"
+
+run --stream --native "$tmp/s"
+[ "$rc" -eq 0 ] || fail "--stream --native: exit $rc: $(cat "$tmp/err")"
+[ ! -s "$tmp/err" ] || fail "--stream --native: said on standard error: $(cat "$tmp/err")"
+[ "$(ls -A "$tmp/s" | LC_ALL=C sort | tr '\n' ' ')" = ".stamp COPYING COPYING.LIB rigctld " ] || fail "--stream: OUT holds: $(ls -A "$tmp/s")"
+[ -x "$tmp/s/rigctld" ] || fail "--stream: rigctld is not executable"
+grep -q -x "git -C .* fetch -q --depth 1 https://example.invalid/Hamlib-stream.git $commit" "$tmp/calls" || fail "--stream: not a shallow fetch of its own commit: $(calls)"
+grep -q -E '^configure .*--enable-static --disable-shared --without-cxx-binding --without-libusb --without-readline --without-samplerate$' "$tmp/calls" ||
+  fail "--stream: configure's options: $(calls)"
+grep -q '^strip .*rigctld' "$tmp/calls" || fail "--stream: not stripped: $(calls)"
+ok "--stream --native builds the commit of hamlib-stream.source without libsamplerate and leaves rigctld and the two licences"
+
+: > "$tmp/calls"
+run --stream --native "$tmp/s"; [ "$rc" -eq 0 ] && grep -q 'up to date' "$tmp/stdout" || fail "--stream, second run: exit $rc"
+run --stream --check "$tmp/s"; [ "$rc" -eq 0 ] || fail "--stream --check with a current stamp: exit $rc, not 0"
+printf '# changed\n' >> "$src"
+run --stream --check "$tmp/s"; [ "$rc" -eq 0 ] || fail "a changed hamlib.source: --stream --check: exit $rc, not 0"
+cp "$ssrc" "$tmp/ssrc"; printf '# changed\n' >> "$ssrc"
+run --stream --check "$tmp/s"; [ "$rc" -eq 3 ] || fail "a changed hamlib-stream.source: --stream --check: exit $rc, not 3"
+cp "$tmp/ssrc" "$ssrc"; echo "DEBIAN=${debian%?}2" > "$images"
+run --stream --check "$tmp/s"; [ "$rc" -eq 3 ] || fail "a changed image: --stream --check: exit $rc, not 3"
+echo "DEBIAN=$debian" > "$images"
+run --check "$tmp/s"; [ "$rc" -eq 3 ] || fail "the second Hamlib passed for the first: exit $rc, not 3"
+for f in rigctld COPYING COPYING.LIB; do
+  mv "$tmp/s/$f" "$tmp/whole"
+  run --stream --check "$tmp/s"; [ "$rc" -eq 3 ] || fail "--stream --check without $f: exit $rc, not 3"
+  mv "$tmp/whole" "$tmp/s/$f"
+done
+[ ! -s "$tmp/calls" ] || fail "--stream --check ran something: $(calls)"
+ok "--stream has a stamp of its own inputs, and --check knows a missing file"
+
+# Refused programs: the old build goes too, and nothing is left.
+# refuse_stream <what> <words of the message>
+refuse_stream() {
+  rm -f "$tmp/s/.stamp"; run --stream --native "$tmp/s"
+  [ "$rc" -eq 1 ] && grep -q -e "$2" "$tmp/err" || fail "--stream, $1: exit $rc: $(cat "$tmp/err")"
+  empty "$tmp/s" || fail "--stream, $1: left in OUT: $(ls -A "$tmp/s")"
+}
+cp "$tmp/tokens" "$tmp/tokens-good"; cp "$tmp/help" "$tmp/help-good"
+grep -v capture "$tmp/tokens-good" > "$tmp/tokens"; refuse_stream "no capture token" stream_sndcard_capture
+grep -v playback "$tmp/tokens-good" > "$tmp/tokens"; refuse_stream "no playback token" stream_sndcard_playback
+cp "$tmp/tokens-good" "$tmp/tokens"
+grep -v guard "$tmp/help-good" > "$tmp/help"; refuse_stream "no --guard" '--guard'
+cp "$tmp/help-good" "$tmp/help"
+stream_program 267 "$tmp/listing-old" > "$tmp/built"; refuse_stream "no model 2060" 2060
+stream_program 076 "$tmp/listing" > "$tmp/built"; refuse_stream "x86-64" aarch64
+stream_program 267 "$tmp/listing" > "$tmp/built"
+ok "--stream refuses a rigctld without the sound card tokens, without --guard, without model 2060 or not for aarch64 (exit 1), nothing left in OUT"
+
+# In a container: the whole command, in a tree of its own.
+fake docker <<EOT
+#!/bin/sh
+echo "docker \$*" >> "$tmp/calls"
+for a in "\$@"; do
+  case "\$a" in *:/out)
+    d=\${a%:/out}
+    cp "$tmp/built" "\$d/rigctld"; chmod 755 "\$d/rigctld"
+    for n in COPYING COPYING.LIB .stamp; do echo x > "\$d/\$n"; done ;;
+  esac
+done
+EOT
+stree="$tmp/stree"; mkdir -p "$stree/scripts" "$stree/deploy"
+cp "$here/build-hamlib.sh" "$here/pinned-image.sh" "$stree/scripts/"
+cp "$ssrc" "$stree/deploy/hamlib-stream.source"; cp "$images" "$stree/deploy/build-images.conf"
+: > "$tmp/calls"
+(unset HAMLIB_SOURCE HAMLIB_STREAM_SOURCE BUILD_IMAGES BUILD_JOBS
+  bash "$stree/scripts/build-hamlib.sh" --stream) >"$tmp/stdout" 2>"$tmp/err"; rc=$?
+[ "$rc" -eq 0 ] || fail "--stream in a container: exit $rc: $(cat "$tmp/err")"
+cat > "$tmp/want" <<EOT
+docker run --rm --platform linux/arm64 -v $stree/scripts:/scripts:ro -v $stree/deploy/hamlib-stream.source:/hamlib.source:ro -v $stree/deploy/build-images.conf:/build-images.conf:ro -v $stree/bin/hamlib-stream-arm64:/out -e HAMLIB_STREAM_SOURCE=/hamlib.source -e BUILD_IMAGES=/build-images.conf -e HOST_UID=$(id -u) -e HOST_GID=$(id -g) -e BUILD_JOBS $debian bash -c 
+      set -euo pipefail
+      apt-get update -qq
+      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config libasound2-dev >/dev/null
+      bash /scripts/build-hamlib.sh --stream --native /out
+      cd /out && chown "\$HOST_UID:\$HOST_GID" rigctld COPYING COPYING.LIB .stamp
+EOT
+grep -v '^sync' "$tmp/calls" | diff "$tmp/want" - >"$tmp/diff" || fail "--stream: the docker command: $(cat "$tmp/diff")"
+[ "$(ls -A "$stree/bin/hamlib-stream-arm64" | LC_ALL=C sort | tr '\n' ' ')" = ".stamp COPYING COPYING.LIB rigctld " ] && [ ! -e "$stree/bin/hamlib-arm64" ] ||
+  fail "--stream: bin/ holds: $(ls -A "$stree/bin")"
+: > "$tmp/calls"
+(unset HAMLIB_SOURCE HAMLIB_STREAM_SOURCE BUILD_IMAGES
+  bash "$stree/scripts/build-hamlib.sh" --stream --check) >/dev/null 2>&1 || fail "--stream --check after the container: not up to date"
+ok "--stream builds in the Debian 13 arm64 container, with libasound2-dev, into bin/hamlib-stream-arm64"
+
+# As the cases below expect them.
+unset HAMLIB_STREAM_SOURCE
+fake docker <<EOT
+#!/bin/sh
+echo "docker \$*" >> "$tmp/calls"
+for a in "\$@"; do
+  case "\$a" in *:/out)
+    d=\${a%:/out}
+    for n in rigctl rigctld; do cp "$tmp/built" "\$d/\$n"; chmod 755 "\$d/\$n"; done
+    for n in models.txt COPYING COPYING.LIB .stamp; do echo x > "\$d/\$n"; done ;;
+  esac
+done
+EOT
 
 # --target, in a tree of its own.
 echo aarch64 > "$tmp/machine"; program 267 "$tmp/listing" > "$tmp/built"; : > "$tmp/calls"

@@ -168,6 +168,9 @@ def test_what_a_package_does_not_have_is_the_cards_empty_form(paths, card):
     assert ours["tci"] == module.TCI_EMPTY
     assert ours["radio_tab"] == module.NO_RADIO_TAB
     assert ours["varanny"] == dict(module.VARANNY_EMPTY, modem="Shack HF", installed=True)
+    # No package has Hamlib Streaming: not installed, and never on.
+    assert ours["hamlib"] == module.HAMLIB_EMPTY and ours["hamlib"]["installed"] is False
+    assert ours["modes"]["hamlib"] == "inactive" and ours["modes"]["hamlib_error"] == ""
     assert ours["timeserver"] == {"switch": False, "tracking": module.NO_TRACKING}
     assert ours["card"] == "rw" and ours["network"]["on"] == "none"
     assert ours["models"] == ours["ports"] == []

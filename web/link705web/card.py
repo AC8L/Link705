@@ -76,7 +76,7 @@ class Card:
                             # qFT8 ended, Tailscale signed out) within 240 seconds, then up to
                             # two fstrim calls of at most 60 seconds each, and room to spare
     STATE_TIMEOUT = 15
-    # What stops the TCI server or Varanny and starts it again: 30 seconds at most
+    # What stops the TCI server, Varanny or Hamlib Streaming and starts it again: 30 seconds at most
     # (the units' TimeoutStopSec) for the program to end and 30 for the radio's
     # return to receive, and as long again for the rest: every port asked in turn
     # (radio detect) or the settings written, and the start.
@@ -150,10 +150,10 @@ class Card:
         return part if isinstance(part, dict) else {}
 
     def set_mode(self, mode: str) -> Result:
-        # set-mode tci and set-mode varanny stop what is running and, with
-        # no radio saved, look for one themselves.
+        # set-mode tci, varanny and hamlib stop what is running and, with no
+        # radio saved, look for one themselves.
         return self._run("set-mode", mode,
-                         timeout=self.DETECT_TIMEOUT if mode in ("tci", "varanny") else None)
+                         timeout=self.DETECT_TIMEOUT if mode in ("tci", "varanny", "hamlib") else None)
 
     def bridge_password(self, action: str, password: str | None = None) -> Result:
         return self._run("bridge-password", action, password=password,

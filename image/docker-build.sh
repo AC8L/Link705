@@ -3,9 +3,9 @@
 #
 # Builds the Link705 SD card image with nothing but Docker: the Go programs
 # are compiled and image/build-image.sh is run inside a privileged container;
-# XARA, Varanny and Hamlib are built first, by scripts/build-xara.sh,
-# scripts/build-varanny.sh and scripts/build-hamlib.sh, each in its own arm64
-# container.
+# XARA, Varanny, Hamlib and the second Hamlib (Hamlib Streaming) are built
+# first, by scripts/build-xara.sh, scripts/build-varanny.sh and
+# scripts/build-hamlib.sh, each in its own arm64 container.
 # From a fresh clone:
 #
 #   git clone https://github.com/AC8L/Link705.git && cd Link705 && ./image/docker-build.sh
@@ -46,10 +46,11 @@ mkdir -p "$src/dist" "$src/.image-work"
 
 # XARA is built in its own arm64 Debian container (through the qemu above on
 # x86-64), so it is an arm64 program on every host; the build container below
-# only copies it in. Varanny and Hamlib (Sardar's) are built and taken the same way.
+# only copies it in. Varanny and both Hamlibs (Sardar's) are built and taken the same way.
 bash "$src/scripts/build-xara.sh" "$src/.image-work/programs"
 bash "$src/scripts/build-varanny.sh" "$src/.image-work/programs"
 bash "$src/scripts/build-hamlib.sh" "$src/.image-work/programs/hamlib"
+bash "$src/scripts/build-hamlib.sh" --stream "$src/.image-work/programs/hamlib-stream"
 
 docker run --rm --privileged \
   -v "$src":/src:ro -v "$src/dist":/out -v "$src/.image-work":/work \
@@ -64,21 +65,22 @@ docker run --rm --privileged \
     cd /build
     echo "== building the Go programs for linux/arm64"
     CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux-arm64/ ./cmd/...
-    echo "== taking XARA, Varanny and Hamlib from the host build"
+    echo "== taking XARA, Varanny and both Hamlibs from the host build"
     for p in xara varanny; do
       [ -f "/work/programs/$p" ] || { echo "docker-build: /work/programs/$p is missing" >&2; exit 1; }
       [ "$(od -An -tx1 -j18 -N2 "/work/programs/$p" | tr -d " \n")" = b700 ] \
         || { echo "docker-build: /work/programs/$p is not an aarch64 program" >&2; exit 1; }
       install -m 0755 "/work/programs/$p" "bin/linux-arm64/$p"
     done
-    mkdir -p bin/hamlib-arm64
-    for p in rigctl rigctld; do
-      [ -f "/work/programs/hamlib/$p" ] || { echo "docker-build: /work/programs/hamlib/$p is missing" >&2; exit 1; }
-      [ "$(od -An -tx1 -j18 -N2 "/work/programs/hamlib/$p" | tr -d " \n")" = b700 ] \
-        || { echo "docker-build: /work/programs/hamlib/$p is not an aarch64 program" >&2; exit 1; }
-      install -m 0755 "/work/programs/hamlib/$p" "bin/hamlib-arm64/$p"
+    mkdir -p bin/hamlib-arm64 bin/hamlib-stream-arm64
+    for p in hamlib/rigctl hamlib/rigctld hamlib-stream/rigctld; do
+      [ -f "/work/programs/$p" ] || { echo "docker-build: /work/programs/$p is missing" >&2; exit 1; }
+      [ "$(od -An -tx1 -j18 -N2 "/work/programs/$p" | tr -d " \n")" = b700 ] \
+        || { echo "docker-build: /work/programs/$p is not an aarch64 program" >&2; exit 1; }
+      install -m 0755 "/work/programs/$p" "bin/${p%/*}-arm64/${p#*/}"
     done
     for f in models.txt COPYING COPYING.LIB; do install -m 0644 "/work/programs/hamlib/$f" "bin/hamlib-arm64/$f"; done
+    for f in COPYING COPYING.LIB; do install -m 0644 "/work/programs/hamlib-stream/$f" "bin/hamlib-stream-arm64/$f"; done
     rc=0
     bash image/build-image.sh --out /out --work /work "$@" || rc=$?
     rm -f /work/*.img

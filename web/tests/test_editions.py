@@ -17,7 +17,7 @@ PACKAGES = ["linux", "mac"]
 both = pytest.mark.parametrize("edition", PACKAGES)
 HERE = {"Host": "localhost:8705", "Origin": "http://localhost:8705"}
 TEXT_KEYS = {"state_unread", "other_site", "names", "too_large", "main_note", "sound_default",
-             "sound_defaults", "sound_none"}
+             "sound_defaults", "sound_none", "radio_off"}
 # The methods of the card that only read.
 READS = {"state", "sound_list"}
 
@@ -36,11 +36,12 @@ def package_card(*modes, **words):
     card_pages.ssh_offered(state, card)
     card_pages.tci_on(state, card)
     card_pages.varanny_on(state, card)
+    card_pages.hamlib_on(state, card)
     state["tcibridge"].update(installed=True, version="1.0.6-link705.1", chosen=True, present=True)
     state["qft8"].update(installed=False, present=False)
     state["hosts"] = ["localhost", "127.0.0.1"]
     state["network"].update(on="none", mdns="shack.local")
-    state["modes"].update(tci="inactive", varanny="inactive")
+    state["modes"].update(tci="inactive", varanny="inactive", hamlib="inactive")
     state["modes"].update({m: "active" for m in modes}, **words)
     return card
 
@@ -167,7 +168,7 @@ def test_main_has_only_the_two_rows(edition):
         text = text_of(client_for(edition, card).get("/"))
         assert re.findall(r'<tr class="mode" id="([^"]*)"', text) == ["tci", "varanny"]
         for gone in ("qFT8", "Wi-Fi", "SD card", "Reboot", "Shut down", "Factory reset", "Tailscale", "GPS",
-                     "Time server", "Updates", "TCIBridge", "SSH", "Bridge", "bridge", "network"):
+                     "Time server", "Updates", "TCIBridge", "SSH", "Bridge", "bridge", "network", "Hamlib"):
             assert gone not in text, gone
 
 
@@ -239,7 +240,7 @@ def test_an_ipv6_address_is_named_with_its_port(edition):
 def test_other_modes_are_refused(edition):
     card = package_card()
     client = client_for(edition, card, emulator_ready=True)
-    for mode in ("bridge", "emulator", "", "x"):
+    for mode in ("bridge", "emulator", "hamlib", "", "x"):
         r = client.post("/mode", data={"mode": mode})
         assert r.status_code == 400
         assert "Unknown mode. Choose tci, varanny or standby." in text_of(r)
@@ -249,9 +250,9 @@ def test_other_modes_are_refused(edition):
     assert card.named("set_mode") == [("set_mode", m) for m in ("tci", "varanny", "standby")]
 
 
-def test_the_card_names_its_five_modes():
+def test_the_card_names_its_six_modes():
     r = Client(create_app(FakeCard())).post("/mode", data={"mode": "x"})
-    assert "Unknown mode. Choose bridge, emulator, tci, varanny or standby." in text_of(r)
+    assert "Unknown mode. Choose bridge, emulator, tci, varanny, hamlib or standby." in text_of(r)
 
 
 def test_sound_has_no_qft8_part():

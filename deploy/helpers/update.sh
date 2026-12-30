@@ -95,9 +95,9 @@
 # On the card's disk: /var/lib/link705/staging-update/ (the update file,
 # SHA256SUMS and tree/), the marker /var/lib/link705/update-pending (the lines
 # version=, sha256=, mode= and tag=) and /usr/local/share/link705/base-os (the
-# lines raspios= and kernels=). The mode is bridge, emulator, tci or varanny
-# when qft8-bridge, link705d, link705-tci or link705-varanny is enabled, else
-# standby.
+# lines raspios= and kernels=). The mode is bridge, emulator, tci, varanny
+# or hamlib when qft8-bridge, link705d, link705-tci, link705-varanny or
+# link705-hamlib is enabled, else standby.
 #
 # Two functions are for the verbs that follow:
 #   is_newer <release> <card>  0 when the release is newer than the card's
@@ -327,7 +327,7 @@ valid_release() {
     [ "${BASH_REMATCH[1]}" = "$1" ]
 }
 
-valid_mode() { case "$1" in bridge|emulator|tci|varanny|standby) return 0 ;; esac; return 1; }
+valid_mode() { case "$1" in bridge|emulator|tci|varanny|hamlib|standby) return 0 ;; esac; return 1; }
 
 # read_latest: the answer check saved, checked again: sets rel_version,
 # rel_tag and rel_file (file or nofile). Fails when there is none, or when it
@@ -356,7 +356,7 @@ card_version() {
 # mode_now: the mode the card is in, from which mode's unit is enabled.
 mode_now() {
   local u
-  for u in qft8-bridge:bridge link705d:emulator link705-tci:tci link705-varanny:varanny; do
+  for u in qft8-bridge:bridge link705d:emulator link705-tci:tci link705-varanny:varanny link705-hamlib:hamlib; do
     if [ "$(systemctl is-enabled "${u%%:*}" 2>/dev/null)" = enabled ]; then
       echo "${u#*:}"; return 0
     fi
@@ -570,7 +570,7 @@ clear_staging() { find "$staging" -mindepth 1 -delete 2>/dev/null; }
 restore_mode() {
   local u r=1 now
   "$LINK705_LIB/set-mode" "$mode" 7>&- 8>&- </dev/null && return 0
-  case "$mode" in bridge) u=qft8-bridge ;; emulator) u=link705d ;; tci) u=link705-tci ;; varanny) u=link705-varanny ;; *) u="" ;; esac
+  case "$mode" in bridge) u=qft8-bridge ;; emulator) u=link705d ;; tci) u=link705-tci ;; varanny) u=link705-varanny ;; hamlib) u=link705-hamlib ;; *) u="" ;; esac
   if [ -n "$u" ] && radio_lock 10; then
     now=$(mode_now)
     if [ "$now" != standby ] && [ "$now" != "$mode" ]; then
@@ -745,7 +745,7 @@ run_update() {
     1) die "another action is in progress; nothing was installed" ;;
     *) die "the radio lock could not be set up; nothing was installed" ;;
   esac
-  if mode_running qft8-bridge || mode_running link705d || mode_running link705-tci || mode_running link705-varanny; then
+  if mode_running qft8-bridge || mode_running link705d || mode_running link705-tci || mode_running link705-varanny || mode_running link705-hamlib; then
     die "the radio could not be put in standby; nothing was installed"
   fi
 

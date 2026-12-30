@@ -2,9 +2,10 @@
 Description=Varanny: starts the XARA modem for RadioMail and other Winlink programs, for the card's saved radio
 Wants=network-online.target
 After=network-online.target
-# Varanny, the TCI server, the qFT8 bridge and the IC-705 emulator never hold
-# the radio together: starting any one of them stops the others.
-Conflicts=qft8-bridge.service link705d.service link705-tci.service
+# Varanny, Hamlib Streaming, the TCI server, the qFT8 bridge and the IC-705
+# emulator never hold the radio together: starting any one of them stops the
+# others.
+Conflicts=qft8-bridge.service link705d.service link705-tci.service link705-hamlib.service
 
 [Service]
 User=link705

@@ -49,7 +49,8 @@ def default_state():
             {"path": GPS, "label": "CP2102N USB to UART Bridge …d2bb464d", "present": True},
         ],
         "modes": {"bridge": "inactive", "emulator": "inactive", "tci": "inactive", "varanny": "inactive",
-                  "bridge_error": "", "emulator_error": "", "tci_error": "", "varanny_error": ""},
+                  "hamlib": "inactive", "bridge_error": "", "emulator_error": "", "tci_error": "",
+                  "varanny_error": "", "hamlib_error": ""},
         # No radio saved for TCI and Varanny yet: card-state's empty forms.
         "tci": {"name": "", "cat_device": "", "cat_baud": None, "chosen": False, "place": "usb"},
         "radio_tab": {"saved": {}, "ports": [], "sounds": [], "problem": ""},
@@ -60,6 +61,11 @@ def default_state():
                     "rig_port": 4532, "ui_port": 8085, "installed": True, "waiting": "",
                     "radio": {"name": "", "cat_device": "", "cat_baud": None, "chosen": False,
                               "place": "usb"}},
+        # Hamlib Streaming installed and off: card-state's form with the
+        # settings as they are installed.
+        "hamlib": {"installed": True, "version": "", "port": 4532, "bind": "", "tailscale": "",
+                   "max_tx": 180, "radio": {"name": "", "cat_device": "", "cat_baud": None,
+                                            "chosen": False, "place": "usb"}},
         # TCIBridge (beta) not installed: card-state's form on a card with
         # this release's pin.
         "tcibridge": {"installed": False, "version": "", "pinned": "1.0.6-link705.1",

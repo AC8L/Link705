@@ -29,7 +29,7 @@ ok "the drop-in clears the unit's three lists and names tcibridge-run: the check
 # What the drop-in relies on in the unit, and must not undo.
 u="$deploy/link705-tci.service"
 for l in "User=link705" "RuntimeDirectory=link705-tci" "RuntimeDirectoryPreserve=restart" "EnvironmentFile=/etc/link705/tci.env" \
-         "Restart=always" "Conflicts=qft8-bridge.service link705d.service link705-varanny.service"; do has "$u" "$l"; done
+         "Restart=always" "Conflicts=qft8-bridge.service link705d.service link705-varanny.service link705-hamlib.service"; do has "$u" "$l"; done
 grep -q -E '^(User|Group|RuntimeDirectory|EnvironmentFile|Restart|Conflicts|BindPaths|BindReadOnlyPaths)' "$d" && fail "the drop-in sets what the unit already sets, or a mount"
 grep -q -E '^Exec[A-Za-z]*=[-@:!]*\+' "$d" && fail "the drop-in runs a command with full rights"
 ok "it runs as the unit's user with the unit's settings and folder, with no mount and no command of root's"

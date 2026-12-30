@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # radio save MODEL PORT BAUD PTT AUDIO | radio detect [--if-none]: the card's
-# saved radio, /etc/link705/radio.json, which the TCI server, TCIBridge and
-# Varanny all serve. Run as root: through sudo by the Radio tab, and by
-# set-mode (detect --if-none) when TCI or Varanny is switched on.
+# saved radio, /etc/link705/radio.json, which the TCI server, TCIBridge,
+# Varanny and Hamlib Streaming all serve. Run as root: through sudo by the
+# Radio tab, and by set-mode (detect --if-none) when TCI, Varanny or Hamlib
+# Streaming is switched on.
 #
 # save: the Radio tab's five values. radio-config make checks each one against
 # the lists the tab shows; no port is opened. A refusal is one line, "radio: "
@@ -17,9 +18,11 @@
 # when a radio is saved (a damaged radio.json is none), and leaves a service
 # that is not running to the caller. Prints nothing.
 #
-# Both stop the TCI server or Varanny, whichever runs, before anything is
-# opened or written: the stop returns the radio to receive by the settings it
-# was served with. Both start it again on every way out.
+# Both stop the TCI server, Varanny or Hamlib Streaming, whichever runs, before
+# anything is opened or written: the stop returns the radio to receive by the
+# settings it was served with. Both start it again on every way out, and after
+# Hamlib Streaming's start write its announcement on the network again
+# (hamlib-announce on), which names the radio; a failure there is said only.
 #
 # Exit 0 done, 1 failed, 2 refused or wrong use (nothing stopped, opened or
 # written), 3 no radio recognised.
@@ -90,6 +93,10 @@ cleanup() {
   for u in $to_start; do
     systemctl reset-failed "$u" >/dev/null 2>&1
     systemctl start "$u" || { say "$u could not be started"; rc=1; }
+    # The card is closed: hamlib-announce opens it itself when the file
+    # changes. Its word on standard output is not this program's to print.
+    [ "$u" != link705-hamlib ] || "$LINK705_LIB/hamlib-announce" on >/dev/null ||
+      say "Hamlib Streaming's announcement on the network could not be written again; switch Hamlib Streaming off and on to try again"
   done
   exit "$rc"
 }
@@ -100,11 +107,12 @@ trap 'exit 129' HUP
 mkdir -p "$LINK705_RUN" && work=$(mktemp "$LINK705_RUN/radio.XXXXXX") \
   || { say "cannot make a temporary file in $LINK705_RUN"; exit 1; }
 
-# stop_services: stop the TCI server and Varanny where they run. The record of
-# the radio served goes with the run, once its stop has used it.
+# stop_services: stop the TCI server, Varanny and Hamlib Streaming where they
+# run. The record of the radio served goes with the run, once its stop has
+# used it.
 stop_services() {
   local u
-  for u in link705-tci link705-varanny; do
+  for u in link705-tci link705-varanny link705-hamlib; do
     mode_running "$u" || continue
     to_start="$to_start $u"
     systemctl stop "$u" || { say "$u could not be stopped"; exit 1; }
@@ -158,7 +166,7 @@ print(v if isinstance(v, str) else "")' "$config" 2>/dev/null) || gps=""
 
 stop_services
 if [ "$if_none" = no ]; then
-  for u in link705-tci link705-varanny; do
+  for u in link705-tci link705-varanny link705-hamlib; do
     case " $to_start " in *" $u "*) continue ;; esac
     ! systemctl is-enabled "$u" >/dev/null 2>&1 || to_start="$to_start $u"
   done

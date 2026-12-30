@@ -248,7 +248,7 @@ Switching TCI or Varanny on opens no serial port when no radio is saved: the ser
 ## Targets
 
 - `make test` - run all tests: the shell tests, the pages' tests, the TCI server's, the station's and the Go tests
-- `make test-sh` - only the shell tests, those of the install packages (`packaging/*/*_test.sh`) included
+- `make test-sh` - only the shell tests, those of the install packages included. It is four parts, each a target of its own: `test-sh-network`, `test-sh-card` and `test-sh-services` for the card (cut for their length, about six minutes each on GitHub, not for their subject; `packaging/common` and `packaging/release` are among them, since the card's builds and every release use those scripts), and `test-sh-packages` for the packages' own (`packaging/appimage`, `packaging/deb`). A new test goes into the shortest part; `scripts/build-workflow_test.sh` fails when a test is in none or in two
 - `make test-docs` - only the shell tests that read documentation: the card's name in the guides (`scripts/bridge-name_test.sh`), the pictures' metadata (`scripts/image-metadata_test.sh`) and the design of the install packages (`packaging/common/stage_test.sh`; where the design is not in the repository, as in the public one, it is left out and said)
 - `make test-web` - only the pages' tests
 - `make test-tci` - only the TCI server's tests
@@ -370,11 +370,11 @@ From 1.3 every card in the field updates itself from `AC8L/Link705`'s release pa
 
 - **What changed** decides whether there is anything to build (next part).
 - **Tests**: the Go tests, the pages', the TCI server's and the station's.
-- **Shell tests** (`test-sh`): `make test-sh` on Ubuntu 24.04. For a pull request that is documentation only it runs `make test-docs` instead.
-- **Build image** starts when "Tests" and "Shell tests" have both passed.
-- **Packages** starts then too, and calls `.github/workflows/packages.yml`. In `AC8L/Link705` it runs whenever the image is built: for a pull request to `main`, a push to `main` with a new `VERSION`, and a run by hand. In a private repository it runs only when started by hand with the input `packages` on.
-- **Release files** starts when the image and the packages are done, wherever the packages are built. It puts together what the release holds besides the card's files: the packages, their sources, `SHA256SUMS` and the packages' part of the notes (`packaging/release/release-files.sh`), and attaches them as `link705-release-files`. It fails when a package that should be there is missing, or its source. A kind that is "not yet" is not asked for.
-- **Release**: only in `AC8L/Link705`, for a push to `main`, after "Release files". It checks every file against `SHA256SUMS` and publishes them. When a package job failed, there is no release: see "When a package job fails" below.
+- **Shell tests** (`test-sh`): the parts of `make test-sh` side by side on Ubuntu 24.04, as "Shell tests (network)", "(card)" and "(services)", and "(packages)" only when the packages are built (the condition of "Packages" below). For a pull request that is documentation only there is one part, "Shell tests (docs)", which runs `make test-docs`. The job named "Shell tests" alone comes after them and passes when every part passed: it is the one name a required check can ask for.
+- **Build image** starts when "Tests" and every part of the shell tests have passed.
+- **Packages** starts then too, and calls `.github/workflows/packages.yml`, but only when asked for, in `AC8L/Link705` as in a private repository: while the repository variable `BUILD_PACKAGES` is `true` (Settings, Secrets and variables, Actions, Variables), or in a run by hand with the input `packages` on. Otherwise the job is skipped. **The variable is set in neither repository since 2026-12-29** (Sardar: until further notice the betas come out with the image alone, which is faster), so a release holds the card's three files and no package. To build them again for every release, make the variable in `AC8L/Link705`.
+- **Release files** starts when the image and the packages are done, also when the packages were skipped. It puts together what the release holds besides the card's files: the packages, their sources, `SHA256SUMS` and the packages' part of the notes (`packaging/release/release-files.sh`), and attaches them as `link705-release-files`. It fails when a package that should be there is missing, or its source. A kind that is "not yet" is not asked for, and none is when the job "Packages" was skipped.
+- **Release**: only in `AC8L/Link705`, for a push to `main`, after "Release files". It checks every file against `SHA256SUMS` and publishes them. When the packages were built and a package job failed, there is no release: see "When a package job fails" below.
 
 `packages.yml` has a job each for Linux arm64, Linux amd64 and the Mac. Each builds the programs, then builds and tests each kind of package, and attaches the packages and their sources to the run (`link705-packages-<target>`, `link705-package-sources-<target>`), kept as long as the image. A target or a kind that is "not yet" passes, attaches nothing, and is named in the run's summary. These jobs have not run on GitHub yet (1.5-beta5).
 
@@ -382,7 +382,7 @@ From 1.3 every card in the field updates itself from `AC8L/Link705`'s release pa
 
 Two cases, decided by the workflow's first job, "What changed". Its "Tests" and "Build image" checks then show as skipped, which the branch protection counts as passed, so the pull request can be merged.
 
-**A pull request that is documentation only** builds no image and releases nothing, in the public repository and in a private one. Of the tests only those that read documentation run (`make test-docs`, in the job "Shell tests"; Sardar, 2026-12-29). Documentation is what no card gets and no other of the workflow's tests reads:
+**A pull request that is documentation only** builds no image and releases nothing, in the public repository and in a private one. Of the tests only those that read documentation run (`make test-docs`, in the job "Shell tests (docs)"; Sardar, 2026-12-29). Documentation is what no card gets and no other of the workflow's tests reads:
 
 - `README.md` and `LICENSE` at the top of the repository (and `CLAUDE.md`, where a working tree has one)
 - everything under `docs/` (the guides and the pictures)

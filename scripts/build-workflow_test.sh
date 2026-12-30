@@ -37,7 +37,7 @@ ok "the test job runs in the public repository and, except for a push, in a priv
 
 # The shell tests are a job of their own, beside the test job.
 sh=$(job test-sh)
-grep -q -x '    name: Shell tests' <<<"$sh" || fail "there is no job for the shell tests"
+grep -q -x '    name: Shell tests (${{ matrix.part }})' <<<"$sh" || fail "there is no job for the shell tests' parts"
 grep -q -x '    runs-on: ubuntu-24.04' <<<"$sh" && grep -q -x '    timeout-minutes: 40' <<<"$sh" || fail "the shell tests' job lost its runner or its limit of 40 minutes"
 # Its condition is the test job's, with one case more: documentation only.
 nothing="needs.changes.outputs.build != 'false'"
@@ -46,14 +46,60 @@ case "$t" in *"$nothing"*) ;; *) fail "the test job does not ask whether there i
 [ "$(job_if test-sh)" = "${t%%"$nothing"*}$more${t#*"$nothing"}" ] || fail "the shell tests' condition is not the test job's and documentation only: $(job_if test-sh)"
 [ "$(grep '^    needs:' <<<"$sh")" = "$(job test | grep '^    needs:')" ] || fail "the shell tests do not wait for what the test job waits for"
 grep -q -E '^    (permissions|continue-on-error):' <<<"$sh" && fail "the shell tests' job has permissions of its own, or its failure is passed over"
-[ "$(awk '/^    steps:$/{on=1;next} on' <<<"$sh" | grep -v '^ *#' | sed 's/@.*//')" = "      - uses: actions/checkout
+[ "$(awk '/^    steps:$/{on=1;next} on' <<<"$sh" | grep -v '^ *#' | sed 's/@.*//')" = '      - uses: actions/checkout
       - name: Shell tests
-        if: needs.changes.outputs.docs != 'true'
-        run: make test-sh
-      - name: Tests that read documentation
-        if: needs.changes.outputs.docs == 'true'
-        run: make test-docs" ] || fail "the shell tests' job does more or less than check out and make test-sh, or make test-docs for documentation only"
-ok "the shell tests are a job of their own, run when the test job runs and for documentation only; they make test-docs for that and test-sh for all else, also when the changes job said nothing"
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "$PART" = docs ]; then make test-docs; else make "test-sh-$PART"; fi' ] || fail "the shell tests' job does more or less than check out and make its part"
+ok "the shell tests are a job of their own, run when the test job runs and for documentation only, also when the changes job said nothing"
+
+# The parts: documentation only makes test-docs alone; all else the three parts
+# of the card, and the install packages' own tests only when the packages job
+# runs. A part that fails does not stop the others.
+packages_on="(vars.BUILD_PACKAGES == 'true' || (github.event_name == 'workflow_dispatch' && inputs.packages))"
+[ "$(grep '^        part:' <<<"$sh")" = "        part: \${{ fromJSON(needs.changes.outputs.docs == 'true' && '[\"docs\"]' || ($packages_on && '[\"network\", \"card\", \"services\", \"packages\"]' || '[\"network\", \"card\", \"services\"]')) }}" ] ||
+  fail "the shell tests' parts are: $(grep '^        part:' <<<"$sh")"
+case "$(job_if packages)" in *" && $packages_on }}") ;; *) fail "the packages' own tests and the packages job do not ask the same" ;; esac
+grep -q -x '      fail-fast: false' <<<"$sh" || fail "one failed part of the shell tests stops the others"
+ok "the shell tests run in parts side by side: test-docs alone for documentation only; else network, card and services, and packages only when the packages are built"
+
+# Each part is a target of the Makefile, make test-sh runs them all, and every
+# shell test is in exactly one part.
+parts="packages network card services"
+[ "$(grep -E '^test-sh[[:space:]]*:' "$here/../Makefile")" = "test-sh: test-sh-packages test-sh-network test-sh-card test-sh-services" ] || fail "make test-sh does not run the four parts"
+(cd "$here/.." && for p in $parts; do
+  awk -v t="test-sh-$p:" '$1==t{on=1;next} on&&/^\t/{print substr($0,2);next} on{exit}' Makefile | while IFS= read -r line; do
+    case "$line" in
+      'for t in '*'; do bash $$t || exit 1; done') line=${line#for t in }; for f in ${line%%;*}; do echo "$f"; done ;;
+      'bash '*_test.sh) echo "${line#bash }" ;;
+      *) echo "?? $line" ;;
+    esac
+  done
+done) | sort > "$tmp/in-parts"
+(cd "$here/.." && ls scripts/*_test.sh packaging/*/*_test.sh) | sort > "$tmp/there"
+cmp -s "$tmp/in-parts" "$tmp/there" || fail "the parts of make test-sh and the shell tests that are there differ: $(diff "$tmp/in-parts" "$tmp/there" | grep '^[<>]' | tr '\n' ' ')"
+[ "$(cd "$here/.." && awk -v t="test-sh-packages:" '$1==t{on=1;next} on&&/^\t/{print substr($0,2);next} on{exit}' Makefile)" = 'for t in packaging/appimage/*_test.sh packaging/deb/*_test.sh; do bash $$t || exit 1; done' ] ||
+  fail "the packages' part is not the tests of packaging/appimage and packaging/deb alone"
+for d in "$here"/../packaging/*/; do
+  d=$(basename "$d")
+  case "$d" in appimage|deb|common|release) ;; *) ls "$here/../packaging/$d"/*_test.sh >/dev/null 2>&1 && fail "packaging/$d has tests that no part of make test-sh runs by its pattern" ;; esac
+done
+ok "make test-sh is its four parts; every shell test is in exactly one; the packages' part is packaging/appimage and packaging/deb, and the card's parts keep packaging/common and packaging/release"
+
+# "Shell tests" says in one name whether every part passed.
+d=$(job test-sh-done)
+grep -q -x '    name: Shell tests' <<<"$d" && grep -q -x '    needs: test-sh' <<<"$d" || fail "there is no job Shell tests after the parts"
+[ "$(job_if test-sh-done)" = "    if: \${{ !cancelled() && needs.test-sh.result != 'skipped' }}" ] || fail "the condition of Shell tests is: $(job_if test-sh-done)"
+step_run test-sh-done "Every part passed" > "$tmp/done.sh"
+[ -s "$tmp/done.sh" ] || fail "the step Every part passed could not be read out of the workflow"
+grep -q -x '          PARTS: ${{ needs.test-sh.result }}' <<<"$d" || fail "Shell tests is not told how the parts ended"
+for ended in success failure cancelled skipped ''; do
+  if PARTS=$ended bash "$tmp/done.sh" 2> "$tmp/said"; then got=0; else got=1; fi
+  want=1; [ "$ended" != success ] || want=0
+  [ "$got" = "$want" ] || fail "Shell tests after parts that ended '$ended': exit $got"
+done
+ok "Shell tests passes only when every part passed, and is skipped when the parts were"
 
 # recipe TARGET: a target's lines in the Makefile.
 recipe() { awk -v t="$1:" '$1==t{on=1;next} on&&/^\t/{print substr($0,2);next} on{exit}' "$here/../Makefile"; }
@@ -62,12 +108,9 @@ bash scripts/image-metadata_test.sh
 bash packaging/common/stage_test.sh' ] || fail "make test-docs does not run the three tests that read documentation, and them alone: $(recipe test-docs)"
 # A prerequisite would run more than the recipe says.
 [ "$(grep -E '^test-docs[[:space:]]*:' "$here/../Makefile")" = 'test-docs:' ] || fail "make test-docs has a prerequisite, or is there twice"
-# make test-sh runs the packages' tests by their pattern, the others by name.
-all='for t in packaging/*/*_test.sh; do bash $$t || exit 1; done'
 while IFS= read -r line; do
   [ -f "$here/../${line#bash }" ] || fail "make test-docs runs what is not there: $line"
-  case "$line" in 'bash packaging/'*/*_test.sh) line=$all ;; esac
-  recipe test-sh | grep -q -x -F "$line" || fail "make test-sh does not run: $line"
+  grep -q -x -F "${line#bash }" "$tmp/in-parts" || fail "make test-sh does not run: $line"
 done < <(recipe test-docs)
 ok "make test-docs runs exactly the three tests that read documentation, and make test-sh runs them too"
 
@@ -100,9 +143,10 @@ grep -q -x '    needs: \[test, test-sh\]' <<<"$p" || fail "the packages job does
 grep -q -x '    uses: ./.github/workflows/packages.yml' <<<"$p" || fail "the packages job does not call packages.yml"
 grep -q -E '^    (permissions|secrets|with):' <<<"$p" && fail "the packages job passes something on"
 ok "the packages job follows both test jobs and calls packages.yml"
-[ "$(job_if packages)" = "    if: \${{ !cancelled() && needs.test.result == 'success' && needs.test-sh.result == 'success' && (github.repository == 'AC8L/Link705' || (github.event.repository.private && github.event_name == 'workflow_dispatch' && inputs.packages)) }}" ] ||
+[ "$(job_if packages)" = "    if: \${{ !cancelled() && needs.test.result == 'success' && needs.test-sh.result == 'success' && (vars.BUILD_PACKAGES == 'true' || (github.event_name == 'workflow_dispatch' && inputs.packages)) }}" ] ||
   fail "the packages job's condition is: $(job_if packages)"
-ok "the packages job asks that the tests passed, so documentation only skips it; in a private repository it asks for a run by hand with the input"
+[ "$(grep -v '^ *#' "$wf" | grep -c BUILD_PACKAGES)" = 2 ] || fail "BUILD_PACKAGES is read elsewhere than in the condition of the packages job and the shell tests' parts"
+ok "the packages job asks that the tests passed, so documentation only skips it; in every repository it asks for BUILD_PACKAGES or a run by hand with the input"
 [ "$(awk '/^      packages:$/{on=1;next} on&&!/^        /{exit} on' "$wf" | grep -v 'description:')" = '        type: boolean
         default: false' ] || fail "the input packages is not a boolean that is off by default"
 ok "the input packages is off unless it is asked for"
@@ -112,10 +156,10 @@ ok "the input packages is off unless it is asked for"
 f=$(job files)
 grep -q -x '    name: Release files' <<<"$f" || fail "there is no job Release files"
 grep -q -x '    needs: \[image, packages\]' <<<"$f" || fail "Release files does not wait for the image and the packages"
-[ "$(job_if files)" = "    if: \${{ !cancelled() && needs.image.result == 'success' && (needs.packages.result == 'success' || vars.RELEASE_WITHOUT_PACKAGES == 'true') }}" ] ||
+[ "$(job_if files)" = "    if: \${{ !cancelled() && needs.image.result == 'success' && (needs.packages.result == 'success' || needs.packages.result == 'skipped' || vars.RELEASE_WITHOUT_PACKAGES == 'true') }}" ] ||
   fail "the condition of Release files is: $(job_if files)"
 grep -q -x '    runs-on: ubuntu-24.04' <<<"$f" && grep -q -x '    timeout-minutes: 15' <<<"$f" || fail "Release files lost its runner or its limit of 15 minutes"
-ok "Release files waits for the image and the packages, and runs without the packages only with RELEASE_WITHOUT_PACKAGES"
+ok "Release files waits for the image and the packages; it runs when the packages passed or were not built, and after a failed one only with RELEASE_WITHOUT_PACKAGES"
 
 [ "$(job release | grep '^    needs:')" = '    needs: files' ] || fail "the release job does not need Release files"
 [ "$(job_if release)" = "    if: \${{ !cancelled() && needs.files.result == 'success' && github.repository == 'AC8L/Link705' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}" ] ||
@@ -132,7 +176,8 @@ ok "only the release job may write"
 
 [ "$(grep -v '^ *#' "$wf" | grep -c RELEASE_WITHOUT_PACKAGES)" = 2 ] && grep -q -x '          ALLOW_MISSING: \${{ vars.RELEASE_WITHOUT_PACKAGES }}' <<<"$f" ||
   fail "RELEASE_WITHOUT_PACKAGES is read elsewhere than in the condition and the environment of Release files"
-ok "the variable reaches a script through the environment only"
+grep -q -x '          PACKAGES: \${{ needs.packages.result }}' <<<"$f" || fail "Release files is not told how the packages job ended"
+ok "the variable reaches a script through the environment only, and so does the packages job's end"
 
 # release-files.sh names the commit and reads VERSION and the build scripts.
 [ "$(awk '/^    steps:$/{on=1;next} on&&/^      - /{print;exit}' <<<"$f" | sed 's/@.*//')" = "      - uses: actions/checkout" ] ||
@@ -177,7 +222,7 @@ echo "a.deb 12 bytes"
 S
 together() {
   rm -rf "${tmp:?}/files/release-files"; : > "$tmp/summary"
-  GITHUB_STEP_SUMMARY="$tmp/summary" ALLOW_MISSING=$1 as_github "$tmp/files" "$tmp/together.sh"
+  GITHUB_STEP_SUMMARY="$tmp/summary" ALLOW_MISSING=$1 PACKAGES=${2-success} as_github "$tmp/files" "$tmp/together.sh"
 }
 plain="--version 1.4-beta1 --image from-jobs/image --packages from-jobs/packages --sources from-jobs/sources --out release-files"
 for flags in '-e -o pipefail' '-e'; do
@@ -186,6 +231,12 @@ for flags in '-e -o pipefail' '-e'; do
     want=$plain; [ "$value" != true ] || want="$plain --allow-missing"
     [ "$(tr '\n' ' ' < "$tmp/files/asked")" = "$want " ] || fail "ALLOW_MISSING='$value' gives: $(cat "$tmp/files/asked")"
   done
+  # Packages that were not built are not asked for; a failed job's are.
+  for ended in skipped failure cancelled Skipped ''; do
+    together '' "$ended" || fail "putting the release together after packages '$ended': $(cat "$tmp/said")"
+    want=$plain; [ "$ended" != skipped ] || want="$plain --allow-missing"
+    [ "$(tr '\n' ' ' < "$tmp/files/asked")" = "$want " ] || fail "packages '$ended' gives: $(cat "$tmp/files/asked")"
+  done
   for line in "a.deb 12 bytes" "the sums" "the packages' section"; do
     grep -q -x -F "$line" "$tmp/summary" || fail "the run's summary lacks: $line"
   done
@@ -193,7 +244,7 @@ for flags in '-e -o pipefail' '-e'; do
   together true && fail "a refusal of release-files.sh is passed over"
   rm "$tmp/files/refuse"
 done
-ok "Put the release together: a package may be missing only for exactly true; the summary has the files, the sums and the notes; a refusal fails the job"
+ok "Put the release together: a package may be missing only for exactly true, or when the packages job was skipped; the summary has the files, the sums and the notes; a refusal fails the job"
 
 # The publishing step, with a gh that writes down what it is given.
 step_run release "Publish the release" > "$tmp/publish.sh"
@@ -319,7 +370,7 @@ for d in web/tests tci/tests station/tests; do
   job test | grep -q -x -E "        (  |run: )python -m pytest -q $d" || fail "the test job does not run $d"
 done
 job test | grep -q 'packaging/' && fail "the test job runs the packages' shell tests a second time"
-make -C "$here/.." -n test-sh | grep -q -F 'for t in packaging/*/*_test.sh; do bash $t || exit 1; done' || fail "make test-sh does not run the packages' shell tests"
+make -C "$here/.." -n test-sh | grep -q -F 'for t in packaging/appimage/*_test.sh packaging/deb/*_test.sh; do bash $t || exit 1; done' || fail "make test-sh does not run the packages' shell tests"
 ok "the test job runs the web, TCI server and station tests; the packages' shell tests run with make test-sh"
 
 # The deciding step itself, run as GitHub runs it (bash -e -o pipefail) in a

@@ -753,9 +753,11 @@ card by itself; in any other, type the address as above.
 A few things to know:
 
 - **TCI has no password and no encryption.** Anyone who can reach the card's
-  port can key your transmitter. The server takes clients from the card's
-  own networks only (Wi-Fi, its Access Point); it is not offered through
-  Tailscale.
+  port can key your transmitter. The server answers on every network the
+  card is on, Tailscale included, also while Tailscale is in force: it does
+  not move to Tailscale alone, as the pages and the qFT8 bridge do. It
+  refuses a client whose address is not on one of the card's own networks
+  (Wi-Fi, its Access Point), a private address or a Tailscale address.
 - **One program at a time.** A second program from another computer is
   refused while one is connected. The same computer connecting again takes
   over, as JTDX does when its settings are saved.
@@ -823,9 +825,9 @@ How the card runs it:
 - **The Sound page's levels stay** as you set them: TCIBridge does not
   change them.
 - **Its page and its TCI port answer on every network the card is on,
-  Tailscale included, with no password.** The card's own server takes
-  clients from the card's own networks only. Use TCIBridge on a network you
-  trust.
+  Tailscale included, with no password.** The card's own server refuses
+  clients from outside the card's own networks, private addresses and
+  Tailscale addresses. Use TCIBridge on a network you trust.
 - TCIBridge runs with the card's Hamlib, not the copy in its own download, so
   its page lists the same radios as the Radio tab.
 - The card installs the one TCIBridge build its own version names. A newer

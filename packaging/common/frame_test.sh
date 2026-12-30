@@ -26,6 +26,14 @@ ok 'each package'\''s build.sh and test.sh say "not yet", exit 0 and leave OUT e
 # What make test would run, read without running it.
 plan=$(make -C "$repo" -n test 2>&1) || fail "make -n test: $plan"
 grep -q 'pytest .*station/tests' <<<"$plan" || fail "make test does not run station/tests"
-grep -F 'packaging/*/*_test.sh' <<<"$plan" | grep -q 'exit 1' ||
-  fail "make test does not run every packaging/*/*_test.sh, stopping at a failure"
+# The Makefile names each folder of packaging/ that has tests, by a pattern.
+folders=0
+for d in "$repo"/packaging/*/; do
+  k=$(basename "$d")
+  ls "$d"*_test.sh >/dev/null 2>&1 || continue
+  folders=$((folders + 1))
+  grep -F "packaging/$k/*_test.sh" <<<"$plan" | grep -q 'exit 1' ||
+    fail "make test does not run every packaging/$k/*_test.sh, stopping at a failure"
+done
+[ "$folders" -ge 4 ] || fail "only $folders folders of packaging/ were found with tests"
 ok "make test runs the station's tests and every packaging/*/*_test.sh"

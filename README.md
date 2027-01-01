@@ -1288,6 +1288,7 @@ are in [`3DPrints/Zero2Go Omini (QMX+)/`](3DPrints/Zero2Go%20Omini%20%28QMX+%29/
 - The Digirig Zero hat (prototype Rev 0.1) with the TX-500MP on Radio B and
   qFT8 3.47 as the bridge (version 1.2, 2026-12-15)
 - An early release Digirig Zero hat, v0.2, with qFT8 3.50
+- qFT8 3.53 as the bridge on the card
 
 Other radios that qFT8 supports over USB or a regular Digirig should work
 the same way, since the card passes them through untouched. Reports of what works with your radio are
@@ -1295,6 +1296,17 @@ very welcome. Other 64-bit Raspberry Pi boards will probably work but have
 not been tried.
 
 ## Status
+
+**1.5-beta9.** A new build of [TCIBridge (beta)](#tcibridge-beta),
+1.0.6-link705.2. A program that asks for its audio in one channel (the TCI
+command `audio_stream_channels`) now gets it in one channel, and is asked for
+its transmit audio in the block size it named. RadioMail asks for this: with
+the build before, it connected to TCIBridge and then said that the radio is
+not sending audio. A program that does not ask for one channel gets what it
+got before. On a card that has TCIBridge installed the TCI tab offers
+**Update** (the card needs the internet for it). RadioMail with TCIBridge on a
+card and a radio is yet to be tried [to be confirmed on the bench]. The qFT8
+version the card was tested with is 3.53.
 
 **1.5-beta8.** A new mode to try, [Hamlib Streaming
 (Experimental)](#hamlib-streaming-experimental): a switch on the Main page that

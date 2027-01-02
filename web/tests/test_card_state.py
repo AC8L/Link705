@@ -929,11 +929,22 @@ def test_tci_mode_and_its_error(card):
     assert s["modes"]["tci"] == "failed"
     assert s["modes"]["tci_error"] == "tci-precheck: no radio is chosen for TCI: choose it on the Initialize page"
     assert s["modes"]["bridge"] == "inactive"
-    assert "journalctl -u link705-tci -n 5 -o cat --no-pager" in card.calls()
+    assert "journalctl -u link705-tci -n 50 -o cat --no-pager" in card.calls()
     card.run("--clear-failed")
     assert "systemctl reset-failed link705-tci" in card.calls()
     card.state("active.link705-tci", "active\n")
     assert card.run()["modes"]["tci"] == "active"
+
+
+def test_the_tci_reason_never_carries_the_address_of_tcibridges_page(card):
+    # TCIBridge prints it at every start; its page is for the card's own use.
+    page = "2027-01-01 22:13:34 [INFO] Web Config UI listening on http://0.0.0.0:58081\n"
+    card.state("active.link705-tci", "failed\n")
+    card.state("active.qft8-bridge", "failed\n")
+    card.state("journal", "one\ntwo\nthree\n" + page + "four\n" + page + "five\nsix\n" + page)
+    modes = card.run()["modes"]
+    assert modes["tci_error"] == "two\nthree\nfour\nfive\nsix"      # still five lines
+    assert "Web Config UI listening" in modes["bridge_error"]         # the TCI unit's only
 
 
 TCI_EMPTY = {"name": "", "cat_device": "", "cat_baud": None, "chosen": False, "place": "usb"}
@@ -3087,25 +3098,20 @@ def test_update_fallback_when_its_part_fails(card):
     assert s["update"]["installer_card"] is False and s["update"]["latest_age"] is None
 
 
-# TCIBridge (beta): the program the TCI tab installs, and the choice.
+# TCIBridge (beta): the program that comes with the card, and the choice.
 
-TB_EMPTY = {"installed": False, "version": "", "pinned": "", "chosen": False, "fetch": "",
-            "fetch_reason": "", "fetch_bytes": None, "fetch_total": None, "rig": "", "port": "",
-            "present": False}
-TB_V = "1.0.6-link705.1"
+TB_EMPTY = {"installed": False, "chosen": False, "rig": "", "port": ""}
+TB_PROGRAM = "usr/local/bin/tci-bridge"
 TB_DROPIN = "etc/systemd/system/link705-tci.service.d/tcibridge.conf"
 
 
-def tb_install(card, version=TB_V):
-    home = card.root / "opt/link705-tcibridge" / version
-    write(home / "tci-bridge", "x").chmod(0o755)
-    for f in ("rigctl", "rigctld"):                 # the card's own Hamlib
-        write(card.lib / "hamlib" / f, "x").chmod(0o755)
-    link = card.root / "opt/link705-tcibridge/current"
-    if link.is_symlink():
-        link.unlink()
-    link.symlink_to(version)
-    return home
+def tb_install(card):
+    """The program and the card's own Hamlib, each an executable file: the
+    three paths."""
+    files = [card.root / TB_PROGRAM] + [card.lib / "hamlib" / f for f in ("rigctl", "rigctld")]
+    for f in files:
+        write(f, "x").chmod(0o755)
+    return files
 
 
 def test_tcibridge_on_a_card_without_it(card):
@@ -3113,66 +3119,43 @@ def test_tcibridge_on_a_card_without_it(card):
 
 
 def test_tcibridge_saved_settings_are_nothing_of_it_on_the_card(card):
-    # "tcibridge remove" refuses a card that has only these: the page must not offer it.
     write(card.root / "etc/link705/tcibridge.json", json.dumps(TB_CONFIG))
     card.saved_radio()
     assert card.run()["tcibridge"] == TB_EMPTY
 
 
 def test_tcibridge_installed_needs_its_program_and_the_cards_hamlib(card):
-    home = tb_install(card)
-    t = card.run()["tcibridge"]
-    assert t["installed"] is True and t["version"] == TB_V and t["present"] is True and t["chosen"] is False
-    for f in ("rigctl", "rigctld"):
-        (card.lib / "hamlib" / f).chmod(0o644)
+    files = tb_install(card)
+    assert card.run()["tcibridge"] == dict(TB_EMPTY, installed=True)
+    for f in files:
+        f.chmod(0o644)
         assert card.run()["tcibridge"]["installed"] is False, f
-        (card.lib / "hamlib" / f).chmod(0o755)
-    (home / "tci-bridge").unlink()
-    t = card.run()["tcibridge"]
-    assert t["installed"] is False and t["present"] is True
+        f.unlink()
+        assert card.run()["tcibridge"]["installed"] is False, f
+        write(f, "x").chmod(0o755)
+    program = files[0]
+    program.unlink()
+    program.mkdir()                                 # a folder is not the program
+    assert card.run()["tcibridge"]["installed"] is False
 
 
-def test_tcibridge_version_is_the_name_current_points_at_when_it_is_a_version(card):
-    tb_install(card, "not-a-version")
-    t = card.run()["tcibridge"]
-    assert t["version"] == "" and t["installed"] is True
-    tb_install(card, "1.0.7-link705.12")
-    assert card.run()["tcibridge"]["version"] == "1.0.7-link705.12"
-
-
-def test_tcibridge_pinned_version(card):
-    write(card.root / "usr/local/share/link705/tcibridge.version", TB_V + "\n")
-    assert card.run()["tcibridge"]["pinned"] == TB_V
-    write(card.root / "usr/local/share/link705/tcibridge.version", "1.0.6\n")
-    assert card.run()["tcibridge"]["pinned"] == ""
+def test_tcibridge_nothing_of_an_older_releases_download_is_read(card):
+    home = card.root / "opt/link705-tcibridge/1.0.6-link705.1"
+    write(home / "tci-bridge", "x").chmod(0o755)
+    (home.parent / "current").symlink_to(home.name)
+    for f in ("rigctl", "rigctld"):
+        write(card.lib / "hamlib" / f, "x").chmod(0o755)
+    write(card.root / "usr/local/share/link705/tcibridge.version", "1.0.6-link705.1\n")
+    write(card.run_dir / "tcibridge-fetch.status", "downloading\n")
+    assert card.run()["tcibridge"] == TB_EMPTY
 
 
 def test_tcibridge_chosen_is_the_drop_in_as_a_plain_file(card):
     d = write(card.root / TB_DROPIN, "[Service]\n")
-    t = card.run()["tcibridge"]
-    assert t["chosen"] is True and t["present"] is True and t["installed"] is False
+    assert card.run()["tcibridge"] == dict(TB_EMPTY, chosen=True)
     d.unlink()
     d.symlink_to("/nonexistent")
-    t = card.run()["tcibridge"]
-    assert t["chosen"] is False and t["present"] is True
-
-
-def test_tcibridge_fetch_status_bytes_and_total(card):
-    card.state("active.link705-tcibridge-fetch.service", "activating")
-    write(card.run_dir / "tcibridge-fetch.status", "downloading\n")
-    write(card.run_dir / "tcibridge-fetch.size", "9000000\n")
-    write(card.root / ("var/lib/link705/staging-tcibridge/link705-tcibridge-%s-arm64.tar.gz" % TB_V), "x" * 1234)
-    t = card.run()["tcibridge"]
-    assert (t["fetch"], t["fetch_bytes"], t["fetch_total"]) == ("downloading", 1234, 9000000)
-    # The unit gone while the status still says downloading: cut short.
-    card.state("active.link705-tcibridge-fetch.service", "inactive")
-    t = card.run()["tcibridge"]
-    assert (t["fetch"], t["fetch_reason"]) == ("failed", "interrupted")
-    write(card.run_dir / "tcibridge-fetch.status", "failed: the download of x failed: is there internet?\n")
-    t = card.run()["tcibridge"]
-    assert (t["fetch"], t["fetch_reason"]) == ("failed", "the download of x failed: is there internet?")
-    write(card.run_dir / "tcibridge-fetch.status", "done\n")
-    assert card.run()["tcibridge"]["fetch"] == "done"
+    assert card.run()["tcibridge"] == TB_EMPTY
 
 
 TB_CONFIG = {"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "baud_rate": 9600,

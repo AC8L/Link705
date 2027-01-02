@@ -3,8 +3,8 @@
 # (no leading directory), with the MANIFEST; the MANIFEST has exactly the keys
 # version, commit, raspios, kernels, in that order; the file's path is printed;
 # a base-os file without both lines, a missing stage, a stage without
-# Varanny's programs (bin/xara, bin/varanny) or a bad name is refused (exit 2,
-# nothing written). Only what both GNU tar and BSD tar give is tested.
+# Varanny's programs (bin/xara, bin/varanny) or TCIBridge's (bin/tci-bridge),
+# or a bad name is refused (exit 2, nothing written). Only what both GNU tar and BSD tar give is tested.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/.."
@@ -16,13 +16,13 @@ ok() { echo "ok - $1"; }
 [ -f "$script" ] || fail "scripts/make-update-file.sh is missing"
 
 mkdir -p "$tmp/bin"
-for p in link705d benchprobe xara varanny; do printf '#!/bin/sh\n' > "$tmp/bin/$p"; done
+for p in link705d benchprobe xara varanny tci-bridge; do printf '#!/bin/sh\n' > "$tmp/bin/$p"; done
 bash "$repo/scripts/stage-card.sh" "$repo" "$tmp/stage" "$tmp/bin" 1.3.0+abc1234 || fail "setup: staging failed"
 # (Whatever stage-card.sh found beside $tmp/bin: stand-ins for Hamlib.)
 mkdir -p "$tmp/stage/hamlib"
 for f in rigctl rigctld models.txt; do echo "$f" > "$tmp/stage/hamlib/$f"; done
 mkdir -p "$tmp/stage/hamlib-stream"
-for f in rigctld COPYING COPYING.LIB; do echo "$f" > "$tmp/stage/hamlib-stream/$f"; done
+for f in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do echo "$f" > "$tmp/stage/hamlib-stream/$f"; done
 chmod 755 "$tmp/stage/scripts/install-card.sh" "$tmp/stage/bin/link705d"; chmod 600 "$tmp/stage/VERSION"
 printf '%s\n' raspios=2025-12-04 'kernels=6.12.47+rpt-rpi-2712 6.12.47+rpt-rpi-v8' > "$tmp/base-os"
 
@@ -35,7 +35,7 @@ file="$tmp/out/link705-1.3.0-abc1234-update.tar.gz"
 ok "writes OUT/NAME-update.tar.gz and prints its path"
 
 tar -tzf "$file" > "$tmp/list" || fail "the file is not a readable tar.gz"
-for f in MANIFEST VERSION scripts/install-card.sh bin/link705d hamlib-stream/rigctld hamlib-stream/COPYING hamlib-stream/COPYING.LIB; do
+for f in MANIFEST VERSION scripts/install-card.sh bin/link705d hamlib-stream/rigctld hamlib-stream/COPYING hamlib-stream/COPYING.LIB hamlib-stream/AVAHI-COPYRIGHT hamlib-stream/AVAHI-VERSION; do
   grep -x -e "$f" "$tmp/list" >/dev/null || fail "$f is not at the tar's top level: $(head -5 "$tmp/list")"
 done
 # app.py imports it: without it no page is served.
@@ -108,7 +108,7 @@ done
 # A release carries Varanny's programs: a stage without either one
 # is refused before MANIFEST or the file is written,
 # naming the file.
-for prog in xara varanny; do
+for prog in xara varanny tci-bridge; do
   rm -rf "$tmp/out2" "$tmp/stage2"; cp -a "$tmp/stage" "$tmp/stage2"; rm -f "$tmp/stage2/MANIFEST" "$tmp/stage2/bin/$prog"
   bash "$script" --stage "$tmp/stage2" --base-os "$tmp/base-os" --commit 0123456789ab --out "$tmp/out2" --name link705-1.3.0 >"$tmp/stdout" 2>"$tmp/err"
   rc=$?
@@ -117,7 +117,7 @@ for prog in xara varanny; do
   [ ! -e "$tmp/out2" ] || fail "no bin/$prog: something was written to OUT"
   [ ! -e "$tmp/stage2/MANIFEST" ] || fail "no bin/$prog: MANIFEST was written"
 done
-ok "a stage without bin/xara or bin/varanny exits 2, naming the file, and writes nothing"
+ok "a stage without bin/xara, bin/varanny or bin/tci-bridge exits 2, naming the file, and writes nothing"
 # Nor without Sardar's Hamlib: the cards that update from it would have none.
 for prog in rigctl rigctld models.txt; do
   rm -rf "$tmp/out2" "$tmp/stage2"; cp -a "$tmp/stage" "$tmp/stage2"; rm -f "$tmp/stage2/MANIFEST" "$tmp/stage2/hamlib/$prog"
@@ -129,8 +129,8 @@ for prog in rigctl rigctld models.txt; do
   [ ! -e "$tmp/stage2/MANIFEST" ] || fail "no hamlib/$prog: MANIFEST was written"
 done
 ok "a stage without hamlib/rigctl, hamlib/rigctld or hamlib/models.txt exits 2, naming the file, and writes nothing"
-# Nor without any file of the second Hamlib: the card takes all three or none.
-for f in rigctld COPYING COPYING.LIB; do
+# Nor without any file of the second Hamlib: the card takes all five or none.
+for f in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do
   rm -rf "$tmp/out2" "$tmp/stage2"; cp -a "$tmp/stage" "$tmp/stage2"; rm -f "$tmp/stage2/MANIFEST" "$tmp/stage2/hamlib-stream/$f"
   bash "$script" --stage "$tmp/stage2" --base-os "$tmp/base-os" --commit 0123456789ab --out "$tmp/out2" --name link705-1.3.0 >"$tmp/stdout" 2>"$tmp/err"
   rc=$?
@@ -139,7 +139,7 @@ for f in rigctld COPYING COPYING.LIB; do
   [ ! -e "$tmp/out2" ] || fail "no hamlib-stream/$f: something was written to OUT"
   [ ! -e "$tmp/stage2/MANIFEST" ] || fail "no hamlib-stream/$f: MANIFEST was written"
 done
-ok "a stage without hamlib-stream/rigctld, COPYING or COPYING.LIB exits 2, naming the file, and writes nothing"
+ok "a stage without hamlib-stream/rigctld, COPYING, COPYING.LIB, AVAHI-COPYRIGHT or AVAHI-VERSION exits 2, naming the file, and writes nothing"
 
 bash "$script" --stage "$tmp/stage" >"$tmp/stdout" 2>"$tmp/err"; [ $? -eq 2 ] || fail "missing options: not exit 2"
 grep -q '^usage:' "$tmp/err" || fail "no usage on stderr"

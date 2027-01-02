@@ -20,9 +20,7 @@
 #
 # Both stop the TCI server, Varanny or Hamlib Streaming, whichever runs, before
 # anything is opened or written: the stop returns the radio to receive by the
-# settings it was served with. Both start it again on every way out, and after
-# Hamlib Streaming's start write its announcement on the network again
-# (hamlib-announce on), which names the radio; a failure there is said only.
+# settings it was served with. Both start it again on every way out.
 #
 # Exit 0 done, 1 failed, 2 refused or wrong use (nothing stopped, opened or
 # written), 3 no radio recognised.
@@ -93,10 +91,6 @@ cleanup() {
   for u in $to_start; do
     systemctl reset-failed "$u" >/dev/null 2>&1
     systemctl start "$u" || { say "$u could not be started"; rc=1; }
-    # The card is closed: hamlib-announce opens it itself when the file
-    # changes. Its word on standard output is not this program's to print.
-    [ "$u" != link705-hamlib ] || "$LINK705_LIB/hamlib-announce" on >/dev/null ||
-      say "Hamlib Streaming's announcement on the network could not be written again; switch Hamlib Streaming off and on to try again"
   done
   exit "$rc"
 }

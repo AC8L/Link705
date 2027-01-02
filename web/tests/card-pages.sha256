@@ -4,7 +4,6 @@
 03c37682892297628bbe78826a8146ab727bec11eb8b02c110367ad2351f986a  as-it-is GET /radio
 03c37682892297628bbe78826a8146ab727bec11eb8b02c110367ad2351f986a  hat-sound GET /radio
 048344ca33640c506eb71316abdfd57bd1dc3b15ce6c19a5bff9ac40a16ea9e5  tci-on GET /
-0629b704f4a425edc34ae93130a953d1f8c74f986a293e0e2afaa725a2a30df1  tcibridge-chosen GET /
 065d39abe999b52873cdda92c722958d2569a30960c62cf772945acb4ca6fdac  ssh-offered POST / 405
 070bebef975401a439b1070ec21c100112169b8800c9914bd1a9736e6ab69847  bridge-on GET /initialize
 0a89437f1bc20dc36b122e295d94d91a2bf65a9f2fee67f8a0a125c57d833d27  tci-on GET /initialize
@@ -141,6 +140,7 @@
 307e6c219110b787ae252df2ab0523a88d2e1b61ded8243ca5eb5bd46ea3efe7  extras-on GET /tailscale/connect
 307e6c219110b787ae252df2ab0523a88d2e1b61ded8243ca5eb5bd46ea3efe7  extras-on GET /tailscale/install
 30b1b8319b83ba68b1887d2a81941b18b75a542a6c9b7bb3a73ef45c1e10e214  emulator-ready GET /update
+31052b8515883ca42e084c5d5364a414ac4dcca4a1d0d21851cd1fb4c990a761  tci-on GET /tci
 329bffba00771f92d57f1e5d540aa55be9e7413fdfc6ed8c2124c025959a0fa8  bridge-on GET /update
 37a91c21936e2883cb566b604d80bda20d545f1a70d5b45686f71f019b053ae0  emulator-ready GET /radio
 37e1c475a07f36c90b481670c7341ba7323d1e890e1c079096e0793f06281f2a  emulator-ready GET /qft8
@@ -293,7 +293,6 @@
 7fe8dabc5685f945e73de532aadcca04bc5b1aa90824a8b88b59b681524db97d  varanny-waiting GET /wifi/forget
 7fe8dabc5685f945e73de532aadcca04bc5b1aa90824a8b88b59b681524db97d  varanny-waiting GET /wifi/save
 7fe8dabc5685f945e73de532aadcca04bc5b1aa90824a8b88b59b681524db97d  varanny-waiting GET /wifi/scan
-81ac60238d3fa47fc7ac134aae08442f8fa7814e0ba583bab15b70452a4917ba  tcibridge-chosen GET /tci
 81ac91ee324f9339b39546a192b934e6bc0788e66a226e9f09fd44929ddae786  extras-on GET /varanny
 889aa2d50d66f2a6d4384ab741626dca18126cd7d491de37cb485da26df70bac  emulator-ready GET /
 88b58be17e0616cec5ad4f7d4aac45950152ca4d0c018ebd5bcbee27d42bab17  emulator-ready GET /initialize
@@ -327,7 +326,9 @@
 98377b07ceb1e805ed922e3137a0c816bea0c917ea67194e99d7b78a4dfdda78  varanny-waiting POST /mode foreign-host
 991e9cf70f5ca05a4cde2e554402a215973689532d286d3fe3bea07709354ec6  hamlib-on GET /sound
 99e6d84323e093441bef98812b4da7cf57764929bcd17001ef497d1f8eb256a5  extras-on GET /radio
+9dbfc0b54eb715c98b5b299e4e43888f76de3d6dfc343314546080771a9002c6  tcibridge-chosen GET /
 9e57d1ae98c5781a662dadcb17e5af03bb8e1950c376643729c8c14fa824f115  ssh-offered GET /ssh
+9eb0963659f6f0286d42befd0f8326ff7cae2c8c569667b1c6e692310dbefbe8  tcibridge-chosen GET /tci
 a0e04d5db45dfbfe54f1563d95cd36579ac5984180dc9a753640bbf2e6571e52  ssh-offered GET /wifi
 a2196904c6d22777a1448f8993abd1ff9d031e2b12475e7dc68bf714e8c18117  varanny-on GET /varanny
 a416dc16fd812111590b324fd586f4a76b67953c299e33a48a61394a7967dd03  emulator-ready GET /tci
@@ -551,41 +552,17 @@ c62329c7f267a3c09fd73534ad79c7baeec335da46a3cc725e23ec1fec6e11ad  tci-on GET /qf
 c62329c7f267a3c09fd73534ad79c7baeec335da46a3cc725e23ec1fec6e11ad  tcibridge-chosen GET /qft8
 cb793286a9b8f4d4367745d2242903507fff4875b0d09173f4232abbf4396954  tci-failed POST /mode 413
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  as-it-is GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  as-it-is GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  as-it-is GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  bridge-on GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  bridge-on GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  bridge-on GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  emulator-ready GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  emulator-ready GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  emulator-ready GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  extras-on GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  extras-on GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  extras-on GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  hamlib-on GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  hamlib-on GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  hamlib-on GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  hat-sound GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  hat-sound GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  hat-sound GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  ssh-offered GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  ssh-offered GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  ssh-offered GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  tci-failed GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  tci-failed GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  tci-failed GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  tci-on GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  tci-on GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  tci-on GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  tcibridge-chosen GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  tcibridge-chosen GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  tcibridge-chosen GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  varanny-on GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  varanny-on GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  varanny-on GET /tci/tcibridge/remove
 cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  varanny-waiting GET /tci/server
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  varanny-waiting GET /tci/tcibridge/install
-cbfbad890b2927c375c93c64028bcfcd0d8dc3e4d429b238d13840fa4c8b3bf6  varanny-waiting GET /tci/tcibridge/remove
 cfd4a2e3532535ee3c57632558d831f001823dd6ec5f09d6f4844afdb1ce8784  bridge-on GET /wifi
 cfff53e9bd5cce6c872d6d47056fc0d4739afb5d4918d1bb02afcddfaec88f8f  ssh-offered POST /mode 413
 d219853abbcaf1d7d6a8036622e8dac4abd7d707d573133328d1ba8ec8859564  hamlib-on GET /
@@ -596,7 +573,6 @@ d7fd3f86a8c726a5d2f28d0e37b807d8b3e5fdeecd93ee753e552f8c8f0a4bd6  tci-on GET /so
 d7fd3f86a8c726a5d2f28d0e37b807d8b3e5fdeecd93ee753e552f8c8f0a4bd6  tcibridge-chosen GET /sound
 dda1caaeece5b9345ea731356ead3dafefb41cba71c6b0b30c5419e08a28dc9d  emulator-ready GET /varanny
 de21eed6042288f2103d6b536ff1e1d7cf8616e9d7917e3ab3db73b1720f1f6d  extras-on GET /tailscale
-df9f67dc656c886f820392e32e1f685d9128aca5c4e09ab189799936893d277d  tci-on GET /tci
 e0d25d111e399f4872c916c68fb5aef99e32d391e2e24de4dc230f65d170aec3  hamlib-on POST /mode 413
 e16669df27930269bc9a3e18e6ebc82ac7cc78481da3ba0963048d39dd3807b1  tci-on POST /mode 413
 e16669df27930269bc9a3e18e6ebc82ac7cc78481da3ba0963048d39dd3807b1  tcibridge-chosen POST /mode 413
@@ -611,11 +587,11 @@ e6291bbb94b2d5085b631a1a4b9623500e463e6ef983087e01ddbb0c90560299  bridge-on GET 
 e6291bbb94b2d5085b631a1a4b9623500e463e6ef983087e01ddbb0c90560299  bridge-on POST /nowhere 404
 e7d67aac010382ecea5a0064f03717c9b1d6f4df0b4c5e0d8bcd291a691d2b25  ssh-offered GET /update
 ea50a55391c732f7f8ace6b575d81a3a49d7da10cc3913497ec97f4a01d341cb  extras-on GET /qft8
-ed2ddf418c97c40d2f97de85e1189e9f0d20d29ad318216c5215358164956496  tci-failed GET /tci
 eff819d663404b0e8061a1c937547d5ec0e7aa06bca5980f46aa79562c2b40c2  hamlib-on GET /tci
 f3e7c0f7cf2f708a0abba9ffefa8d1a773bd8c50a084a1869ec5eb2b8774ac94  varanny-on GET /hamlib
 f3e7c0f7cf2f708a0abba9ffefa8d1a773bd8c50a084a1869ec5eb2b8774ac94  varanny-waiting GET /hamlib
 f61417ce878d06f1403e4dec0a8b3139f2140d9c55b2d29787975ffb5e5d6655  tci-failed GET /wifi
+f7b3103dda57c8023f9508fcaebeaac9814b098ca5bf52bbcaff765e1da85db9  tci-failed GET /tci
 f7e8585cc4574ae9180c95007aee2602bdf6ab62f0a18936152160eb120f9ef5  ssh-offered GET /varanny
 f8822675afcd8cb1c7731b0e34473ae637618415faff66d1e363edab7c5058a9  as-it-is GET /initialize/find
 f8822675afcd8cb1c7731b0e34473ae637618415faff66d1e363edab7c5058a9  as-it-is GET /initialize/save

@@ -31,7 +31,7 @@
     <th>Sound</th>
   </tr>
   <tr valign="top">
-    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page of a card on 1.5-beta8: the TCI Server switched on with TCIBridge (beta) chosen, the qFT8 Bridge, Varanny, Hamlib Streaming (Experimental), Tailscale, the Time server and Updates switched off, GPS switched on and waiting for a fix; below them the address (covered), password and bridge name to enter in qFT8, the fields for a password and a bridge name of your own, and the reboot, shut down and factory reset buttons"></a></td>
+    <td align="center"><a href="docs/screenshots/Main-Provisioned.png"><img src="docs/screenshots/Main-Provisioned.png" width="190" alt="The Main page of a card on 1.5-beta10: the TCI Server switched on with TCIBridge (beta) chosen, the qFT8 Bridge, Varanny, Hamlib Streaming (Experimental), Tailscale, GPS, the Time server and Updates switched off; below them the address (covered), password and bridge name to enter in qFT8, the fields for a password and a bridge name of your own, and the reboot, shut down and factory reset buttons"></a></td>
     <td align="center"><a href="docs/screenshots/Wi-Fi.png"><img src="docs/screenshots/Wi-Fi.png" width="190" alt="The Wi-Fi page of a card that is a Wi-Fi Client: the switch between Access Point and Wi-Fi Client, the networks found nearby with the fields for a network's name and password, and the saved networks"></a></td>
     <td align="center"><a href="docs/screenshots/Sound.png"><img src="docs/screenshots/Sound.png" width="190" alt="The Sound page of a card with the Digirig Zero hat: what the levels mean, the hat's box with Radio A and Radio B each at the TX-500MP's 75 % to the radio and 13 % from it, and qFT8's own transmit level"></a></td>
   </tr>
@@ -42,7 +42,7 @@
   </tr>
   <tr valign="top">
     <td align="center"><a href="docs/screenshots/Radio.png"><img src="docs/screenshots/Radio.png" width="190" alt="The Radio page of a card on 1.5-beta6, headed Radio Configuration: the line Rig Status: Connected (Lab599 TX-500MP), the field to filter the radio models, the transceiver model from Hamlib's list, the serial / CAT port (the Digirig Zero hat's Radio B), the CAT baud rate, the PTT method and the USB audio interface, the button Save &amp; Apply Settings, and below it the Detect button"></a></td>
-    <td align="center"><a href="docs/screenshots/TCI.png"><img src="docs/screenshots/TCI.png" width="190" alt="The TCI page of a card on 1.5-beta6 with TCIBridge chosen: the choice between the card's own server and TCIBridge (beta), the installed TCIBridge version with Remove, and what is served: TCIBridge, a TX-500MP on the Digirig Zero hat's Radio B, the link to TCIBridge's own page, the address to enter in the program, and the note that the radio is set on the Radio tab or on TCIBridge's own page"></a></td>
+    <td align="center"><a href="docs/screenshots/TCI.png"><img src="docs/screenshots/TCI.png" width="190" alt="The TCI page of a card on 1.5-beta10 with TCIBridge chosen: the choice between the card's own server and TCIBridge (beta), and what is served: TCIBridge, a TX-500MP on the Digirig Zero hat's Radio B, and the address to enter in the program"></a></td>
     <td align="center"><a href="docs/screenshots/Varanny.png"><img src="docs/screenshots/Varanny.png" width="190" alt="The Varanny page: the radio served, the modem's name and ports for RadioMail, the addresses of Varanny, rig control and XARA's page, the callsign, the radios detected on the hat's two ports, and the Detect again button"></a></td>
   </tr>
   <tr>
@@ -166,13 +166,13 @@ repository (`deploy/licenses/`):
 The second TCI server the card can run (a beta, chosen on the TCI tab) is
 **TCIBridge** by Chris Olson, AC9KH (BSD 3-Clause): a TCI server over Hamlib.
 The card runs a build of his 1.0.6 with a few lines added for the card,
-together with a Hamlib that has the TX-500MP; the source of both is named in
-the download's `SOURCES` file and kept at
-[AC8L/TCIBridge](https://github.com/AC8L/TCIBridge), branch `link705`. Thank
-you, Chris.
+together with the card's Hamlib, which has the TX-500MP. Thank you, Chris.
 
-> **TCIBridge is not part of this repository or of the Link705 image.** The
-> card downloads it only when you press **Install** on its TCI tab.
+> **TCIBridge comes with the card's software since 1.5-beta10.** It is Chris's
+> work, under the BSD 3-Clause licence. The card's build compiles it from
+> [AC8L/TCIBridge](https://github.com/AC8L/TCIBridge), branch `link705`, at the
+> commit named in `deploy/tcibridge.source`; its source is not in this
+> repository.
 
 ### Inspired by DigiPi
 
@@ -252,13 +252,13 @@ No card? Link705 also runs as a program [on a Linux computer](#on-a-linux-comput
    network and the read-only file system. It is safe to run again: the same
    one line **updates** a Link705 card and keeps its settings; a card that
    is already read-only is writable for the run and read-only again after.
-   Hamlib, XARA, Varanny and a second Hamlib (for Hamlib Streaming) are built
-   on the Pi too, each from a source fixed in this repository: no published program of them is downloaded. For that
+   Hamlib, XARA, Varanny, TCIBridge and a second Hamlib (for Hamlib Streaming)
+   are built on the Pi too, each from a source fixed in this repository: no published program of them is downloaded. For that
    the installer adds Debian's compilers (C and Rust) and build tools, about
-   850 MB, which stay installed. On a Pi with little memory, such as the Pi
+   920 MB, which stay installed. On a Pi with little memory, such as the Pi
    Zero 2 W, it uses a swap file of 1 GB while it builds. After the builds it
    overwrites that file with zeros and removes it, which takes some time too.
-   The first run needs 3.7 GB free on such a card; with less, the installer
+   The first run needs 3.8 GB free on such a card; with less, the installer
    says so and stops before it installs Go and the compilers. The first run
    is long on a Pi Zero 2 W, and for much of it nothing is printed. Let it
    work: a second run started meanwhile is refused. What was built is kept on
@@ -289,7 +289,8 @@ The image lands in `dist/` as `link705-<version>.img.xz`;
 flash it as in [A](#a-flash-the-ready-image). The build downloads the stock
 **Raspberry Pi OS Lite (64-bit)** image from raspberrypi.com, checks it against
 the SHA-256 pinned in [`image/base-image.conf`](image/base-image.conf),
-builds the Go programs, both Hamlibs, XARA and Varanny from source, and runs the
+builds the Go programs, both Hamlibs, XARA, Varanny and TCIBridge from source,
+and runs the
 card's own installer,
 [`scripts/install-card.sh`](scripts/install-card.sh), inside the image.
 On an arm64 machine (Apple Silicon Mac, Raspberry Pi 4/5) it takes a few
@@ -304,7 +305,7 @@ Options pass through to the builder, for example a different Wi-Fi country
 
 On a Linux machine you can also run the builder directly: `make build`, then
 `sudo image/build-image.sh`. `make build` needs Go and Docker: both Hamlibs,
-XARA and Varanny are built in containers. The builder's options are described at
+XARA, Varanny and TCIBridge are built in containers. The builder's options are described at
 the top of [`image/build-image.sh`](image/build-image.sh).
 
 ### First use
@@ -360,8 +361,8 @@ press **Save & Apply Settings**.
 - A card set up with the one-line installer updates with the installer:
   `curl -fsSL https://raw.githubusercontent.com/AC8L/Link705/main/install.sh | sudo bash`
   It builds from source again only what has changed since its last run on the
-  card, both Hamlibs, XARA and Varanny included. The first run that builds them
-  is long on a Pi Zero 2 W and needs 3.7 GB free on the card.
+  card, both Hamlibs, XARA, Varanny and TCIBridge included. The first run that
+  builds them is long on a Pi Zero 2 W and needs 3.8 GB free on the card.
 
 ### Remote operation with Tailscale
 
@@ -799,29 +800,17 @@ second TCI server beside the card's own:
 is a beta: on the bench it has served a TX-500MP on the Digirig Zero hat.
 
 1. Switch **TCI Server** on (Main page) and open the **TCI** tab.
-2. Press **Install** in the first box. The card downloads TCIBridge (about
-   3 MB, from `github.com/AC8L/TCIBridge`, so it needs the internet for
-   this) and checks it against a checksum it carries. TCIBridge is not part
-   of the image.
-3. Choose **TCIBridge (beta)** and press **Save**. TCI restarts with it.
-4. TCIBridge serves the radio saved on the card. Set it on the **Radio** tab,
-   or on TCIBridge's own page, `http://<card name>.local:58080` (the TCI tab
-   has the link). On the Digirig Zero hat its page lists the ports as
-   `Digirig_Zero-Radio_A` and `Digirig_Zero-Radio_B`. The TX-500MP is in the
-   list as `Lab599 TX-500MP`.
-5. In your program the TCI server is the same as before:
+2. Choose **TCIBridge (beta)** and press **Save**. TCI restarts with it.
+3. TCIBridge serves the radio saved on the card. Set it on the **Radio** tab.
+   The TX-500MP is in the list as `Lab599 TX-500MP`.
+4. In your program the TCI server is the same as before:
    `<card name>.local:40001`.
 
-The Radio tab and TCIBridge's page show the same radio, and a save on either
-is the card's saved radio. With no radio saved,
-TCIBridge starts with settings that name none, and the card does not take
-those for a radio. His page can also save what the Radio tab cannot,
-such as no port or a sound device left on "Auto-detect". TCIBridge keeps
-serving that; the card's own server and Varanny wait, and while one of them is
-on, the Radio tab says what is missing (not while TCIBridge is the one on).
-**Link705** and **Save** in the first box go back to the card's own server;
-**Remove** deletes TCIBridge from the card, and the saved radio stays. A
-factory reset removes both.
+With no radio saved, TCIBridge starts with settings that name none, and the
+card does not take those for a radio.
+**Link705** and **Save** in the first box go back to the card's own server,
+and the saved radio stays. A factory reset goes back to the card's own server
+and removes the saved radio.
 
 How the card runs it:
 
@@ -829,21 +818,24 @@ How the card runs it:
   after 3 minutes of transmitting, when the program that keyed it goes away,
   and whenever the server stops.
 - **For the TX-500 and TX-500MP** only frequency, mode and transmit are
-  passed to the radio, and it is always keyed over CAT, whatever PTT method
-  the page shows.
+  passed to the radio, and for the TX-500MP its receive filter, read and
+  chosen by number (TCI's `rx_filter_band`, in DIG and USB). The radio is
+  always keyed over CAT, whatever PTT method the Radio tab shows. The
+  TX-500MP is put in DIG each time TCIBridge starts, the mode TCIBridge names
+  until a program sets another.
 - **RTS and DTR are held off** on the radio's port, but for the one line
   chosen as PTT (other radios only).
 - **Radio A and Radio B** each get their own side of the hat's sound card.
 - **The Sound page's levels stay** as you set them: TCIBridge does not
   change them.
-- **Its page and its TCI port answer on every network the card is on,
-  Tailscale included, with no password.** The card's own server refuses
+- **Its TCI port answers on every network the card is on, Tailscale included,
+  with no password.** A page TCIBridge keeps for the card's own use answers
+  the card itself only.
+  The card's own server refuses
   clients from outside the card's own networks, private addresses and
   Tailscale addresses. Use TCIBridge on a network you trust.
-- TCIBridge runs with the card's Hamlib, not the copy in its own download, so
-  its page lists the same radios as the Radio tab.
-- The card installs the one TCIBridge build its own version names. A newer
-  build comes with a card update: the tab then offers **Update**.
+- TCIBridge runs with the card's Hamlib.
+- A newer build of TCIBridge comes with a card update.
 
 ## Winlink with RadioMail: Varanny and XARA
 
@@ -961,7 +953,10 @@ on the branch
 [`link705-stream`](https://github.com/AC8L/Hamlib/tree/link705-stream) of
 AC8L/Hamlib; they are not part of Hamlib. With this mode on, the card runs
 `rigctld` built from that branch, for the radio saved on the
-[Radio tab](#the-radio-for-tci-and-varanny). A program then has the radio's CAT and audio through one connection to the card:
+[Radio tab](#the-radio-for-tci-and-varanny). The commit it is built from, named
+in [`deploy/hamlib-stream.source`](deploy/hamlib-stream.source), holds Hamlib
+pull requests [2484](https://github.com/Hamlib/Hamlib/pull/2484) (the sound card
+source) and [2475](https://github.com/Hamlib/Hamlib/pull/2475) (`--announce`). A program then has the radio's CAT and audio through one connection to the card:
 control over TCP, the audio over UDP. It is for trying Hamlib's streaming with
 the card's radios before Hamlib 5.0 is released. **Receive has been tried on a
 TX-500MP; transmitting through it has not been tried on a radio yet.**
@@ -1007,10 +1002,12 @@ computer the program's default of 24000 is refused. A server that
 starts cleanly is no proof that it has audio, so look for the two streams in
 the list.
 
-**Finding the card.** While the mode is on and a radio is saved, the card
-announces the server on the network (Bonjour, service type `_rigctld._tcp`, as
-"<radio's name> (<card name>)", with the Hamlib version, the radio's model
-number and its name). `_rigctld._tcp` is not a name of Hamlib's own yet: it
+**Finding the card.** While `rigctld` runs, it announces itself on the network
+(Bonjour, its own `--announce`): service type `_rigctld._tcp`, as
+"<radio's name> (<card name>)", with the TXT records `txtvers`, `protocol`,
+`model` and `rig`, `streams` with a sound card, and `auth=password` with a
+password.
+`_rigctld._tcp` is not a name of Hamlib's own yet: it
 follows an open proposal
 ([Hamlib issue 2474](https://github.com/Hamlib/Hamlib/issues/2474)) and may
 change.
@@ -1022,8 +1019,8 @@ the same, but it asks for a password and this server has none. When the mode
 starts, after a boot for example, and the card cannot tell yet whether
 Tailscale is in force, the server listens on every address until it can. When
 the address changes, the server restarts, and connected programs are cut off.
-The announcement on the local network stays while the server listens on the
-Tailscale address, but leads nowhere there. The UDP ports of the streams are
+A server that listens on the Tailscale address only is not announced on the
+local network. The UDP ports of the streams are
 open on every address in any case.
 
 **The limits.**
@@ -1297,6 +1294,34 @@ not been tried.
 
 ## Status
 
+**1.5-beta10.** [TCIBridge (beta)](#tcibridge-beta) now comes with the card's
+software: the TCI tab chooses between the two TCI servers, with nothing to
+install and no download. A card that had TCIBridge installed keeps its choice;
+the downloaded copy is removed.
+While TCI is on, with either server, `http://<card name>.local:58080` now opens
+the card's [Radio tab](#the-radio-for-tci-and-varanny). TCIBridge's own page
+is kept for the card's own use and answers the card itself only.
+For the TX-500MP, TCIBridge now answers TCI's `rx_filter_band` in DIG and USB,
+as the card's own server does: a program can read the radio's receive filter
+and ask for one, and is told the filter the radio then uses. Tried on a
+TX-500MP with a test program and with RadioMail. TCIBridge also puts the
+TX-500MP in DIG when it starts: before, a program that found DIG already named
+sent no mode, and the radio transmitted in the mode it had been left in, at a
+fraction of its power in USB [to be confirmed on the bench].
+[Hamlib Streaming (Experimental)](#hamlib-streaming-experimental) is built from
+the updated streaming code (Hamlib pull requests 2484 and 2475), and `rigctld`
+now announces itself on the network. Receive has been tried on a TX-500MP with
+this build, transmitting has not.
+The card's own TCI server now answers a program that ends a
+transmission (TCI's `trx:0,false`) when the radio is back in receive: after the
+transmit audio it still held has played out and the radio has been unkeyed, a
+few tenths of a second later. Before, it answered at once, while the radio
+still transmitted; RadioMail, which starts listening on that answer, then
+logged "the radio is still keyed". The answer waits 0.7 s at most, because JTDX
+gives it 1 s. With JTDX and RadioMail on a card and a radio this is yet to be
+tried [to be confirmed on the bench]. TCIBridge (beta) answers at once, as
+before.
+
 **1.5-beta9.** A new build of [TCIBridge (beta)](#tcibridge-beta),
 1.0.6-link705.2. A program that asks for its audio in one channel (the TCI
 command `audio_stream_channels`) now gets it in one channel, and is asked for
@@ -1403,8 +1428,8 @@ until it works.
 
 Not yet tried on a real card: `install.sh`'s build of Link705's programs,
 Hamlib, XARA and Varanny on the Pi (tested only in an arm64 container, the
-last three with a Pi Zero 2 W's memory). Nor has the build of the second
-Hamlib, of Hamlib Streaming. Reports are welcome.
+last three with a Pi Zero 2 W's memory). Nor have the builds of TCIBridge and
+of the second Hamlib, of Hamlib Streaming. Reports are welcome.
 
 ## How the image is built
 
@@ -1421,8 +1446,8 @@ A change that is documentation only (`README.md`, `LICENSE`, `docs/`,
 makes no release: no card would get anything new.
 
 For development: `make test` runs the shell, web and Go tests, `make build`
-cross-compiles the Go programs and builds both Hamlibs, XARA and Varanny in
-containers (it needs Docker), and `make card-install PI=<user>@<host>`
+cross-compiles the Go programs and builds both Hamlibs, XARA, Varanny and
+TCIBridge in containers (it needs Docker), and `make card-install PI=<user>@<host>`
 installs the working tree on a card over SSH. See
 [`docs/development.md`](docs/development.md) and
 [`docs/pi-setup.md`](docs/pi-setup.md).
@@ -1432,13 +1457,13 @@ installs the working tree on a card over SSH. See
 | Path | Contents |
 |---|---|
 | `web/` | The card's web pages: a small Flask app, plain files that are easy to change, with their tests |
-| `deploy/` | systemd units, the helpers behind the pages, radio model files, settings examples, and the pins of the programs built from source (`hamlib.source`, `hamlib-stream.source`, `varanny.source`) |
+| `deploy/` | systemd units, the helpers behind the pages, radio model files, settings examples, and the pins of the programs built from source (`hamlib.source`, `hamlib-stream.source`, `varanny.source`, `tcibridge.source`) |
 | `tci/` | The TCI server and Varanny's rig control: plain Python (the standard library only), with their tests |
 | `station/` | The program that serves the pages and runs the services on a computer without the card's system |
 | `packaging/` | The deb and the AppImage: build scripts, pinned sources, tests |
 | `third_party/xara/` | The source archives of XARA, the modem Varanny starts, with their sums |
 | `install.sh` | The one-line installer for a running Raspberry Pi OS card |
-| `scripts/` | The card installer, the qFT8 installer, the builds of both Hamlibs, XARA and Varanny, and the shell tests |
+| `scripts/` | The card installer, the qFT8 installer, the builds of both Hamlibs, XARA, Varanny and TCIBridge, and the shell tests |
 | `image/` | The image builder (`docker-build.sh`, `build-image.sh`), the pinned stock image, and the card's first-boot step |
 | `cmd/`, `internal/` | Go programs: `link705d` (IC-705 emulator, in progress), `benchprobe` (bench tool), `capdump` (Icom LAN capture decoder) |
 | `docs/` | Setting up and using the card, and development notes |
@@ -1469,12 +1494,15 @@ Hamlib Streaming (Experimental) they bundle a second **Hamlib** `rigctld`,
 under the same licences, built from the branch
 [`link705-stream`](https://github.com/AC8L/Hamlib/tree/link705-stream) of
 AC8L/Hamlib; this one is not unmodified: this project added a sound card
-stream source and a guard in `rigctld`. The
-image also has the Linux **ES8328 driver** (`GPLv2`, with Digirig's patch) and
+stream source, a guard in `rigctld` and its announcement on the network
+(`--announce`). Avahi's client library (`LGPL-2.1-or-later`) is linked into it.
+They also bundle **TCIBridge**
+(`BSD 3-Clause`, by Chris Olson, AC9KH), built from the branch
+[`link705`](https://github.com/AC8L/TCIBridge/tree/link705) of AC8L/TCIBridge.
+The image also has the Linux **ES8328 driver** (`GPLv2`, with Digirig's patch) and
 Raspberry Pi OS with Debian's packages. **qFT8**
-(© Luis Quesada Torres, all rights reserved), **Tailscale**
-(`BSD 3-Clause`) and **TCIBridge** (`BSD 3-Clause`, with a Hamlib build of
-its own) are not included: the card downloads them when you ask for
+(© Luis Quesada Torres, all rights reserved) and **Tailscale**
+(`BSD 3-Clause`) are not included: the card downloads them when you ask for
 them. See [`THIRD-PARTY-LICENSES.txt`](deploy/licenses/THIRD-PARTY-LICENSES.txt)
 for license details and corresponding source code links.
 

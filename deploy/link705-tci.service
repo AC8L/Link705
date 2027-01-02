@@ -1,6 +1,8 @@
 [Unit]
 Description=TCI server: the card's saved radio, for JTDX, WSJT-X Improved, MSHV and other TCI programs
 Wants=network-online.target
+# Port 58080 opens the Radio tab while TCI is on (tci-page).
+Wants=link705-tci-page.service
 After=network-online.target
 # The TCI server, Varanny, Hamlib Streaming, the qFT8 bridge and the IC-705
 # emulator never hold the radio together: starting any one of them stops the

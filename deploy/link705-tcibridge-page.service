@@ -1,0 +1,17 @@
+[Unit]
+Description=Link-705: TCIBridge's own page (port 58081) answers the card itself only
+# The TCI unit requires this one while TCIBridge is the TCI server (the
+# drop-in link705-tci-tcibridge.conf): the rule is loaded before TCIBridge
+# listens, and when it cannot be loaded TCIBridge does not start. It is
+# stopped and started again with the TCI unit, and never enabled.
+PartOf=link705-tci.service
+Before=link705-tci.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# As root: the rule is the whole table of tcibridge-page.nft.
+ExecStart=/usr/sbin/nft -f /usr/local/share/link705/tcibridge-page.nft
+# A failure is ignored: a table left behind drops only what nothing listens
+# for.
+ExecStop=-/usr/sbin/nft delete table inet link705_tcibridge

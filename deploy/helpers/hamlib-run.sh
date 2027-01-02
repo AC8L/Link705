@@ -33,6 +33,14 @@
 #                written to bind in the run directory before rigctld starts (an
 #                empty file: every address); there is no such file while no
 #                rigctld runs.
+#                rigctld announces itself on the network (Bonjour) by the name
+#                "hamlib-announce name" prints, asked before every start:
+#                --announce=<name>. With no name (nothing printed, a failure,
+#                or no answer in 5 s) it is started without, and that is said.
+#                Before that rigctld itself is asked whether it has the option
+#                (its --help, 5 s at most): one of an earlier release does not,
+#                and would end at once. One that does not, or does not answer,
+#                is started without, no name is asked, and that is said.
 #                While serving, every TCI_WAIT_SECONDS it is checked that
 #                CAT_DEVICE still exists (it is never opened) and, with
 #                HAMLIB_BIND empty, tailscale-bind is asked again. When the
@@ -72,8 +80,9 @@
 # ALSA_CONFIG_PATH; else TCI_AUDIO_DEVICE without its ",DEV=0".
 #
 # LINK705_LIB (/usr/local/lib/link705, where tci-run, tci-lib.sh,
-# tailscale-bind, radio-config and hamlib-stream/ are), HAMLIB_RUN_DIR,
-# LINK705_SHARE (/usr/local/share/link705), LINK705_RADIO_FILE, TCI_RADIOS,
+# tailscale-bind, radio-config, hamlib-announce and hamlib-stream/ are),
+# HAMLIB_RUN_DIR, LINK705_SHARE (/usr/local/share/link705),
+# LINK705_RADIO_FILE, TCI_RADIOS,
 # TCI_PYTHON, TCI_PYDIR, TCI_WAIT_SECONDS, HAMLIB_STOP_SECONDS,
 # HAMLIB_ASK_TIMEOUT, HAMLIB_LISTEN_SECONDS and HAMLIB_ASK_TCP (/dev/tcp)
 # override (tests).
@@ -331,13 +340,29 @@ while :; do
     ! ask_tailscale || kept=$tailscale
     listen=$kept
   fi
+  # Whether this rigctld has --announce, and the name to announce, asked anew
+  # for each start of rigctld.
+  # Bounded: the announcement must never keep the radio from being served.
+  announce=()
+  help=$(timeout -k 1 5 "$rigctld" --help 2>/dev/null) || help=""
   [ -z "$stopping" ] || exit "$stopping"
+  if grep -q -- --announce <<<"$help"; then
+    name=$(timeout -k 1 5 "$lib/hamlib-announce" name) || name=""
+    [ -z "$stopping" ] || exit "$stopping"
+    if [ -n "$name" ]; then
+      announce=("--announce=$name")
+    else
+      echo "hamlib-run: Hamlib Streaming is not announced on the network: no name for it" >&2
+    fi
+  else
+    echo "hamlib-run: Hamlib Streaming is not announced on the network: this rigctld has no --announce" >&2
+  fi
   put "$bind_file" "${listen:+$listen$'\n'}" || exit 1
   rm -f "$rig_file" 2>/dev/null   # no word outlives the rigctld it described
 
   # env becomes rigctld in the same process: $! is rigctld's.
   ${alsa[@]+"${alsa[@]}"} "$rigctld" -m "$HAMLIB_MODEL" -r "$port" -s "${CAT_BAUD:-}" -t "$tcp_port" \
-    ${listen:+-T "$listen"} "${tci_ptt[@]}" --guard --refuse-modes=CW,CWR,CWN --max-tx="$max_tx" &
+    ${listen:+-T "$listen"} "${tci_ptt[@]}" --guard --refuse-modes=CW,CWR,CWN --max-tx="$max_tx" ${announce[@]+"${announce[@]}"} &
   rig=$!
   # A stop that came while rigctld was being started found no $rig to stop.
   [ -z "$stopping" ] || kill -TERM "$rig" 2>/dev/null

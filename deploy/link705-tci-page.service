@@ -1,0 +1,12 @@
+[Unit]
+Description=Link-705: port 58080 opens the Radio tab while TCI is on
+PartOf=link705-tci.service
+After=link705-tci.service
+StartLimitIntervalSec=0
+
+[Service]
+User=link705
+NoNewPrivileges=yes
+ExecStart=/usr/local/lib/link705/tci-page
+Restart=always
+RestartSec=5

@@ -126,6 +126,7 @@ test-sh-services:
 	bash scripts/build-xara_test.sh
 	bash scripts/build-hamlib_test.sh
 	bash scripts/build-varanny_test.sh
+	bash scripts/build-tcibridge_test.sh
 	bash scripts/install_test.sh
 	bash scripts/sync-public_test.sh
 	bash scripts/install-qft8_test.sh
@@ -137,6 +138,7 @@ test-sh-services:
 	bash scripts/bridge-levels_test.sh
 	bash scripts/tci-run_test.sh
 	bash scripts/tci-unit_test.sh
+	bash scripts/tci-page_test.sh
 	bash scripts/tci-announce_test.sh
 	bash scripts/hamlib-announce_test.sh
 	bash scripts/tcibridge-audio_test.sh
@@ -170,6 +172,7 @@ build:
 	bash scripts/build-xara.sh
 	bash scripts/build-hamlib.sh
 	bash scripts/build-varanny.sh
+	bash scripts/build-tcibridge.sh
 	bash scripts/build-hamlib.sh --stream
 
 # Installs everything on the card, or brings it up to date: the programs, the

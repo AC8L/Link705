@@ -160,6 +160,7 @@ class Settings:
     idle_poll: float = 5.0  # seconds between status reads while no client is connected
     tx_lead: float = 0.3    # seconds of transmit audio asked for ahead
     busy_wait: float = 2.0  # seconds a second connection is left unanswered before its 503
+    echo_wait: float = 0.7  # seconds the echo of trx:0,false waits for the radio to be unkeyed
 
 
 class Server:
@@ -473,18 +474,29 @@ class Session:
             reply = self.proto.handle(text)
             for why in reply.refused:
                 log.warning("%s: refused: %s", self.peer, why)
-            fixes, after = [], []
+            fixes, unkeys = [], []
             for action in reply.actions:
                 if isinstance(action, Unkey):
-                    # Echoed first: JTDX waits only 1 s for it, and the play-out
-                    # of the audio in hand can take longer.
-                    after.append(action)
+                    # Last: what follows it in the same message must not run
+                    # beside the play-out.
+                    unkeys.append(action)
                     self._unkey_asked = received
                     continue
                 fixes += await self._act(action)
+            unkeys = [asyncio.ensure_future(self._act(action)) for action in unkeys]
+            if unkeys:
+                # The echo of trx:0,false says the radio is in receive: RadioMail
+                # starts listening on it. So it waits for the play-out of the
+                # audio in hand and the unkey, but not long: JTDX gives it 1 s,
+                # then starts its connection again.
+                wait = self.server.settings.echo_wait - (self.server.clock() - received)
+                _, late = await asyncio.wait(unkeys, timeout=max(0.0, wait))
+                if late:
+                    log.info("%s: trx:0,false told after %.1f s, the radio not yet unkeyed",
+                             self.peer, self.server.clock() - received)
             await self.send_lines(reply.to_all + reply.to_me + fixes)
-            for action in after:
-                await self._act(action)
+            for unkey in unkeys:
+                await unkey
             await self._follow_audio_setting()
         finally:
             self._acting -= 1

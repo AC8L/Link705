@@ -5,7 +5,7 @@
 # bin/ (every file of BIN_DIR), deploy/, web/link705web/, tci/link705tci/,
 # VERSION and the four scripts install-card.sh needs, and, if these folders are
 # beside BIN_DIR, hamlib/ (the five files of hamlib-arm64) and hamlib-stream/
-# (the three files of hamlib-stream-arm64, the second Hamlib). SRC is the
+# (the five files of hamlib-stream-arm64, the second Hamlib). SRC is the
 # repository.
 # VERSION is VERSION_TEXT if given, else SRC/VERSION. Python caches are left
 # out.
@@ -44,7 +44,7 @@ fi
 stream=$(dirname "$bin")/hamlib-stream-arm64
 if [ -d "$stream" ]; then
   mkdir "$dest/hamlib-stream"
-  for f in rigctld COPYING COPYING.LIB; do cp -a "$stream/$f" "$dest/hamlib-stream/$f"; done
+  for f in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do cp -a "$stream/$f" "$dest/hamlib-stream/$f"; done
 fi
 cp -a "$src/deploy" "$dest/deploy"
 cp -a "$src/web/link705web" "$dest/web/link705web"

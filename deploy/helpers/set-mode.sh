@@ -23,9 +23,8 @@
 # there is said and the mode change goes on: the server's address can always
 # be typed.
 #
-# hamlib does the same with Hamlib Streaming's announcement (hamlib-announce
-# on: _rigctld._tcp, naming the saved radio), and every other mode takes that
-# one away (hamlib-announce off).
+# Hamlib Streaming's rigctld announces itself for as long as it runs
+# (hamlib-run), so nothing is done here for it.
 #
 # The TCI server's unit returns its own radio to receive after every stop
 # (tci-run rx, from its settings); Varanny's unit does the same (varanny-run
@@ -96,11 +95,6 @@ announce() {
   LINK705_CARD_HELD=1 "$LINK705_LIB/tci-announce" "$1" ||
     echo "set-mode: the TCI server's announcement on the network could not be switched $1; the mode change goes on" >&2
 }
-# announce_hamlib on|off: the same for Hamlib Streaming's announcement.
-announce_hamlib() {
-  LINK705_CARD_HELD=1 "$LINK705_LIB/hamlib-announce" "$1" ||
-    echo "set-mode: Hamlib Streaming's announcement on the network could not be switched $1; the mode change goes on" >&2
-}
 
 # find_radio: find and save a radio when none is saved, with both locks already
 # held. 3 is "no radio", a normal state (the service waits for one); any other
@@ -114,7 +108,7 @@ find_radio() {
 }
 
 # With the card open, only what writes to it: the unit links, a radio found
-# and the announcements on the network. The wanted mode
+# and the TCI server's announcement on the network. The wanted mode
 # is started once the card is closed again, so it never runs while the card
 # changes under it.
 case "$mode" in
@@ -124,7 +118,6 @@ case "$mode" in
     step systemctl disable --now link705-hamlib
     step systemctl disable --now link705-tci
     announce off
-    announce_hamlib off
     step systemctl enable qft8-bridge ;;
   emulator)
     step systemctl disable --now qft8-bridge
@@ -133,7 +126,6 @@ case "$mode" in
     step systemctl disable --now link705-tci
     radio_rx set-mode
     announce off
-    announce_hamlib off
     step systemctl enable link705d ;;
   tci)
     step systemctl disable --now qft8-bridge
@@ -146,8 +138,7 @@ case "$mode" in
     radio_rx set-mode
     find_radio
     step systemctl enable link705-tci
-    announce on
-    announce_hamlib off ;;
+    announce on ;;
   varanny)
     step systemctl disable --now qft8-bridge
     step systemctl disable --now link705d
@@ -159,7 +150,6 @@ case "$mode" in
     radio_rx set-mode
     find_radio
     announce off
-    announce_hamlib off
     step systemctl enable link705-varanny ;;
   hamlib)
     step systemctl disable --now qft8-bridge
@@ -172,8 +162,7 @@ case "$mode" in
     radio_rx set-mode
     find_radio
     announce off
-    step systemctl enable link705-hamlib
-    announce_hamlib on ;;
+    step systemctl enable link705-hamlib ;;
   standby)
     step systemctl disable --now qft8-bridge
     step systemctl disable --now link705d
@@ -181,8 +170,7 @@ case "$mode" in
     step systemctl disable --now link705-hamlib
     step systemctl disable --now link705-tci
     radio_rx set-mode
-    announce off
-    announce_hamlib off ;;
+    announce off ;;
 esac
 
 rc=0

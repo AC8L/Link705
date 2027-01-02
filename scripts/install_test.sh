@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Tests for the part of install.sh that builds Hamlib, XARA, Varanny and the
-# second Hamlib (of Hamlib Streaming) on the Pi: only one run at a time;
-# nothing installed and no swap file when all four are up to date; the free space asked for before anything is
-# installed; the jobs and the swap file for a machine's memory, and that the
+# Tests for the part of install.sh that builds Hamlib, XARA, Varanny,
+# TCIBridge and the second Hamlib (of Hamlib Streaming) on the Pi: only one run
+# at a time; nothing installed and no swap file when all five are up to date;
+# the free space asked for before anything is installed; the jobs and the swap file for a machine's memory, and that the
 # swap file is always overwritten and taken away, also when nobody reads the
 # output any more; a build that fails stops the installer.
 # install.sh itself is never run (it needs a Pi and root): the lines between
@@ -27,7 +27,7 @@ bash -n "$installer" || fail "install.sh has a syntax error"
 sed -n '/^# >>> outside programs/,/^# <<< outside programs/p' "$installer" > "$tmp/part.sh"
 grep -q '^build_programs()' "$tmp/part.sh" || fail "install.sh has no part that builds the outside programs"
 ! grep -n -i -E 'releases/download|fetch-release|SHA256SUMS|not downloaded' "$installer" || fail "install.sh still speaks of a published program"
-ok "install.sh downloads no published Hamlib, XARA or Varanny"
+ok "install.sh downloads no published Hamlib, XARA, Varanny or TCIBridge"
 finish=$(sed -n '/^finish() {/,/^}/p' "$installer")
 order=$(printf '%s\n' "$finish" | grep -o -E 'drop_swap|card_close' | tr '\n' ' ')
 [ "$order" = 'drop_swap card_close ' ] || fail "finish does not drop the swap file before the card is closed: $order"
@@ -133,9 +133,9 @@ new() {
   CASE=$(mktemp -d "$tmp/case.XXXXXX"); export CASE
   mkdir -p "$CASE/src/scripts" "$CASE/cache/work/bin"
   script hamlib rigctl rigctld models.txt COPYING COPYING.LIB
-  script xara xara; script varanny varanny
+  script xara xara; script varanny varanny; script tcibridge tci-bridge
   # The second Hamlib is build-hamlib.sh --stream: a stand-in of its own.
-  script hamlib-stream rigctld COPYING COPYING.LIB
+  script hamlib-stream rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION
   { echo '[ "$1" != --stream ] || { shift; exec bash "$CASE/src/scripts/build-hamlib-stream.sh" "$@"; }'
     cat "$CASE/src/scripts/build-hamlib.sh"; } > "$CASE/both" && mv "$CASE/both" "$CASE/src/scripts/build-hamlib.sh"
   gone="swapoff $CASE/cache/swap
@@ -180,7 +180,7 @@ no_swap() { [ ! -e "$CASE/cache/swap" ] && ! grep -q "$CASE/cache/swap" "$CASE/s
 
 new; go_on
 [ "$rc" -eq 0 ] || fail "first run: exit $rc: $(cat "$CASE/err")"
-tools='build-essential git ca-certificates autoconf automake libtool pkg-config patch rustc cargo libasound2-dev xz-utils'
+tools='build-essential cmake git ca-certificates autoconf automake libtool pkg-config patch rustc cargo libasound2-dev libavahi-client-dev xz-utils'
 e="jobs=1 tmpdir=$CASE/cache/work/tmp go=/some/go gocache=$CASE/cache/go-build there=yes swap=1"
 want="planned
 apt-get update -qq
@@ -192,48 +192,59 @@ swapon $CASE/cache/swap
 build-hamlib --native $CASE/cache/programs/hamlib-arm64 $e
 build-xara --native $CASE/cache/programs/bin $e
 build-varanny --native $CASE/cache/programs/bin $e
+build-tcibridge --native $CASE/cache/programs/bin $e
 build-hamlib-stream --native $CASE/cache/programs/hamlib-stream-arm64 $e
 $gone"
 [ "$(cat "$CASE/calls")" = "$want" ] || fail "first run on 416 MB: $(cat "$CASE/calls")"
 no_swap || fail "the swap file was left"
-for f in hamlib-arm64/rigctl hamlib-arm64/rigctld hamlib-arm64/models.txt hamlib-arm64/COPYING hamlib-arm64/COPYING.LIB bin/xara bin/varanny \
-  hamlib-stream-arm64/rigctld hamlib-stream-arm64/COPYING hamlib-stream-arm64/COPYING.LIB; do
+for f in hamlib-arm64/rigctl hamlib-arm64/rigctld hamlib-arm64/models.txt hamlib-arm64/COPYING hamlib-arm64/COPYING.LIB bin/xara bin/varanny bin/tci-bridge \
+  hamlib-stream-arm64/rigctld hamlib-stream-arm64/COPYING hamlib-stream-arm64/COPYING.LIB hamlib-stream-arm64/AVAHI-COPYRIGHT hamlib-stream-arm64/AVAHI-VERSION; do
   [ -f "$CASE/cache/work/$f" ] && [ -f "$CASE/cache/programs/$f" ] || fail "$f is not kept, or not where stage-card.sh looks"
 done
 [ -z "$(ls -A "$CASE/cache/work/tmp" 2>/dev/null)" ] || fail "the builds' temporary directory was not emptied"
 grep -q 'stay installed' "$CASE/stdout" && grep -q 'long on a Pi Zero 2 W' "$CASE/stdout" || fail "first run says: $(cat "$CASE/stdout")"
-[ "$(grep -E '^(==|Building|Over)' "$CASE/stdout" | tail -n 5)" = "Building Hamlib (1 of 4). Nothing more is printed until it is done.
-Building XARA (2 of 4).
-Building Varanny (3 of 4). Nothing more is printed until it is done.
-Building the Hamlib of Hamlib Streaming (Experimental) (4 of 4). Nothing more is printed until it is done.
+[ "$(grep -E '^(==|Building|Over)' "$CASE/stdout" | tail -n 6)" = "Building Hamlib (1 of 5). Nothing more is printed until it is done.
+Building XARA (2 of 5).
+Building Varanny (3 of 5). Nothing more is printed until it is done.
+Building TCIBridge (4 of 5). Nothing more is printed until it is done.
+Building the Hamlib of Hamlib Streaming (Experimental) (5 of 5). Nothing more is printed until it is done.
 Overwriting and removing the swap file." ] || fail "the steps are not said: $(cat "$CASE/stdout")"
-ok "416 MB: the tools, a 1 GB swap file, the four builds with one job on the card's disk, the swap file overwritten, synced and removed, each step said"
+ok "416 MB: the tools, a 1 GB swap file, the five builds with one job on the card's disk, the swap file overwritten, synced and removed, each step said"
 
-new; for n in hamlib xara varanny hamlib-stream; do : > "$CASE/current-$n"; done; echo 5 > "$CASE/free"
+new; for n in hamlib xara varanny tcibridge hamlib-stream; do : > "$CASE/current-$n"; done; echo 5 > "$CASE/free"
 mkdir -p "$CASE/cache/programs/hamlib-arm64" "$CASE/cache/programs/hamlib-stream-arm64" "$CASE/cache/programs/bin"
 for f in rigctl rigctld models.txt COPYING COPYING.LIB; do echo kept > "$CASE/cache/programs/hamlib-arm64/$f"; done
-for f in rigctld COPYING COPYING.LIB; do echo kept > "$CASE/cache/programs/hamlib-stream-arm64/$f"; done
-for f in xara varanny; do echo kept > "$CASE/cache/programs/bin/$f"; done
+for f in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do echo kept > "$CASE/cache/programs/hamlib-stream-arm64/$f"; done
+for f in xara varanny tci-bridge; do echo kept > "$CASE/cache/programs/bin/$f"; done
 go_on
 [ "$rc" -eq 0 ] && [ "$(cat "$CASE/calls")" = planned ] || fail "all up to date: exit $rc: $(calls) $(cat "$CASE/err")"
-[ "$(cat "$CASE/cache/work/bin/varanny" "$CASE/cache/work/bin/xara" "$CASE/cache/work/hamlib-arm64/rigctld" "$CASE/cache/work/hamlib-stream-arm64/rigctld" | tr '\n' ' ')" = 'kept kept kept kept ' ] || fail "the kept programs are not staged"
-ok "a run with all four up to date installs, builds and asks for nothing, and takes the kept programs"
+[ "$(cat "$CASE/cache/work/bin/varanny" "$CASE/cache/work/bin/xara" "$CASE/cache/work/bin/tci-bridge" "$CASE/cache/work/hamlib-arm64/rigctld" "$CASE/cache/work/hamlib-stream-arm64/rigctld" | tr '\n' ' ')" = 'kept kept kept kept kept ' ] || fail "the kept programs are not staged"
+ok "a run with all five up to date installs, builds and asks for nothing, and takes the kept programs"
 rm "$CASE/current-hamlib-stream"; echo 9000 > "$CASE/free"; : > "$CASE/calls"; go_on
 [ "$rc" -eq 0 ] && [ "$(grep -o '^build-[a-z-]*' "$CASE/calls")" = build-hamlib-stream ] || fail "only the second Hamlib to be built: exit $rc: $(calls)"
-ok "a card that has the other three from an earlier run builds only the second Hamlib"
+ok "a card that has the other four from an earlier run builds only the second Hamlib"
+# A card from before TCIBridge was built here: it has the other four and their
+# tools, and not CMake.
+rm "$CASE/current-tcibridge" "$CASE/cache/programs/bin/tci-bridge"; : > "$CASE/current-hamlib-stream"; : > "$CASE/calls"
+printf '%s\n' $tools | grep -v -x cmake > "$CASE/installed"
+go_on
+[ "$rc" -eq 0 ] && [ "$(grep -o '^build-[a-z-]*' "$CASE/calls")" = build-tcibridge ] || fail "only TCIBridge to be built: exit $rc: $(calls)"
+[ "$(grep '^apt-get install' "$CASE/calls")" = 'apt-get install -y -qq --no-install-recommends cmake' ] || fail "only CMake to be installed: $(calls)"
+[ -f "$CASE/cache/work/bin/tci-bridge" ] && grep -q '^Building TCIBridge (1 of 1)\.' "$CASE/stdout" || fail "TCIBridge built alone is not staged or said: $(cat "$CASE/stdout")"
+ok "a card that lacks only TCIBridge installs CMake and builds only that"
 
 # Memory: jobs and swap.
 for c in '416 416 1 1' '905 0 2 1' '905 1200 2 0' '1850 0 4 1' '3800 0 4 0' '7900 200 4 0'; do
   read -r m s jobs swapped <<< "$c"
   new; memory "$m" "$s"; go_on
   [ "$rc" -eq 0 ] || fail "$m MB: exit $rc: $(cat "$CASE/err")"
-  [ "$(grep -c "^build-.* jobs=$jobs .* swap=$swapped\$" "$CASE/calls")" -eq 4 ] || fail "$m MB and $s MB swap: $(calls)"
+  [ "$(grep -c "^build-.* jobs=$jobs .* swap=$swapped\$" "$CASE/calls")" -eq 5 ] || fail "$m MB and $s MB swap: $(calls)"
   no_swap || fail "$m MB: the swap file was left"
 done
 ok "one job for each 450 MB of memory, at most one a processor; a swap file only when memory and swap are under 2 GB"
 
-# Space: 1100 MB, 1100 more with the swap file, 1100 for the tools, 400 for Go.
-for c in '416 no no 3700' '416 no yes 3300' '3800 no no 2600' '416 yes yes 2200' '416 yes no 2600' '3800 yes yes 1100' '3800 yes no 1500'; do
+# Space: 1100 MB, 1100 more with the swap file, 1200 for the tools, 400 for Go.
+for c in '416 no no 3800' '416 no yes 3400' '3800 no no 2700' '416 yes yes 2200' '416 yes no 2600' '3800 yes yes 1100' '3800 yes no 1500'; do
   read -r m t g need <<< "$c"
   for free in $((need - 1)) "$need"; do
     new; memory "$m" 0; [ "$g" = yes ] || the_go=''
@@ -241,7 +252,7 @@ for c in '416 no no 3700' '416 no yes 3300' '3800 no no 2600' '416 yes yes 2200'
     echo "$free" > "$CASE/free"; go_on
     if [ "$free" -lt "$need" ]; then
       [ "$rc" -eq 1 ] && [ ! -s "$CASE/calls" ] || fail "$c, 1 MB short: exit $rc: $(calls)"
-      grep -q "$need MB" "$CASE/err" && grep -q "$free MB" "$CASE/err" && grep -q 'was not changed' "$CASE/err" || fail "$c: $(cat "$CASE/err")"
+      grep -q "$need MB" "$CASE/err" && grep -q "$free MB" "$CASE/err" && grep -q 'was not changed' "$CASE/err" && grep -q 'both Hamlibs, XARA, Varanny and TCIBridge' "$CASE/err" || fail "$c: $(cat "$CASE/err")"
     else
       [ "$rc" -eq 0 ] || fail "$c, enough: exit $rc: $(cat "$CASE/err")"
       [ "$t" = no ] || ! grep -q '^apt-get' "$CASE/calls" || fail "apt-get ran with every tool installed: $(calls)"
@@ -250,7 +261,7 @@ for c in '416 no no 3700' '416 no yes 3300' '3800 no no 2600' '416 yes yes 2200'
 done
 ok "too little free space is refused with both numbers before anything is installed; tools that are there are not installed again"
 
-for n in hamlib xara varanny hamlib-stream; do
+for n in hamlib xara varanny tcibridge hamlib-stream; do
   new; : > "$CASE/fails-$n"; go_on
   [ "$rc" -eq 1 ] && grep -q "was not changed" "$CASE/err" || fail "$n fails: exit $rc: $(cat "$CASE/err")"
   no_swap || fail "$n fails: the swap file was left"

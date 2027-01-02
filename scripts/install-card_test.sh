@@ -35,12 +35,11 @@ printf 'link705d stand-in\n' > "$src/bin/link705d"
 printf 'benchprobe stand-in\n' > "$src/bin/benchprobe"
 printf 'xara stand-in\n' > "$src/bin/xara"
 printf 'varanny stand-in\n' > "$src/bin/varanny"
+printf 'tci-bridge stand-in\n' > "$src/bin/tci-bridge"
 mkdir -p "$src/hamlib"
 for f in rigctl rigctld models.txt COPYING COPYING.LIB; do printf '%s stand-in\n' "$f" > "$src/hamlib/$f"; done
 mkdir -p "$src/hamlib-stream"
-for f in rigctld COPYING COPYING.LIB; do printf 'streaming %s stand-in\n' "$f" > "$src/hamlib-stream/$f"; done
-# Its rigctld answers --version, which hamlib-announce asks for.
-printf '#!/bin/sh\necho "rigctld Hamlib 5.0.0~git"\n' > "$src/hamlib-stream/rigctld"
+for f in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do printf 'streaming %s stand-in\n' "$f" > "$src/hamlib-stream/$f"; done
 cp -R "$repo/deploy" "$src/deploy"
 cp -R "$repo/web/link705web" "$src/web/link705web"
 mkdir -p "$src/tci" && cp -R "$repo/tci/link705tci" "$src/tci/link705tci" && rm -rf "$src/tci/link705tci/__pycache__"
@@ -136,6 +135,8 @@ want "$lib/hamlib-stream/rigctld" 755 "$src/hamlib-stream/rigctld"
 [ "$(ls -A "$root/$lib/hamlib-stream")" = rigctld ] || fail "table: hamlib-stream/ holds: $(ls -A "$root/$lib/hamlib-stream")"
 want "$share/licenses/hamlib-stream-COPYING" 644 "$src/hamlib-stream/COPYING"
 want "$share/licenses/hamlib-stream-COPYING.LIB" 644 "$src/hamlib-stream/COPYING.LIB"
+want "$share/licenses/hamlib-stream-AVAHI-COPYRIGHT" 644 "$src/hamlib-stream/AVAHI-COPYRIGHT"
+want "$share/licenses/hamlib-stream-AVAHI-VERSION" 644 "$src/hamlib-stream/AVAHI-VERSION"
 for f in "$repo"/deploy/helpers/*; do
   b=$(basename "$f")
   case "$b" in
@@ -179,7 +180,8 @@ want "$lib/tci/link705tci/rigctld.py" 644 "$repo/tci/link705tci/rigctld.py"
 # Hamlib Streaming (Experimental): the factory copy of its settings, the
 # settings themselves, and the source of its announcement.
 want "$share/hamlib.env.example" 644 "$repo/deploy/hamlib.env.example"
-want "$share/avahi-hamlib.service" 644 "$repo/deploy/avahi-hamlib.service"
+[ ! -e "$repo/deploy/avahi-hamlib.service" ] || fail "deploy/avahi-hamlib.service is still there"
+[ ! -e "$root/$share/avahi-hamlib.service" ] || fail "table: Hamlib Streaming's announcement template was installed"
 want etc/link705/hamlib.env 644 "$repo/deploy/hamlib.env.example"
 for n in hamlib-run hamlib-precheck hamlib-announce; do want "$lib/$n" 755 "$repo/deploy/helpers/$n.sh"; done
 want etc/link705/varanny.env 644 "$repo/deploy/varanny.env.example"
@@ -205,10 +207,12 @@ for u in qft8-bridge link705d link705-tci link705-varanny link705-hamlib link705
 done
 # Tailscale is not removed from the pages: its removal unit is not installed.
 [ ! -e "$root/etc/systemd/system/link705-tailscale-remove.service" ] || fail "table: Tailscale's removal unit is installed"
-# TCIBridge (beta): the stand-ins under the five names his program looks for
-# on PATH, the ALSA file, the drop-in's source and both pins, the five helpers
-# (also in the loop above), its two services and the path unit, the staging
-# folder. A card that has not chosen it gets no drop-in and no program.
+# TCIBridge (beta): the program and its licence, the stand-ins under the five
+# names his program looks for on PATH, the ALSA file, the drop-in's source, the
+# four helpers (also in the loop above), its service and path unit. A card that
+# has not chosen it gets no drop-in; nothing of the old download is installed.
+want usr/local/bin/tci-bridge 755 "$src/bin/tci-bridge"
+want "$share/licenses/tcibridge-LICENSE" 644 "$repo/deploy/licenses/tcibridge-LICENSE"
 tbin="$lib/tcibridge-bin"
 want "$tbin/rigctld" 755 "$repo/deploy/tcibridge-bin/rigctld.py"
 # The name TCIBridge looks up first for the TX-500MP (model 2060): the filter too.
@@ -221,17 +225,20 @@ want "$tbin/avahi-publish-service" 755 "$repo/deploy/tcibridge-bin/nothing.sh"
   fail "table: tcibridge-bin holds $(ls "$root/$tbin" | tr '\n' ' ')"
 want "$share/tcibridge-asound.conf" 644 "$repo/deploy/tcibridge-asound.conf"
 want "$share/link705-tci-tcibridge.conf" 644 "$repo/deploy/link705-tci-tcibridge.conf"
-want "$share/tcibridge.version" 644 "$repo/deploy/tcibridge.version"
-want "$share/tcibridge.sha256" 644 "$repo/deploy/tcibridge.sha256"
+want "$share/tcibridge-page.nft" 644 "$repo/deploy/tcibridge-page.nft"
 want "$lib/tcibridge" 755 "$repo/deploy/helpers/tcibridge.sh"
 want "$lib/tcibridge-run" 755 "$repo/deploy/helpers/tcibridge-run.sh"
 want "$lib/tcibridge-ports" 755 "$repo/deploy/helpers/tcibridge-ports.sh"
 want "$lib/radio-config" 755 "$repo/deploy/helpers/radio-config.py"
-want "$lib/tcibridge-unpack" 755 "$repo/deploy/helpers/tcibridge-unpack.py"
-want etc/systemd/system/link705-tcibridge-fetch.service 644 "$repo/deploy/link705-tcibridge-fetch.service"
+want "$lib/tci-page" 755 "$repo/deploy/helpers/tci-page.py"
+want etc/systemd/system/link705-tci-page.service 644 "$repo/deploy/link705-tci-page.service"
+want etc/systemd/system/link705-tcibridge-page.service 644 "$repo/deploy/link705-tcibridge-page.service"
 want etc/systemd/system/link705-tcibridge-save.service 644 "$repo/deploy/link705-tcibridge-save.service"
 want etc/systemd/system/link705-tcibridge-save.path 644 "$repo/deploy/link705-tcibridge-save.path"
-want var/lib/link705/staging-tcibridge 755
+for f in "$share/tcibridge.version" "$share/tcibridge.sha256" "$lib/tcibridge-unpack" \
+  etc/systemd/system/link705-tcibridge-fetch.service var/lib/link705/staging-tcibridge; do
+  [ ! -e "$root/$f" ] || fail "table: a fresh install made $f, a part of the old download"
+done
 [ ! -e "$root/etc/systemd/system/link705-tci.service.d" ] || fail "table: a fresh install made the TCI unit a drop-in folder: $(ls "$root/etc/systemd/system/link705-tci.service.d")"
 [ ! -e "$root/opt/link705-tcibridge" ] || fail "table: a fresh install made /opt/link705-tcibridge"
 [ ! -e "$root/etc/link705/tcibridge.json" ] || fail "table: a fresh install made tcibridge.json"
@@ -360,12 +367,12 @@ up_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/update'
 up_rules=$(printf '%s\n' "$rules" | grep -E '/update( |$)')
 up_want=$(for v in check start on off betas-on betas-off; do echo "$up_prefix $v"; done)
 [ "$up_rules" = "$up_want" ] || fail "sudo: the update helper's lines are not exactly its six verbs: $up_rules"
-# TCIBridge's helper the same way: the four verbs of the TCI tab, no other
-# (run-install is its unit's, save its path unit's, reset the factory reset's).
+# TCIBridge's helper the same way: the two verbs of the TCI tab, no other
+# (save is its path unit's, reset the factory reset's).
 tb_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tcibridge'
 tb_rules=$(printf '%s\n' "$rules" | grep -E '/tcibridge( |$)')
-tb_want=$(for v in start-install remove use-link705 use-tcibridge; do echo "$tb_prefix $v"; done)
-[ "$tb_rules" = "$tb_want" ] || fail "sudo: the tcibridge helper's lines are not exactly its four verbs: $tb_rules"
+tb_want=$(for v in use-link705 use-tcibridge; do echo "$tb_prefix $v"; done)
+[ "$tb_rules" = "$tb_want" ] || fail "sudo: the tcibridge helper's lines are not exactly its two verbs: $tb_rules"
 printf '%s\n' "$rules" | grep -q -E '/tcibridge-(run|ports|config|unpack)' && fail "sudo: a line names one of TCIBridge's inner helpers"
 others=$(printf '%s\n' "$rules" | grep -v -E '/(tailscale|gps|update|tcibridge|radio)( |$)')
 [ "$(printf '%s\n' "$others" | wc -l | tr -d ' ')" = 11 ] || fail "sudo: not eleven other rules: $others"
@@ -382,7 +389,7 @@ if [ -n "$real_visudo" ]; then
 else
   echo "skip - visudo is not on this machine: the sudoers file was not checked with it"
 fi
-ok "the sudo rule: eleven lines of the one form, the radio helper with exactly save * and detect, the tcibridge helper with exactly four verbs, the update helper with its six verbs, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
+ok "the sudo rule: eleven lines of the one form, the radio helper with exactly save * and detect, the tcibridge helper with exactly two verbs, the update helper with its six verbs, the gps helper with its five (four switch verbs and port *) and the tailscale helper with exactly five verbs (no bare helper, no reset, save, lock-ssh, ssh-filter, filter, up, restore, set-name, install, remove, start-remove), each helper in the tree; radio-save and find-ports (Initialize, hidden) not among them"
 
 # --- GPS: the sudo lines (Task 6) ---
 gps_prefix='link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/gps'
@@ -566,31 +573,102 @@ install "$r2"
 [ "$(grep -c 'sound-saved' "$tmp/out")" = 1 ] && grep -q 'stored before' "$tmp/out" || fail "upgrade: not said in one line: $(cat "$tmp/out")"
 ok "an upgrade (no sound-saved, an asound.state): every card id with a section at a line's start, once each, nothing else; said in one line"
 
-# --- TCIBridge chosen: an update replaces its drop-in and keeps the rest ---
+# --- TCIBridge chosen: an update replaces its drop-in, removes the download ---
+tbd_of() { echo "$1/etc/systemd/system/link705-tci.service.d"; }
+# old_download <root>: what a card of 1.5-beta9 or earlier has, with TCIBridge
+# downloaded and chosen, and a radio saved.
+old_download() {
+  local d="$1/opt/link705-tcibridge/1.0.6-link705.1"
+  mkdir -p "$d/hamlib/bin" "$(tbd_of "$1")" "$1/$lib" "$1/$share" "$1/var/lib/link705/staging-tcibridge/half" "$1/etc/link705"
+  echo 'his program' > "$d/tci-bridge"; chmod 755 "$d/tci-bridge"
+  ln -s 1.0.6-link705.1 "$1/opt/link705-tcibridge/current"
+  echo 'an earlier release wrote this' > "$(tbd_of "$1")/tcibridge.conf"; chmod 600 "$(tbd_of "$1")/tcibridge.conf"
+  echo old > "$1/etc/systemd/system/link705-tcibridge-fetch.service"
+  echo old > "$1/$lib/tcibridge-unpack"
+  echo old > "$1/$share/tcibridge.version"; echo old > "$1/$share/tcibridge.sha256"
+  echo part > "$1/var/lib/link705/staging-tcibridge/half/file"
+  printf '{"rig_model": 2060,   "baud_rate": 9600}' > "$1/etc/link705/radio.json"; chmod 644 "$1/etc/link705/radio.json"
+}
+# download_gone <root> <case>: every part of the download is gone and said, the
+# drop-in is this release's and the saved radio is as it was.
+download_gone() {
+  local f
+  for f in etc/systemd/system/link705-tcibridge-fetch.service "$lib/tcibridge-unpack" "$share/tcibridge.version" \
+    "$share/tcibridge.sha256" var/lib/link705/staging-tcibridge opt/link705-tcibridge; do
+    [ ! -e "$1/$f" ] && [ ! -L "$1/$f" ] || fail "$2: $f is left"
+    case "$f" in
+      opt/*) grep -q -x -F "removed $1/$f (TCIBridge now comes with the card's software)" "$tmp/out" ;;
+      *) grep -q -x -F "removed $1/$f" "$tmp/out" ;;
+    esac || fail "$2: the removal of $f is not said: $(cat "$tmp/out")"
+  done
+  cmp -s "$repo/deploy/link705-tci-tcibridge.conf" "$(tbd_of "$1")/tcibridge.conf" || fail "$2: the drop-in is not this release's: $(cat "$(tbd_of "$1")/tcibridge.conf")"
+  [ "$(mode "$(tbd_of "$1")/tcibridge.conf")" = 644 ] || fail "$2: the drop-in has mode $(mode "$(tbd_of "$1")/tcibridge.conf")"
+  [ "$(cat "$1/etc/link705/radio.json")" = '{"rig_model": 2060,   "baud_rate": 9600}' ] || fail "$2: radio.json changed: $(cat "$1/etc/link705/radio.json")"
+  cmp -s "$src/bin/tci-bridge" "$1/usr/local/bin/tci-bridge" || fail "$2: the card has not this release's tci-bridge"
+}
 tb="$tmp/tbroot"
-fresh "$tb"; install "$tb"
+fresh "$tb"; old_download "$tb"; install "$tb"
 [ "$rc" -eq 0 ] || fail "tcibridge: exit $rc: $(cat "$tmp/err")"
-tbd="$tb/etc/systemd/system/link705-tci.service.d"
-mkdir -p "$tbd" "$tb/opt/link705-tcibridge/1.0.6-link705.1/hamlib/bin"
-echo 'an earlier release wrote this' > "$tbd/tcibridge.conf"; chmod 600 "$tbd/tcibridge.conf"
-echo 'his program' > "$tb/opt/link705-tcibridge/1.0.6-link705.1/tci-bridge"; chmod 755 "$tb/opt/link705-tcibridge/1.0.6-link705.1/tci-bridge"
-ln -s 1.0.6-link705.1 "$tb/opt/link705-tcibridge/current"
-printf '{\n  "rig_model": 2060\n}\n' > "$tb/etc/link705/tcibridge.json"
-kept_before=$(listing "$tb/opt/link705-tcibridge")
-install "$tb"
-[ "$rc" -eq 0 ] || fail "tcibridge: second run: exit $rc: $(cat "$tmp/err")"
-cmp -s "$repo/deploy/link705-tci-tcibridge.conf" "$tbd/tcibridge.conf" || fail "tcibridge: a drop-in in place was not replaced by this release's: $(cat "$tbd/tcibridge.conf")"
-[ "$(mode "$tbd/tcibridge.conf")" = 644 ] || fail "tcibridge: the drop-in has mode $(mode "$tbd/tcibridge.conf")"
-[ "$(listing "$tb/opt/link705-tcibridge")" = "$kept_before" ] || fail "tcibridge: the program changed"
-[ "$(readlink "$tb/opt/link705-tcibridge/current")" = 1.0.6-link705.1 ] || fail "tcibridge: current no longer names the version"
+download_gone "$tb" tcibridge
 before=$(listing "$tb")
 install "$tb"
-[ "$(listing "$tb")" = "$before" ] || fail "tcibridge: a third run changed something"
+[ "$rc" -eq 0 ] && [ "$(listing "$tb")" = "$before" ] || fail "tcibridge: a second run changed something"
+grep -q 'tcibridge.*removed\|^removed .*tcibridge' "$tmp/out" && fail "tcibridge: a second run says it removed something: $(grep removed "$tmp/out")"
 # A link there is not the choice (set-mode and the pages agree): left as it is.
+tbd=$(tbd_of "$tb")
 rm -f "$tbd/tcibridge.conf"; echo elsewhere > "$tmp/elsewhere.conf"; ln -s "$tmp/elsewhere.conf" "$tbd/tcibridge.conf"
 install "$tb"
 [ -L "$tbd/tcibridge.conf" ] && [ "$(cat "$tmp/elsewhere.conf")" = elsewhere ] || fail "tcibridge: a drop-in that is a link was replaced or written through"
-ok "TCIBridge chosen: the drop-in in place becomes this release's (644), the program and its current link are untouched, a third run changes nothing; a drop-in that is a link is left alone"
+ok "TCIBridge chosen: the downloaded copy, its unit, unpacker, pins and staging are removed and said, the drop-in becomes this release's (644), radio.json is untouched; a second run changes nothing; a drop-in that is a link is left alone"
+
+# The old folder, or the old staging, as a link: the link goes, nothing behind it.
+tl="$tmp/tlroot"; fresh "$tl"; mkdir -p "$tl/opt" "$tl/var/lib/link705" "$tmp/tb-outside/sub"; echo keep > "$tmp/tb-outside/sub/f"
+ln -s "$tmp/tb-outside" "$tl/opt/link705-tcibridge"; ln -s "$tmp/tb-outside" "$tl/var/lib/link705/staging-tcibridge"
+outside_before=$(listing "$tmp/tb-outside")
+install "$tl"
+[ "$rc" -eq 0 ] || fail "tcibridge, links: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$tl/opt/link705-tcibridge" ] && [ ! -L "$tl/opt/link705-tcibridge" ] || fail "tcibridge, links: /opt/link705-tcibridge is left"
+[ ! -e "$tl/var/lib/link705/staging-tcibridge" ] && [ ! -L "$tl/var/lib/link705/staging-tcibridge" ] || fail "tcibridge, links: the staging link is left"
+[ "$(listing "$tmp/tb-outside")" = "$outside_before" ] && [ "$(cat "$tmp/tb-outside/sub/f")" = keep ] || fail "tcibridge, links: something behind a link was removed"
+ok "/opt/link705-tcibridge and the old staging as links to a folder elsewhere: the links are removed, nothing behind them"
+
+# A stage without tci-bridge (put together by hand).
+nsrc="$tmp/no-bridge-src"; cp -R "$src" "$nsrc"; rm -f "$nsrc/bin/tci-bridge"
+no_bridge() { bash "$nsrc/scripts/install-card.sh" --files-only --root "$1" >"$tmp/out" 2>"$tmp/err"; rc=$?; }
+refusal="install-card: this card's TCI server is TCIBridge, and this install has no tci-bridge: run this from the directory make card-install fills"
+no_line="TCIBridge's program (tci-bridge) is not in this install: TCIBridge cannot be chosen on a card that does not have it already."
+# TCIBridge chosen and no program in /usr/local/bin (nor one that can run).
+for prog in none not-executable; do
+  nb="$tmp/nbroot"; fresh "$nb"; old_download "$nb"
+  if [ "$prog" = not-executable ]; then mkdir -p "$nb/usr/local/bin"; echo x > "$nb/usr/local/bin/tci-bridge"; chmod 644 "$nb/usr/local/bin/tci-bridge"; fi
+  before=$(listing "$nb")
+  no_bridge "$nb"
+  [ "$rc" -eq 1 ] || fail "no tci-bridge, $prog: exit $rc, not 1"
+  grep -q -x -F "$refusal" "$tmp/err" || fail "no tci-bridge, $prog: the refusal: $(cat "$tmp/err")"
+  [ "$(listing "$nb")" = "$before" ] || fail "no tci-bridge, $prog: the card was changed"
+  [ ! -s "$tmp/calls" ] || fail "no tci-bridge, $prog: something was called: $(calls)"
+done
+ok "a stage without tci-bridge, on a card whose choice is TCIBridge and that has no program in /usr/local/bin: refused, naming it, before anything is changed"
+# The card has the program already: installed, the program kept, the download removed.
+nb="$tmp/nbroot"; fresh "$nb"; old_download "$nb"; mkdir -p "$nb/usr/local/bin"
+echo 'of an earlier install' > "$nb/usr/local/bin/tci-bridge"; chmod 755 "$nb/usr/local/bin/tci-bridge"
+no_bridge "$nb"
+[ "$rc" -eq 0 ] || fail "no tci-bridge, card has it: exit $rc: $(cat "$tmp/err")"
+[ "$(grep -c -x -F "$no_line" "$tmp/out")" = 1 ] || fail "no tci-bridge, card has it: not said once: $(cat "$tmp/out")"
+[ "$(cat "$nb/usr/local/bin/tci-bridge")" = 'of an earlier install' ] || fail "no tci-bridge, card has it: the program changed"
+[ ! -e "$nb/opt/link705-tcibridge" ] || fail "no tci-bridge, card has it: the old folder is left"
+ok "a stage without tci-bridge on a card that has the program: installed, said in one line, the program kept, the old folder removed"
+# No choice (none, or a drop-in that is a link) and no program: installed, the
+# line said, and the old folder stays, since nothing has taken its place.
+for choice in none link; do
+  nb="$tmp/nbroot"; fresh "$nb"; old_download "$nb"; rm -f "$(tbd_of "$nb")/tcibridge.conf"
+  [ "$choice" = none ] || ln -s "$tmp/elsewhere.conf" "$(tbd_of "$nb")/tcibridge.conf"
+  no_bridge "$nb"
+  [ "$rc" -eq 0 ] || fail "no tci-bridge, choice $choice: exit $rc: $(cat "$tmp/err")"
+  grep -q -x -F "$no_line" "$tmp/out" || fail "no tci-bridge, choice $choice: not said: $(cat "$tmp/out")"
+  [ -f "$nb/opt/link705-tcibridge/current/tci-bridge" ] || fail "no tci-bridge, choice $choice: the old folder was removed with no program to take its place"
+done
+ok "a stage without tci-bridge on a card without the choice installs and says so; the old folder stays while there is no program in /usr/local/bin"
 
 # --- a second run ---
 listing "$root" > "$tmp/list.1"
@@ -830,8 +908,8 @@ grep -q -x "Hamlib's programs are not in this install: the TCI Server and Varann
 [ -e "$rooth/usr/local/bin/link705d" ] && [ -e "$rooth/$share/version" ] || fail "no hamlib/: the rest was not installed"
 ok "a stage without hamlib/ installs everything else, says so in one line, and leaves the card's Hamlib as it was"
 
-# --- the second Hamlib: its three files come together or not at all ---
-for f in rigctld COPYING COPYING.LIB; do
+# --- the second Hamlib: its five files come together or not at all ---
+for f in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do
   mv "$src/hamlib-stream/$f" "$tmp/$f.away"
   roots="$tmp/roots-$f"; fresh "$roots"
   install "$roots"
@@ -840,7 +918,7 @@ for f in rigctld COPYING COPYING.LIB; do
   grep -q "hamlib-stream/$f is missing" "$tmp/err" || fail "no hamlib-stream/$f: the file is not named: $(cat "$tmp/err")"
   [ -n "$(ls -A "$roots/usr" 2>/dev/null)" ] && fail "no hamlib-stream/$f: files were installed all the same: $(ls -R "$roots/usr")"
 done
-ok "a stage with only some of the second Hamlib's three files is refused (exit 1), naming a missing one, before anything is written"
+ok "a stage with only some of the second Hamlib's five files is refused (exit 1), naming a missing one, before anything is written"
 
 # Without the folder: on a card that has it, and on one that does not.
 mv "$src/hamlib-stream" "$tmp/hamlib-stream.away"
@@ -864,6 +942,29 @@ for had in yes no; do
 done
 mv "$tmp/hamlib-stream.away" "$src/hamlib-stream"
 ok "a stage without hamlib-stream/ installs everything else, says so in one line, and leaves the card's second Hamlib as it was"
+
+# The new launcher (a helper) is never on the card with the old rigctld beside
+# it: the second Hamlib goes in first. The program install notes each file it
+# puts in place.
+real_install=$(type -P install)
+printf '#!/bin/sh\nfor t; do :; done\necho "install $t" >> "%s/calls"\nexec "%s" "$@"\n' "$tmp" "$real_install" > "$tmp/bin/install"; chmod 755 "$tmp/bin/install"
+rooto="$tmp/rooto"; fresh "$rooto"
+install "$rooto"
+rm -f "$tmp/bin/install"
+[ "$rc" -eq 0 ] || fail "the order: exit $rc: $(cat "$tmp/err")"
+# at <file>: the number of the call that puts this file in place.
+at() { grep -n -x -F "install $rooto/$1" "$tmp/calls" | head -1 | cut -d: -f1; }
+first_helper=''
+for f in "$src"/deploy/helpers/*; do
+  b=$(basename "$f"); case "$b" in card-lib.sh|hat-lib.sh|tci-lib.sh) ;; *) b=${b%.*} ;; esac
+  n=$(at "$lib/$b"); [ -n "$n" ] || fail "the order: setup: $b is not among the calls: $(calls)"
+  [ -n "$first_helper" ] && [ "$first_helper" -lt "$n" ] || first_helper=$n
+done
+for f in "$lib/hamlib-stream/rigctld" "$share/licenses/hamlib-stream-COPYING" "$share/licenses/hamlib-stream-COPYING.LIB" \
+  "$share/licenses/hamlib-stream-AVAHI-COPYRIGHT" "$share/licenses/hamlib-stream-AVAHI-VERSION"; do
+  n=$(at "$f"); [ -n "$n" ] && [ "$n" -lt "$first_helper" ] || fail "the order: $f (call ${n:-none}) is not installed before the first helper (call $first_helper)"
+done
+ok "the second Hamlib's rigctld and its licences are installed before the first helper"
 
 # --- Varanny: its two programs come together or not at all; the settings are made once and kept ---
 # One of the two without the other is refused, naming the missing one.
@@ -901,6 +1002,10 @@ for f in usr/local/bin/link705d "$lib/varanny-run" "$lib/varanny-precheck" etc/s
   [ -e "$rootn/$f" ] || fail "a stage without Varanny: $f is missing"
 done
 ok "a stage without Varanny's programs (no xara, no varanny) installs the rest, says so in one line, and leaves the xara on the card as it was"
+grep -q -x "TCIBridge's program (tci-bridge) is not in this install: TCIBridge cannot be chosen on a card that does not have it already." "$tmp/out" ||
+  fail "a stage without tci-bridge: not said: $(cat "$tmp/out")"
+[ ! -e "$rootn/usr/local/bin/tci-bridge" ] || fail "a stage without tci-bridge: a tci-bridge was made"
+ok "a stage without tci-bridge installs on a card without the choice and says so"
 rootb="$tmp/rootb"; fresh "$rootb"; install "$rootb"
 [ "$rc" -eq 0 ] || fail "both programs: exit $rc"
 grep -q "Varanny's programs" "$tmp/out" && fail "both programs: the line was said: $(cat "$tmp/out")"
@@ -957,54 +1062,50 @@ grep -q "install-card: the TCI server's announcement on the network could not be
 [ ! -e "$rootu/$announce" ] || fail "announcement, bad port: announced"
 ok "a card that updates with TCI switched on gets the announcement with its own TCI_PORT; with TCI off it has none and one left behind is removed; a fault is said and the install goes on"
 
-# --- Hamlib Streaming (Experimental): settings and announcement ---
+# --- Hamlib Streaming (Experimental): settings, and what an earlier release left ---
 # A card that updates from 1.5-beta7 has no hamlib.env, no unit and no second
-# Hamlib: it gets all three, with the mode off and not announced.
+# Hamlib: it gets all three, with the mode off.
 rooth="$tmp/rooth-stream"; fresh "$rooth"
 hunit="$rooth/etc/systemd/system/multi-user.target.wants/link705-hamlib.service"
 hann="$rooth/etc/avahi/services/link705-hamlib.service"
 henv="$rooth/etc/link705/hamlib.env"
 install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib update: first run: $rc: $(cat "$tmp/err")"
-rm -rf "$henv" "$rooth/$lib/hamlib-stream" "$rooth/$lib"/hamlib-* "$rooth/$share/hamlib.env.example" "$rooth/$share/avahi-hamlib.service" "$rooth/etc/systemd/system/link705-hamlib.service"
+rm -rf "$henv" "$rooth/$lib/hamlib-stream" "$rooth/$lib"/hamlib-* "$rooth/$share/hamlib.env.example" "$rooth/etc/systemd/system/link705-hamlib.service"
 install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib update: exit $rc: $(cat "$tmp/err")"
 cmp -s "$henv" "$repo/deploy/hamlib.env.example" && [ "$(mode "$henv")" = 644 ] || fail "hamlib update: hamlib.env is not the example, 644"
 grep -q -x "made $henv from the example" "$tmp/out" || fail "hamlib update: not said: $(cat "$tmp/out")"
 [ -e "$rooth/etc/systemd/system/link705-hamlib.service" ] || fail "hamlib update: no unit"
 [ ! -e "$hunit" ] && [ ! -L "$hunit" ] || fail "hamlib update: the unit is enabled"
-[ ! -e "$hann" ] || fail "hamlib update: announced on a card with the mode off"
+[ ! -e "$hann" ] || fail "hamlib update: an announcement file was made"
 printf 'HAMLIB_PORT=4599\n' >> "$henv"; before=$(cat "$henv")
 install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib kept: exit $rc: $(cat "$tmp/err")"
 [ "$(cat "$henv")" = "$before" ] || fail "hamlib kept: an edited hamlib.env was changed"
 grep -q -x "kept $henv" "$tmp/out" || fail "hamlib kept: not said: $(cat "$tmp/out")"
-ok "a card without hamlib.env gets it from the example, 644, with Hamlib Streaming installed, not enabled and not announced; an edited hamlib.env is kept"
+ok "a card without hamlib.env gets it from the example, 644, with Hamlib Streaming installed and not enabled; an edited hamlib.env is kept"
 
-mkdir -p "${hunit%/*}"; ln -s /etc/systemd/system/link705-hamlib.service "$hunit"
-printf '{\n  "rig_model": 2057,\n  "rig_name": "QRP Labs QMX+",\n  "serial_port": "/dev/ttySC1",\n  "baud_rate": 115200,\n  "ptt_type": "RIG",\n  "audio_device": "Transceiver"\n}\n' > "$rooth/etc/link705/radio.json"
-install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib on: exit $rc: $(cat "$tmp/err")"
-[ -f "$hann" ] || fail "hamlib on: not announced: $(cat "$tmp/err")"
-[ "$(mode "$hann")" = 644 ] || fail "hamlib on: the announcement's mode"
-for l in '    <port>4599</port>' '  <name replace-wildcards="yes">QRP Labs QMX+ (%h)</name>' '    <txt-record>protocol=hamlib,5.0</txt-record>' '    <txt-record>model=2057</txt-record>'; do
-  grep -q -x -F -- "$l" "$hann" || fail "hamlib on: the announcement lacks '$l': $(cat "$hann")"
+# An earlier release left its announcement template and, with the mode on, the
+# announcement: both go, with the mode on and off, so that the card does not
+# announce twice beside rigctld. The stage has no template.
+htemplate="$rooth/$share/avahi-hamlib.service"
+printf '{"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "serial_port": "/dev/ttySC1", "baud_rate": 9600, "ptt_type": "RIG", "audio_device": "DigirigZero"}\n' > "$rooth/etc/link705/radio.json"
+for m in on off; do
+  rm -f "$hunit"; [ "$m" = off ] || { mkdir -p "${hunit%/*}"; ln -s /etc/systemd/system/link705-hamlib.service "$hunit"; }
+  echo 'an earlier template' > "$htemplate"
+  mkdir -p "${hann%/*}"; echo 'an earlier announcement' > "$hann"
+  install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib $m, old files: exit $rc: $(cat "$tmp/err")"
+  for f in "$htemplate" "$hann"; do
+    [ ! -e "$f" ] && [ ! -L "$f" ] || fail "hamlib $m: $f is left"
+    grep -q -x -F "removed $f" "$tmp/out" || fail "hamlib $m: the removal of $f is not said: $(cat "$tmp/out")"
+  done
+  [ "$m" = off ] || [ -L "$hunit" ] || fail "hamlib on: the mode link was lost"
 done
-[ -L "$hunit" ] || fail "hamlib on: the mode link was lost"
-rm "$hunit"
-install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib off: exit $rc: $(cat "$tmp/err")"
-[ ! -e "$hann" ] || fail "hamlib off: the announcement is left"
-ok "a card that updates with Hamlib Streaming on is announced again, with its own port and radio and the installed version; with it off, one left behind is removed"
-
-# On, but no second Hamlib after the install (a stage without it): the card is
-# left as it is, said, and the install ends well.
-ln -s /etc/systemd/system/link705-hamlib.service "$hunit"; rm -rf "$rooth/$lib/hamlib-stream"
-mv "$src/hamlib-stream" "$tmp/hamlib-stream.away"
-install "$rooth"
-mv "$tmp/hamlib-stream.away" "$src/hamlib-stream"
-[ "$rc" -eq 0 ] || fail "hamlib on, no program: exit $rc: $(cat "$tmp/err")"
-[ -L "$hunit" ] || fail "hamlib on, no program: the mode link was removed"
-[ "$(cat "$henv")" = "$before" ] || fail "hamlib on, no program: hamlib.env was changed"
-[ ! -e "$hann" ] || fail "hamlib on, no program: announced"
-grep -q -x "install-card: Hamlib Streaming's announcement on the network could not be switched on; switch Hamlib Streaming off and on to try again" "$tmp/err" || fail "hamlib on, no program: not said: $(cat "$tmp/err")"
-[ "$(cat "$rooth/$share/version")" = "$(cat "$repo/VERSION")" ] || fail "hamlib on, no program: the install did not finish"
-ok "Hamlib Streaming on and no second Hamlib in the install or on the card: the mode stays chosen, nothing is announced, that is said, and the install ends well"
+install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib, second run: exit $rc: $(cat "$tmp/err")"
+grep -q -E '^removed .*(avahi-hamlib|link705-hamlib)\.service' "$tmp/out" && fail "hamlib: a second run says it removed something: $(grep removed "$tmp/out")"
+# A link there goes, nothing behind it.
+echo keep > "$tmp/hamlib-elsewhere"; ln -s "$tmp/hamlib-elsewhere" "$hann"
+install "$rooth"; [ "$rc" -eq 0 ] || fail "hamlib, a link: exit $rc: $(cat "$tmp/err")"
+[ ! -L "$hann" ] && [ "$(cat "$tmp/hamlib-elsewhere")" = keep ] || fail "hamlib, a link: followed or left"
+ok "a card that holds an earlier release's announcement template and announcement comes out without both, with the mode on or off, each said; the mode stays chosen"
 
 # --- provision-pi.sh is retired ---
 [ -e "$repo/scripts/provision-pi.sh" ] && fail "scripts/provision-pi.sh still exists"
@@ -1187,6 +1288,9 @@ grep -q -E '^systemctl enable( .*)? link705-update\.service' "$tmp/calls" && fai
 grep -q -E '^systemctl (enable|start|restart)( .*)? link705-tcibridge' "$tmp/calls" && fail "system: a TCIBridge unit is enabled or started: $(calls)"
 [ -f "$sys/etc/systemd/system/link705-tcibridge-save.path" ] || fail "system: TCIBridge's path unit is not installed"
 grep -q -E '^chown root:root .*link705-tcibridge-save\.path' "$tmp/calls" || fail "system: TCIBridge's path unit not given to root: $(grep '^chown' "$tmp/calls")"
+grep -q -E '^systemctl enable( .*)? link705-tci-page' "$tmp/calls" && fail "system: the redirector is enabled: $(calls)"
+grep -q -E '^chown root:root .*link705-tci-page\.service' "$tmp/calls" || fail "system: the redirector's unit not given to root: $(grep '^chown' "$tmp/calls")"
+grep -q -E '^chown root:root .*link705-tcibridge-page\.service' "$tmp/calls" || fail "system: the unit of TCIBridge's page rule not given to root: $(grep '^chown' "$tmp/calls")"
 grep -q -x 'systemctl disable link705-qft8-fetch.service' "$tmp/calls" || fail "system: the qFT8 download an earlier install enabled is not disabled: $(calls)"
 grep -q -E '^systemctl start( .*)? link705-qft8-fetch|qft8-fetch (run|start)' "$tmp/calls" && fail "system: a download was started: $(calls)"
 grep -q -E '^systemctl (enable|disable|mask|unmask)( .*)? (qft8-bridge|link705d)(\.service)?( |$)' "$tmp/calls" && fail "system: a mode was enabled or disabled: $(calls)"
@@ -1626,6 +1730,50 @@ full
 grep -q "switch was set" "$tmp/out" && fail "wifi mode, set to ap: said it was set"
 ok "a card whose switch is set keeps its setting, also Access Point while it is on a saved network"
 rm -f "$tmp/wlan0"
+
+# ===== TCIBridge: the downloaded copy goes once nothing runs from it =====
+# rm notes the old folder's removal among the calls, and fails for it when
+# $tmp/rm-fails exists.
+printf '#!/bin/sh\ncase "$*" in *opt/link705-tcibridge) echo "rm $*" >> "%s/calls"; [ -e "%s/rm-fails" ] && exit 1 ;; esac\nexec /bin/rm "$@"\n' \
+  "$tmp" "$tmp" > "$tmp/bin/rm"; chmod 755 "$tmp/bin/rm"; hash -r
+# old_card_tci: TCIBridge downloaded, chosen, and TCI on.
+old_card_tci() {
+  fresh_sys; old_download "$sys"; mkdir -p "$sys/etc/systemd/system/multi-user.target.wants"
+  ln -s /etc/systemd/system/link705-tci.service "$sys/etc/systemd/system/multi-user.target.wants/link705-tci.service"
+}
+old_card_tci; full
+[ "$rc" -eq 0 ] || fail "tcibridge, live: exit $rc: $(cat "$tmp/err")"
+download_gone "$sys" "tcibridge, live"
+[ "$(grep -c '^rm .*opt/link705-tcibridge$' "$tmp/calls")" = 1 ] || fail "tcibridge, live: the old folder not removed once: $(calls)"
+[ "$(line_of '^rm .*opt/link705-tcibridge$')" -gt "$(line_of '^systemctl try-restart link705-tci$')" ] || fail "tcibridge, live: removed before the TCI unit's restart: $(calls)"
+[ "$(line_of '^rm .*opt/link705-tcibridge$')" -lt "$(line_of '^mount -o remount,ro')" ] || fail "tcibridge, live: removed after the card was closed: $(calls)"
+grep -q -x "chown root:root $sys/usr/local/bin/tci-bridge" "$tmp/calls" || fail "tcibridge, live: tci-bridge not given to root: $(grep '^chown' "$tmp/calls")"
+ok "a card that updates with TCIBridge chosen and TCI on: the downloaded copy is removed after try-restart link705-tci, with the card still open; the program is root's"
+old_card_tci; full --no-live
+[ "$rc" -eq 0 ] || fail "tcibridge, --no-live: exit $rc: $(cat "$tmp/err")"
+[ ! -e "$sys/opt/link705-tcibridge" ] || fail "tcibridge, --no-live: the old folder is left"
+ok "without a live part (an image build) the old folder is removed directly"
+old_card_tci; full --files-only
+[ "$rc" -eq 0 ] || fail "tcibridge, --files-only: exit $rc: $(cat "$tmp/err")"
+grep -q '^systemctl' "$tmp/calls" && fail "tcibridge, --files-only: systemd told: $(calls)"
+[ -f "$sys/opt/link705-tcibridge/current/tci-bridge" ] || fail "tcibridge, --files-only: the old folder was removed from a running card, with the TCI server not restarted"
+ok "--files-only on the running card (no --root) leaves the old folder: the TCI server may still run from it"
+old_card_tci; : > "$tmp/rm-fails"; full
+rm -f "$tmp/rm-fails"
+[ "$rc" -eq 0 ] || fail "tcibridge, not removable: exit $rc: $(cat "$tmp/err")"
+grep -q -F "$sys/opt/link705-tcibridge" "$tmp/err" || fail "tcibridge, not removable: not said on standard error: $(cat "$tmp/err")"
+grep -q '^removed .*/opt/link705-tcibridge' "$tmp/out" && fail "tcibridge, not removable: said to be removed"
+[ -d "$sys/opt/link705-tcibridge" ] || fail "tcibridge, not removable: setup: the folder went"
+[ "$(cat "$sys/$share/version")" = "$(cat "$src/VERSION")" ] || fail "tcibridge, not removable: the install did not go on to its end"
+ok "an old folder that cannot be removed: said on standard error, and the install goes on"
+src_was=$src; src=$nsrc
+old_card_tci; full
+[ "$rc" -eq 1 ] && grep -q -x -F "$refusal" "$tmp/err" || fail "no tci-bridge, running card: exit $rc: $(cat "$tmp/err")"
+grep -q -E '^(mount|systemctl)' "$tmp/calls" && fail "no tci-bridge, running card: the card was opened or systemd told: $(calls)"
+[ -d "$sys/opt/link705-tcibridge" ] || fail "no tci-bridge, running card: the old folder went"
+src=$src_was
+ok "on the running card the refusal comes before the card is opened"
+rm -f "$tmp/bin/rm"; hash -r
 
 # ===== The saved radio: a card that updates keeps the radio it serves =====
 # radio-config follows no link on the way to a file, so these roots are named

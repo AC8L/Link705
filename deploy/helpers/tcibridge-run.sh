@@ -5,9 +5,9 @@
 # "TCIBridge"), with the settings of /etc/link705/tci.env in its environment.
 #
 # tcibridge-run check
-#     Whether TCIBridge can run: tci-bridge of the build under
-#     /opt/link705-tcibridge/current and the card's own Hamlib (rigctl and
-#     rigctld in /usr/local/lib/link705/hamlib), each an executable file.
+#     Whether TCIBridge can run: /usr/local/bin/tci-bridge (it comes with the
+#     card's software) and the card's own Hamlib (rigctl and rigctld in
+#     /usr/local/lib/link705/hamlib), each an executable file.
 #     Says nothing and exits 0 when it can; else one line and exit 1.
 #     The unit's first pre-start command, and set-mode's check before TCI is
 #     switched on.
@@ -22,7 +22,9 @@
 #     save", on TCIBridge's own page): radio-config to-tcibridge, with the
 #     sound card's name from "arecord -l". With no radio saved they name
 #     none. Then the program takes this script's place:
-#       tci-bridge --port $TCI_PORT --web-port 58080 --config-dir /run/link705-tci/tcibridge
+#       tci-bridge --port $TCI_PORT --web-port 58081 --config-dir /run/link705-tci/tcibridge
+#     Its page on 58081 is for the card's own use (card-state asks it); port
+#     58080 is tci-page's.
 #     with PATH = the card's stand-ins (tcibridge-bin: the rigctld filter,
 #     arecord, aplay, amixer, avahi-publish-service), the card's Hamlib,
 #     /usr/bin, /bin; TCIBRIDGE_SERIAL_DIR = the ports folder;
@@ -40,14 +42,14 @@
 #     the program, the card's Hamlib, settings, a model, a port or a baud
 #     rate, and for Hamlib's dummy radio (model 1). The exit is rigctl's own.
 #
-# TCIBRIDGE_HOME (/opt/link705-tcibridge/current), TCIBRIDGE_RUN
+# TCIBRIDGE_HOME (/usr/local/bin, the folder of tci-bridge), TCIBRIDGE_RUN
 # (/run/link705-tci), TCIBRIDGE_SAVED (/etc/link705/radio.json),
 # TCIBRIDGE_ARECORD (/usr/bin/arecord), TCIBRIDGE_RX_PAUSE (0.5) and
 # LINK705_LIB (/usr/local/lib/link705) override the paths and the pause
 # (tests). Exit 2: wrong use.
 set -u
 lib=${LINK705_LIB:-/usr/local/lib/link705}
-home=${TCIBRIDGE_HOME:-/opt/link705-tcibridge/current}
+home=${TCIBRIDGE_HOME:-/usr/local/bin}
 rund=${TCIBRIDGE_RUN:-/run/link705-tci}
 saved=${TCIBRIDGE_SAVED:-/etc/link705/radio.json}
 arecord=${TCIBRIDGE_ARECORD:-/usr/bin/arecord}
@@ -67,7 +69,7 @@ held_off=--set-conf=serial_handshake=None,rts_state=OFF,dtr_state=OFF
 ready() {
   local f
   if ! { [ -f "$bridge" ] && [ -x "$bridge" ]; }; then
-    echo "tcibridge-run: TCIBridge is not installed: install it on the TCI tab, or choose Link705 there" >&2
+    echo "tcibridge-run: TCIBridge's program is missing: run the installer, or choose Link705 on the TCI tab" >&2
     return 1
   fi
   for f in "$rigctl" "$rigctld"; do
@@ -116,7 +118,7 @@ esac
 ready || exit 1
 
 mkdir -p "$cfgdir" || { echo "tcibridge-run: cannot make $cfgdir" >&2; exit 1; }
-"$lib/tcibridge-ports" "$ports" || echo "tcibridge-run: the ports folder $ports could not be filled; TCIBridge's page will list no port" >&2
+"$lib/tcibridge-ports" "$ports" || echo "tcibridge-run: the ports folder $ports could not be filled; TCIBridge will find no port" >&2
 text=$("$arecord" -l 2>/dev/null | "$config" to-tcibridge "$saved" "$ports") || text=""
 [ -n "$text" ] || { echo "tcibridge-run: no settings could be made for TCIBridge" >&2; exit 1; }
 # Whatever is in the file's place (a link, a folder) goes first.
@@ -135,4 +137,4 @@ export TCIBRIDGE_SERIAL_DIR="$ports"
 export LINK705_REAL_RIGCTLD="$rigctld"
 export LINK705_MAX_TX="${TCI_MAX_TX_SECONDS:-180}"
 export LINK705_TCIB_CONFIG="$cfg"
-exec "$bridge" --port "${TCI_PORT:-40001}" --web-port 58080 --config-dir "$cfgdir"
+exec "$bridge" --port "${TCI_PORT:-40001}" --web-port 58081 --config-dir "$cfgdir"

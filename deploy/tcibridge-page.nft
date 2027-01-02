@@ -1,0 +1,16 @@
+# Link-705: TCIBridge's own page (port 58081) answers the card itself only.
+# TCIBridge has one listen address for TCI and for its page, so the page would
+# answer on every network the card is on, with no password, and it can change
+# the saved radio. The card keeps it for its own use (the Radio tab's Rig
+# Status, asked through lo), so every other way in is dropped.
+# link705-tcibridge-page.service loads this with "nft -f" before every start
+# of TCIBridge and deletes the table after every stop. The first two lines
+# make the load replace a table left from before.
+table inet link705_tcibridge
+delete table inet link705_tcibridge
+table inet link705_tcibridge {
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname != "lo" tcp dport 58081 drop
+	}
+}

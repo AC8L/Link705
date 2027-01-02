@@ -176,7 +176,13 @@ def modes(clear_failed):
         state, systemd_failed = unit_state(unit)
         error = ""
         if state == "failed":
-            lines = (run("journalctl", "-u", unit, "-n", "5", "-o", "cat", "--no-pager") or "").splitlines()
+            # TCIBridge prints its page's address at every start, and that
+            # page is for the card's own use: more lines of the TCI unit are
+            # read, so that five are left without it.
+            last, hidden = ("50", "Web Config UI listening") if key == "tci" else ("5", None)
+            lines = (run("journalctl", "-u", unit, "-n", last, "-o", "cat", "--no-pager") or "").splitlines()
+            if hidden:
+                lines = [l for l in lines if hidden not in l][-5:]
             error = "\n".join(l for l in lines if "password" not in l.lower()).strip()[:LIMIT]
             if clear_failed and systemd_failed:
                 run("systemctl", "reset-failed", unit)
@@ -398,24 +404,20 @@ def tci_settings(tab):
 
 
 HAT_PLACES = {"/dev/ttySC0": "radio A", "/dev/ttySC1": "radio B"}
-# TCIBridge (beta): the helper tcibridge installs it and writes the drop-in.
-TCIBRIDGE_VERSION_RE = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}-link705\.[0-9]{1,4}")
-TCIBRIDGE_ARCHIVE_RE = re.compile(r"link705-tcibridge-.*-arm64\.tar\.gz")
-TCIBRIDGE_ROOT = "/opt/link705-tcibridge"
+# TCIBridge (beta): it comes with the card's software; the helper tcibridge
+# writes the drop-in.
+TCIBRIDGE_PROGRAM = "/usr/local/bin/tci-bridge"
 TCIBRIDGE_DROPIN = "/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
 TCIBRIDGE_RUNNING = "/run/link705-tci/tcibridge/config.json"
 TCIBRIDGE_HAT = {"Digirig_Zero-Radio_A": "/dev/ttySC0", "Digirig_Zero-Radio_B": "/dev/ttySC1"}
 # The folder TCIBridge lists the card's ports in (tcibridge-run fills it), and
 # the port of its own page on this card (LINK705_TCIBRIDGE_PORT for the tests).
+# That page is for the card's own use; port 58080 is tci-page's.
 TCIBRIDGE_PORTS = "/run/link705-tci/ports"
 try:
-    TCIBRIDGE_WEB_PORT = int(os.environ.get("LINK705_TCIBRIDGE_PORT", "58080"))
+    TCIBRIDGE_WEB_PORT = int(os.environ.get("LINK705_TCIBRIDGE_PORT", "58081"))
 except ValueError:
-    TCIBRIDGE_WEB_PORT = 58080
-
-
-def tcibridge_version(text):
-    return text if isinstance(text, str) and TCIBRIDGE_VERSION_RE.fullmatch(text) else ""
+    TCIBRIDGE_WEB_PORT = 58081
 
 
 def tcibridge_chosen():
@@ -460,40 +462,19 @@ def tcibridge_device(port):
 
 
 def tcibridge():
-    """TCIBridge (beta) on the card. installed: tci-bridge under
-    /opt/link705-tcibridge/current and the card's own Hamlib (rigctl and
-    rigctld) are executable files (tcibridge-run check means the same).
-    version: the name current points at, pinned: the one this card's software
-    names. chosen: the TCI unit starts it. fetch,
-    fetch_reason, fetch_bytes, fetch_total: the install's progress, as for
-    qFT8. rig, port: the radio set on its own page. present: something
-    "tcibridge remove" would take away."""
-    home = under_root(TCIBRIDGE_ROOT)
-    current = os.path.join(home, "current")
+    """TCIBridge (beta) on the card. installed: /usr/local/bin/tci-bridge and
+    the card's own Hamlib (rigctl and rigctld) are executable files
+    (tcibridge-run check means the same). chosen: the TCI unit starts it.
+    rig, port: the radio set on its own page."""
     installed = all(os.path.isfile(p) and os.access(p, os.X_OK)
-                    for p in (os.path.join(current, "tci-bridge"),
+                    for p in (under_root(TCIBRIDGE_PROGRAM),
                               os.path.join(LIB, "hamlib/rigctl"), os.path.join(LIB, "hamlib/rigctld")))
-    try:
-        in_use = tcibridge_version(os.path.basename(os.readlink(current)))
-    except OSError:
-        in_use = ""
-    word, reason = fetch_status("tcibridge-fetch.status", "link705-tcibridge-fetch.service", limit=4096)
     settings = tcibridge_settings()
-    return {"installed": installed, "version": in_use,
-            "pinned": tcibridge_version(first_line(read_text(
-                under_root("/usr/local/share/link705/tcibridge.version")))),
-            "chosen": tcibridge_chosen(), "fetch": word, "fetch_reason": reason,
-            "fetch_bytes": fetch_bytes("/var/lib/link705/staging-tcibridge", TCIBRIDGE_ARCHIVE_RE),
-            "fetch_total": fetch_total("tcibridge-fetch.size"),
-            "rig": settings.get("rig_name", ""),
-            "port": tcibridge_device(settings.get("serial_port", "")),
-            "present": any(os.path.lexists(under_root(p))
-                           for p in (TCIBRIDGE_ROOT, TCIBRIDGE_DROPIN))}
+    return {"installed": installed, "chosen": tcibridge_chosen(), "rig": settings.get("rig_name", ""),
+            "port": tcibridge_device(settings.get("serial_port", ""))}
 
 
-NO_TCIBRIDGE = {"installed": False, "version": "", "pinned": "", "chosen": False, "fetch": "",
-                "fetch_reason": "", "fetch_bytes": None, "fetch_total": None, "rig": "", "port": "",
-                "present": False}
+NO_TCIBRIDGE = {"installed": False, "chosen": False, "rig": "", "port": ""}
 
 
 # The Radio tab's "Rig Status". The program that holds a radio's CAT port (the

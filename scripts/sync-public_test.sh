@@ -69,20 +69,12 @@ grep -q "third_party/xara/note.txt" "$tmp/out" || fail "the refusal does not nam
 [ -z "$(git -C "$w" status --porcelain)" ] || fail "something was copied after a refusal"
 ok "the private commit address under third_party: refused, named, nothing copied"
 
-# TCIBridge's checksum of all zeros stands for a release that is not published
-# yet: a card with it could install nothing, so it is not synced.
 git -C "$p" rm -q third_party/xara/note.txt
 mkdir -p "$p/deploy"
-printf '%064d  link705-tcibridge-1.0.6-link705.1-arm64.tar.gz\n' 0 > "$p/deploy/tcibridge.sha256"
 git -C "$p" add -A; git -C "$p" commit -q -m three
-"$BASH" "$p/scripts/sync-public.sh" "$w" > "$tmp/out" 2>&1 && fail "TCIBridge's placeholder checksum was not refused"
-grep -q "deploy/tcibridge.sha256" "$tmp/out" || fail "the refusal does not name the checksum file: $(cat "$tmp/out")"
-[ -z "$(git -C "$w" status --porcelain)" ] || fail "something was copied after the placeholder was refused"
-printf '%064d  link705-tcibridge-1.0.6-link705.1-arm64.tar.gz\n' 1 > "$p/deploy/tcibridge.sha256"
-git -C "$p" add -A; git -C "$p" commit -q -m four
-"$BASH" "$p/scripts/sync-public.sh" "$w" > "$tmp/out" 2>&1 || fail "a real TCIBridge checksum was refused: $(cat "$tmp/out")"
-cmp -s "$p/deploy/tcibridge.sha256" "$w/deploy/tcibridge.sha256" || fail "the checksum file was not copied"
-# The second Hamlib's commit of all zeros: not pinned yet, the same.
+"$BASH" "$p/scripts/sync-public.sh" "$w" > "$tmp/out" 2>&1 || fail "the sync after the note went was refused: $(cat "$tmp/out")"
+# The second Hamlib's commit of all zeros stands for not pinned yet: nothing
+# builds with it, so it is not synced.
 git -C "$w" add -A; git -C "$w" commit -q -m synced
 printf 'REPO=https://github.com/AC8L/Hamlib.git\nCOMMIT=%040d\n' 0 > "$p/deploy/hamlib-stream.source"
 git -C "$p" add -A; git -C "$p" commit -q -m zeros
@@ -94,7 +86,6 @@ git -C "$p" add -A; git -C "$p" commit -q -m pinned
 "$BASH" "$p/scripts/sync-public.sh" "$w" > "$tmp/out" 2>&1 || fail "a real commit of the second Hamlib was refused: $(cat "$tmp/out")"
 cmp -s "$p/deploy/hamlib-stream.source" "$w/deploy/hamlib-stream.source" || fail "the second Hamlib's source file was not copied"
 ok "the second Hamlib's commit of all zeros (not pinned yet): refused, named, nothing copied; a real one is synced"
-ok "TCIBridge's checksum of all zeros (release not published): refused, named, nothing copied; a real one is synced"
 
 # Pictures: what scripts/image-metadata.py finds, cannot read or is not there
 # to look at is not published. A made-up JPEG: \377\330 starts it, \377\332 is

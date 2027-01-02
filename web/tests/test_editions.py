@@ -37,7 +37,7 @@ def package_card(*modes, **words):
     card_pages.tci_on(state, card)
     card_pages.varanny_on(state, card)
     card_pages.hamlib_on(state, card)
-    state["tcibridge"].update(installed=True, version="1.0.6-link705.1", chosen=True, present=True)
+    state["tcibridge"].update(installed=True, chosen=True)
     state["qft8"].update(installed=False, present=False)
     state["hosts"] = ["localhost", "127.0.0.1"]
     state["network"].update(on="none", mdns="shack.local")
@@ -101,6 +101,13 @@ def test_the_table_names_only_real_routes():
     assert EDITIONS["card"].routes is None
     for name in PACKAGES:
         assert EDITIONS[name].routes and EDITIONS[name].routes <= real, name
+
+
+def test_no_edition_installs_or_removes_tcibridge():
+    gone = {"/tci/tcibridge/install", "/tci/tcibridge/remove"}
+    for name in EDITIONS:
+        rules = {r.rule for r in create_app(FakeCard(), edition=name).url_map.iter_rules()}
+        assert not rules & gone and not (EDITIONS[name].routes or set()) & gone, name
 
 
 def test_every_edition_has_every_text():

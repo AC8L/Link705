@@ -11,10 +11,18 @@ judged as a whole and never by its first word):
 
     f   m   t   F <hertz>   M <mode> <passband>   T <0-3>
     L <level> <value>       (not for the Lab599 radios)
+    +w FL;   +W FL<0-3><0-1>; 0     (for the TX-500MP alone, model 2060)
 
 Every other line is answered "RPRT -11" and never reaches the radio: for the
 Lab599 radios (Hamlib models 2050 and 2060) that is also a level such as
-"L RFPOWER", for which Hamlib probes the radio with PC000; and PC255;. And:
+"L RFPOWER", for which Hamlib probes the radio with PC000; and PC255;.
+
+The two lines for the TX-500MP are its receive filter, which the radio chooses
+by number and Hamlib's model does not choose at all: "+w FL;" has rigctld
+write FL; and read the radio's answer (FLab;: a the receive filter, b the
+transmit filter), "+W FLab; 0" has it write FLab; and read nothing. These two
+spellings are the whole of it: no other raw command, and no other text in
+these, reaches the radio. And:
 
 - a mode of CW or CWR is answered "RPRT -1", for every radio (as the card's
   own TCI server never selects CW);
@@ -34,8 +42,10 @@ Lab599 radios (Hamlib models 2050 and 2060) that is also a level such as
   second;
 - the real rigctld ends with the filter, however the filter ends.
 
-TCIBridge asks only f, m, t, F, M, T and levels, each answered as its own
-reader expects (f and t one line, m two, anything else up to a RPRT line).
+TCIBridge asks only f, m, t, F, M, T, levels and the two filter lines, each
+answered as its own reader expects (f and t one line, m two, a filter line up
+to the line that has RPRT in it, as rigctld ends a raw answer with a NUL and
+no line end; anything else up to a RPRT line).
 
 Environment: LINK705_REAL_RIGCTLD (the real program; tcibridge-run names the
 one of the card's TCIBridge build, default ../hamlib/bin/rigctld beside this
@@ -95,6 +105,9 @@ LAB599 = (2050, 2060)      # Hamlib's Lab599 TX-500 and TX-500MP
 NUMBER = r"\d+(?:\.\d+)?"
 FORMS = ("[fmt]", "F " + NUMBER, r"M [A-Za-z][A-Za-z0-9-]* -?\d+", "T [0-3]")
 LEVELS = ("L [A-Z][A-Z0-9_]* -?" + NUMBER,)
+TX500MP = 2060
+# The TX-500MP's receive filter by number: read, and set with no answer read.
+FILTER_READ, FILTER_SET = r"\+w FL;", r"\+W FL[0-3][01]; 0"
 
 
 def refused(words, model):
@@ -105,9 +118,13 @@ def refused(words, model):
     if not words and not lab:
         return None
     text = " ".join(words)
-    known = any(re.fullmatch(form, text) for form in (FORMS if lab else FORMS + LEVELS))
+    forms = FORMS if lab else FORMS + LEVELS
+    if model == TX500MP:
+        forms += (FILTER_READ, FILTER_SET)
+    known = any(re.fullmatch(form, text) for form in forms)
     if lab and not known:
-        return "only frequency, mode and PTT are passed on for this radio", b"RPRT -11\n"
+        what = "frequency, mode, PTT and the receive filter" if model == TX500MP else "frequency, mode and PTT"
+        return f"only {what} are passed on for this radio", b"RPRT -11\n"
     if any(word.upper() in ("CW", "CWR") for word in words):
         return "CW and CW-R are never selected", b"RPRT -1\n"
     if not known:
@@ -215,14 +232,15 @@ class Filter:
 
     async def answer(self, up_r, cmd):
         """The real rigctld's answer, by TCIBridge's own rules: f and t one
-        line, m two lines, anything else up to a RPRT line."""
+        line, m two lines, a filter line (the extended form) up to the line
+        with RPRT in it, anything else up to a RPRT line."""
         lines = []
         while True:
             raw = await asyncio.wait_for(up_r.readline(), 5)
             if not raw:
                 raise ConnectionError("rigctld closed")
             lines.append(raw)
-            if raw.startswith(b"RPRT "):
+            if raw.startswith(b"RPRT ") or (cmd.startswith("+") and b"RPRT " in raw):
                 break
             if cmd in ("f", "t") and len(lines) == 1:
                 break
@@ -256,6 +274,8 @@ class Filter:
                 if cmd == "T" and parts[1] != "0" and self.keyed_at is None:
                     self.keyed_at, self.keyed_by = time.monotonic(), me
                     log(f"keyed ({line})")
+                if re.fullmatch(FILTER_SET, line):
+                    log(f"receive filter set ({line})")
                 up_w.write(line.encode("latin1") + b"\n")
                 await up_w.drain()
                 lines = await self.answer(up_r, cmd)

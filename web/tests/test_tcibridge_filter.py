@@ -39,6 +39,18 @@ def serve(c):
             f.write(b"RPRT -5\n")
             f.flush()
             continue
+        # A raw command in the extended form, as Hamlib 5's rigctld answers it
+        # (bench, 2027-01-01): the radio's answer ends with a NUL and no line
+        # end, and a radio that says nothing leaves "Reply: " with the report.
+        if line == "+w FL;":
+            quiet = os.path.exists(os.path.join(d, "fl-silent"))
+            f.write(b"send_cmd: FL;\nReply: " + (b"" if quiet else b"FL00;\x00") + b"RPRT 0\n")
+            f.flush()
+            continue
+        if line.startswith("+W "):
+            f.write(b"send_cmd_rx: " + line[3:].encode() + b"\nReply: \x00RPRT 0\n")
+            f.flush()
+            continue
         f.write({"f": b"14074000\n", "m": b"USB\n2400\n", "t": b"0\n"}.get(word, b"RPRT 0\n"))
         f.flush()
 while True:
@@ -166,6 +178,44 @@ def test_lab599_gets_only_frequency_mode_and_ptt(run, model):
     r = run(model)
     for line in ("L RFPOWER 0.5", "l RFPOWER", "w PC;", "\\dump_caps", "\\set_level RFPOWER 1",
                  "V VFOB", "\\send_cmd MD3;", "", "J 100"):
+        assert r.ask(line) == ["RPRT -11"], line
+    assert r.sent() == []
+
+
+# --- the TX-500MP's receive filter, chosen by number ---
+
+def test_tx500mp_reads_and_sets_its_receive_filter(run):
+    r = run(2060)
+    f = r.connect()
+    assert r.ask("+w FL;", 2, f=f) == ["send_cmd: FL;", "Reply: FL00;\x00RPRT 0"]
+    assert r.ask("+W FL11; 0", 2, f=f) == ["send_cmd_rx: FL11; 0", "Reply: \x00RPRT 0"]
+    assert r.ask("f", f=f) == ["14074000"]          # the answers are still in step
+    (r.dir / "fl-silent").touch()                   # a radio that says nothing to FL;
+    assert r.ask("+w FL;", 2, f=f) == ["send_cmd: FL;", "Reply: RPRT 0"]
+    assert r.ask("t", f=f) == ["0"]
+    f.close()
+    assert r.sent() == ["+w FL;", "+W FL11; 0", "f", "+w FL;", "t"]
+    assert "receive filter set (+W FL11; 0)" in (r.dir / "filter.log").read_text()
+
+
+RAW_BUT_NOT_THE_FILTER = (
+    "w FL;", "W FL11; 0", "+w FL", "+w FL;FL;", "+w FL11;", "+W FL11;", "+W FL11; 5", "+W FL11; 00",
+    "+W FL41; 0", "+W FL12; 0", "+W FL1; 0", "+W FL111; 0", "+w MD3;", "+W MD3; 0", "+w TX;", "+W TX; 0",
+    "+W FL11;TX; 0", "+w FL; T 1", "+w FL; +w FL;", "+\\send_cmd FL;", "+f", "+T 1", "+M CW 0", "+w fl;",
+    "+W FL11; 0 0", "\\send_cmd_rx FL11; 0")
+
+
+def test_tx500mp_gets_no_other_raw_command(run):
+    r = run(2060)
+    for line in RAW_BUT_NOT_THE_FILTER:
+        assert r.ask(line) == ["RPRT -11"], line
+    assert r.sent() == []
+
+
+@pytest.mark.parametrize("model", [1, 2050, 3073])
+def test_the_filter_lines_are_for_the_tx500mp_alone(run, model):
+    r = run(model)
+    for line in ("+w FL;", "+W FL11; 0"):
         assert r.ask(line) == ["RPRT -11"], line
     assert r.sent() == []
 

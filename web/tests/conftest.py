@@ -66,11 +66,9 @@ def default_state():
         "hamlib": {"installed": True, "version": "", "port": 4532, "bind": "", "tailscale": "",
                    "max_tx": 180, "radio": {"name": "", "cat_device": "", "cat_baud": None,
                                             "chosen": False, "place": "usb"}},
-        # TCIBridge (beta) not installed: card-state's form on a card with
-        # this release's pin.
-        "tcibridge": {"installed": False, "version": "", "pinned": "1.0.6-link705.1",
-                      "chosen": False, "fetch": "", "fetch_reason": "", "fetch_bytes": None,
-                      "fetch_total": None, "rig": "", "port": "", "present": False},
+        # TCIBridge (beta) without its program and not chosen: card-state's
+        # empty form.
+        "tcibridge": {"installed": False, "chosen": False, "rig": "", "port": ""},
         "bridge": {"name": "TX-500MP", "name_own": "link705", "name_set": True,
                    "has_password": True, "tx_volume": 70},
         "qft8": {"installed": True, "fetch": "done", "fetch_reason": "", "version": "3.39",

@@ -6,7 +6,10 @@
 # The image is DEBIAN of deploy/build-images.conf (here a made-up one), and a
 # changed one builds again. No test builds anything or uses the network: git, docker, make, strip, uname
 # and nproc are fakes, and the source's bootstrap and configure are scripts
-# the fake git makes. --stream, the second Hamlib, has cases of its own.
+# the fake git makes. --stream, the second Hamlib, has cases of its own: its
+# rigctld can announce itself, with Avahi's client library linked in, whose
+# version and copyright notice go beside it (readelf and dpkg-query are fakes
+# too, and the notice is a file of the test's).
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/build-hamlib.sh"
@@ -59,7 +62,7 @@ case "\$1" in
   init) for d; do :; done; mkdir -p "\$d" ;;
   checkout)
     printf '#!/bin/sh\necho bootstrap >> "$tmp/calls"\n' > "\$dir/bootstrap"
-    printf '#!/bin/sh\necho "configure \$*" >> "$tmp/calls"\nfor a; do case "\$a" in --prefix=*) echo "\${a#--prefix=}" > "$tmp/prefix";; esac; done\n' > "\$dir/configure"
+    printf '#!/bin/sh\necho "configure \$*" >> "$tmp/calls"\nprintf "%%s\\\\n" "\$@" > "$tmp/args"\nfor a; do case "\$a" in --prefix=*) echo "\${a#--prefix=}" > "$tmp/prefix";; esac; done\n' > "\$dir/configure"
     chmod +x "\$dir/bootstrap" "\$dir/configure"
     echo "GPL text" > "\$dir/COPYING"; echo "LGPL text" > "\$dir/COPYING.LIB" ;;
   rev-parse) cat "$tmp/head" ;;
@@ -173,6 +176,7 @@ grep -q -E '^configure .*--enable-static --disable-shared --without-cxx-binding 
 grep -q '^strip .*rigctl ' "$tmp/calls" && grep -q '^strip .*rigctld' "$tmp/calls" || fail "not stripped: $(calls)"
 grep -q -x 'make -j4' "$tmp/calls" || fail "without BUILD_JOBS make does not run one job a processor: $(calls)"
 [ "$(tail -n 1 "$tmp/calls")" = 'sync stamp=none programs=there' ] || fail "the programs are not synced before the stamp is written: $(calls)"
+grep -q AVAHI "$tmp/calls" && fail "the first Hamlib's configure gets Avahi: $(calls)"
 ok "--native fetches the one commit, builds static, strips, and puts the two programs, the list and the licences in OUT"
 
 : > "$tmp/calls"
@@ -270,7 +274,26 @@ ssrc="$tmp/hamlib-stream.source"
 printf 'REPO=https://example.invalid/Hamlib-stream.git\nCOMMIT=%s\n' "$commit" > "$ssrc"
 export HAMLIB_STREAM_SOURCE="$ssrc"
 printf 'stream_sndcard_capture: "a"\nstream_sndcard_playback: "b"\n' > "$tmp/tokens"
-printf 'Usage: rigctld [OPTION]...\n      --guard   x\n' > "$tmp/help"
+printf 'Usage: rigctld [OPTION]...\n      --guard   x\n      --announce[=NAME]   x\n' > "$tmp/help"
+# What readelf says the built program needs: needs <library>...
+needs() { for l; do echo " 0x0000000000000001 (NEEDED)             Shared library: [$l]"; done > "$tmp/needed"; }
+fake readelf <<EOT
+#!/bin/sh
+cat "$tmp/needed"
+EOT
+# dpkg-query: the version of libavahi-client-dev, as $tmp/avahi-version has it;
+# without that file the package is not there.
+fake dpkg-query <<EOT
+#!/bin/sh
+echo "dpkg-query \$*" >> "$tmp/calls"
+[ "\$*" = '-W -f=\${Version}\n libavahi-client-dev' ] || exit 2
+cat "$tmp/avahi-version" 2>/dev/null
+EOT
+echo 0.8-16 > "$tmp/avahi-version"
+printf 'Files: *\nCopyright: the Avahi developers\n' > "$tmp/avahi-copyright"
+export AVAHI_COPYRIGHT="$tmp/avahi-copyright"
+stream_libs='libavahi-common.so.3 libdbus-1.so.3 libasound.so.2 libm.so.6 libc.so.6 ld-linux-aarch64.so.1'
+needs $stream_libs
 # stream_program <machine byte> <listing file>: the built rigctld, which also
 # lists its tokens and its options.
 stream_program() {
@@ -301,13 +324,18 @@ ok "--stream with a commit of zeros (not pinned yet), with no commit, with --tar
 run --stream --native "$tmp/s"
 [ "$rc" -eq 0 ] || fail "--stream --native: exit $rc: $(cat "$tmp/err")"
 [ ! -s "$tmp/err" ] || fail "--stream --native: said on standard error: $(cat "$tmp/err")"
-[ "$(ls -A "$tmp/s" | LC_ALL=C sort | tr '\n' ' ')" = ".stamp COPYING COPYING.LIB rigctld " ] || fail "--stream: OUT holds: $(ls -A "$tmp/s")"
+[ "$(ls -A "$tmp/s" | LC_ALL=C sort | tr '\n' ' ')" = ".stamp AVAHI-COPYRIGHT AVAHI-VERSION COPYING COPYING.LIB rigctld " ] || fail "--stream: OUT holds: $(ls -A "$tmp/s")"
+cmp -s "$tmp/avahi-copyright" "$tmp/s/AVAHI-COPYRIGHT" || fail "--stream: AVAHI-COPYRIGHT is not the package's: $(cat "$tmp/s/AVAHI-COPYRIGHT")"
+[ "$(cat "$tmp/s/AVAHI-VERSION"; echo .)" = $'0.8-16\n.' ] || fail "--stream: AVAHI-VERSION: $(cat "$tmp/s/AVAHI-VERSION")"
 [ -x "$tmp/s/rigctld" ] || fail "--stream: rigctld is not executable"
 grep -q -x "git -C .* fetch -q --depth 1 https://example.invalid/Hamlib-stream.git $commit" "$tmp/calls" || fail "--stream: not a shallow fetch of its own commit: $(calls)"
-grep -q -E '^configure .*--enable-static --disable-shared --without-cxx-binding --without-libusb --without-readline --without-samplerate$' "$tmp/calls" ||
+grep -q -E '^configure .*--enable-static --disable-shared --without-cxx-binding --without-libusb --without-readline --without-samplerate --without-k4-network --without-indi AVAHI_CLIENT_LIBS=' "$tmp/calls" ||
   fail "--stream: configure's options: $(calls)"
+avahi='AVAHI_CLIENT_LIBS=-l:libavahi-client.a -lavahi-common -ldbus-1'
+[ "$(grep -c AVAHI "$tmp/args")" -eq 1 ] && grep -q -x -e "$avahi" "$tmp/args" ||
+  fail "--stream: configure does not get '$avahi' once, as one argument: $(cat "$tmp/args")"
 grep -q '^strip .*rigctld' "$tmp/calls" || fail "--stream: not stripped: $(calls)"
-ok "--stream --native builds the commit of hamlib-stream.source without libsamplerate and leaves rigctld and the two licences"
+ok "--stream --native builds the commit of hamlib-stream.source without libsamplerate, the K4 network backend and INDI, and leaves rigctld, the two licences, and the version and copyright notice of the Avahi linked in"
 
 : > "$tmp/calls"
 run --stream --native "$tmp/s"; [ "$rc" -eq 0 ] && grep -q 'up to date' "$tmp/stdout" || fail "--stream, second run: exit $rc"
@@ -320,7 +348,7 @@ cp "$tmp/ssrc" "$ssrc"; echo "DEBIAN=${debian%?}2" > "$images"
 run --stream --check "$tmp/s"; [ "$rc" -eq 3 ] || fail "a changed image: --stream --check: exit $rc, not 3"
 echo "DEBIAN=$debian" > "$images"
 run --check "$tmp/s"; [ "$rc" -eq 3 ] || fail "the second Hamlib passed for the first: exit $rc, not 3"
-for f in rigctld COPYING COPYING.LIB; do
+for f in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do
   mv "$tmp/s/$f" "$tmp/whole"
   run --stream --check "$tmp/s"; [ "$rc" -eq 3 ] || fail "--stream --check without $f: exit $rc, not 3"
   mv "$tmp/whole" "$tmp/s/$f"
@@ -340,11 +368,33 @@ grep -v capture "$tmp/tokens-good" > "$tmp/tokens"; refuse_stream "no capture to
 grep -v playback "$tmp/tokens-good" > "$tmp/tokens"; refuse_stream "no playback token" stream_sndcard_playback
 cp "$tmp/tokens-good" "$tmp/tokens"
 grep -v guard "$tmp/help-good" > "$tmp/help"; refuse_stream "no --guard" '--guard'
+grep -v announce "$tmp/help-good" > "$tmp/help"
+refuse_stream "no --announce" 'was built without DNS-SD: libavahi-client-dev is missing, or its link test failed'
 cp "$tmp/help-good" "$tmp/help"
+needs $stream_libs libavahi-client.so.3
+refuse_stream "Avahi's client library not linked in" "needs libavahi-client.so.3: Avahi's client library was not linked in"
+for l in libsystemd.so.0 libsamplerate.so.0 ld-linux-x86-64.so.2; do
+  needs $stream_libs $l; refuse_stream "a program that needs $l" "needs $l, which"
+done
+for l in '' libasound.so.2; do
+  needs $l; refuse_stream "a program that needs only '$l'" 'names no libc\.so\.6'
+done
+needs $stream_libs
+rm "$tmp/avahi-version"
+refuse_stream "no version of Avahi" 'the version of libavahi-client-dev, which is linked in, could not be read'
+for text in '' $'0.8-16\n0.8-17'; do
+  printf '%s\n' "$text" > "$tmp/avahi-version"
+  refuse_stream "Avahi's version '$text'" 'the version of libavahi-client-dev, which is linked in, could not be read'
+done
+echo 0.8-16 > "$tmp/avahi-version"
+mv "$tmp/avahi-copyright" "$tmp/avahi-away"
+refuse_stream "no copyright notice of Avahi" "Avahi's copyright notice, $tmp/avahi-copyright, is missing"
+: > "$tmp/avahi-copyright"; refuse_stream "an empty copyright notice of Avahi" "Avahi's copyright notice, $tmp/avahi-copyright, is missing"
+mv "$tmp/avahi-away" "$tmp/avahi-copyright"
 stream_program 267 "$tmp/listing-old" > "$tmp/built"; refuse_stream "no model 2060" 2060
 stream_program 076 "$tmp/listing" > "$tmp/built"; refuse_stream "x86-64" aarch64
 stream_program 267 "$tmp/listing" > "$tmp/built"
-ok "--stream refuses a rigctld without the sound card tokens, without --guard, without model 2060 or not for aarch64 (exit 1), nothing left in OUT"
+ok "--stream refuses a rigctld without the sound card tokens, --guard, --announce or model 2060, one not for aarch64, one that needs Avahi's client library or a library a card does not have, or names no libc.so.6, and a build without Avahi's version or copyright notice (exit 1), nothing left in OUT"
 
 # In a container: the whole command, in a tree of its own.
 fake docker <<EOT
@@ -354,7 +404,8 @@ for a in "\$@"; do
   case "\$a" in *:/out)
     d=\${a%:/out}
     cp "$tmp/built" "\$d/rigctld"; chmod 755 "\$d/rigctld"
-    for n in COPYING COPYING.LIB .stamp; do echo x > "\$d/\$n"; done ;;
+    for n in COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION .stamp; do echo x > "\$d/\$n"; done
+    [ ! -e "$tmp/docker-leaves-out" ] || rm "\$d/\$(cat "$tmp/docker-leaves-out")" ;;
   esac
 done
 EOT
@@ -368,21 +419,28 @@ cp "$ssrc" "$stree/deploy/hamlib-stream.source"; cp "$images" "$stree/deploy/bui
 cat > "$tmp/want" <<EOT
 docker run --rm --platform linux/arm64 -v $stree/scripts:/scripts:ro -v $stree/deploy/hamlib-stream.source:/hamlib.source:ro -v $stree/deploy/build-images.conf:/build-images.conf:ro -v $stree/bin/hamlib-stream-arm64:/out -e HAMLIB_STREAM_SOURCE=/hamlib.source -e BUILD_IMAGES=/build-images.conf -e HOST_UID=$(id -u) -e HOST_GID=$(id -g) -e BUILD_JOBS $debian bash -c 
       set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
       apt-get update -qq
-      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config libasound2-dev >/dev/null
+      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config libasound2-dev libavahi-client-dev >/dev/null
       bash /scripts/build-hamlib.sh --stream --native /out
-      cd /out && chown "\$HOST_UID:\$HOST_GID" rigctld COPYING COPYING.LIB .stamp
+      cd /out && chown "\$HOST_UID:\$HOST_GID" rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION .stamp
 EOT
 grep -v '^sync' "$tmp/calls" | diff "$tmp/want" - >"$tmp/diff" || fail "--stream: the docker command: $(cat "$tmp/diff")"
-[ "$(ls -A "$stree/bin/hamlib-stream-arm64" | LC_ALL=C sort | tr '\n' ' ')" = ".stamp COPYING COPYING.LIB rigctld " ] && [ ! -e "$stree/bin/hamlib-arm64" ] ||
+[ "$(ls -A "$stree/bin/hamlib-stream-arm64" | LC_ALL=C sort | tr '\n' ' ')" = ".stamp AVAHI-COPYRIGHT AVAHI-VERSION COPYING COPYING.LIB rigctld " ] && [ ! -e "$stree/bin/hamlib-arm64" ] ||
   fail "--stream: bin/ holds: $(ls -A "$stree/bin")"
 : > "$tmp/calls"
 (unset HAMLIB_SOURCE HAMLIB_STREAM_SOURCE BUILD_IMAGES
   bash "$stree/scripts/build-hamlib.sh" --stream --check) >/dev/null 2>&1 || fail "--stream --check after the container: not up to date"
-ok "--stream builds in the Debian 13 arm64 container, with libasound2-dev, into bin/hamlib-stream-arm64"
+ok "--stream builds in the Debian 13 arm64 container, with libasound2-dev and libavahi-client-dev, into bin/hamlib-stream-arm64"
+for f in AVAHI-COPYRIGHT AVAHI-VERSION; do
+  echo "$f" > "$tmp/docker-leaves-out"; run --stream "$tmp/sd"
+  [ "$rc" -eq 1 ] && grep -q "did not leave .*/$f" "$tmp/err" && empty "$tmp/sd" || fail "a container that leaves no $f: exit $rc, or something kept: $(cat "$tmp/err") $(ls -A "$tmp/sd")"
+done
+rm "$tmp/docker-leaves-out"
+ok "a container that leaves no version or copyright notice of Avahi is refused (exit 1), nothing kept"
 
 # As the cases below expect them.
-unset HAMLIB_STREAM_SOURCE
+unset HAMLIB_STREAM_SOURCE AVAHI_COPYRIGHT
 fake docker <<EOT
 #!/bin/sh
 echo "docker \$*" >> "$tmp/calls"
@@ -418,6 +476,7 @@ EOT
 grep -v '^sync' "$tmp/calls" | diff "$tmp/want" - >"$tmp/diff" || fail "the docker command changed: $(cat "$tmp/diff")"
 want=$(cd "$tree" && cat deploy/hamlib.source deploy/build-images.conf scripts/build-hamlib.sh | sha256 | cut -d' ' -f1)
 [ "$(cat "$tree/bin/hamlib-arm64/.stamp")" = "$want" ] || fail "without --target: the output folder or the stamp changed"
+grep -q avahi "$tmp/calls" && fail "the first Hamlib's container gets Avahi: $(calls)"
 ok "without --target the docker command, the output folder and the stamp are as they were"
 [ "$(ls -A "$tree/bin/hamlib-arm64" | LC_ALL=C sort | tr '\n' ' ')" = ".stamp COPYING COPYING.LIB models.txt rigctl rigctld " ] ||
   fail "without --target OUT holds: $(ls -A "$tree/bin/hamlib-arm64")"
@@ -482,10 +541,6 @@ fake uname <<EOT
 #!/bin/sh
 case "\$1" in -m) cat "$tmp/machine" ;; *) cat "$tmp/system" ;; esac
 EOT
-fake readelf <<EOT
-#!/bin/sh
-cat "$tmp/needed"
-EOT
 fake lipo <<EOT
 #!/bin/sh
 grep -q MACHO "\$2" && echo arm64
@@ -508,7 +563,6 @@ mkdir -p "$tree/bin/packages/darwin-arm64-autotools/bin"
 cp "$tmp/bin/make" "$tmp/bin/strip" "$tmp/bin/lipo" "$tmp/bin/otool" "$tmp/bin/sysctl" "$tree/bin/packages/darwin-arm64-autotools/bin/"
 EOT
 for t in m4 pkgconf autoconf automake libtool; do echo "$t 1.0 https://example.invalid/$t-1.0.tar.gz $(printf '0%.0s' $(seq 64))"; done > "$tree/packaging/common/sources.conf"
-needs() { for l; do echo " 0x0000000000000001 (NEEDED)             Shared library: [$l]"; done > "$tmp/needed"; }
 echo Linux > "$tmp/system"; pk="$tree/bin/packages"
 
 : > "$tmp/calls"
@@ -566,6 +620,7 @@ echo aarch64 > "$tmp/machine"; : > "$tmp/calls"
 run --target linux-arm64 --native "$tmp/tar"
 [ "$rc" -eq 0 ] || fail "--target linux-arm64 --native: exit $rc: $(cat "$tmp/err")"
 grep -q bootstrap "$tmp/calls" || fail "setup: bootstrap did not run: $(calls)"
+grep -q '^configure ' "$tmp/calls" && ! grep -q -i avahi "$tmp/calls" || fail "a --target build's configure gets Avahi: $(calls)"
 made="$tmp/tar/hamlib-$commit.tar"
 [ -s "$made" ] || fail "no hamlib-<COMMIT>.tar: $(ls -A "$tmp/tar")"
 tar -tf "$made" | grep -v '/$' | LC_ALL=C sort > "$tmp/in-tar"

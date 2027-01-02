@@ -73,8 +73,7 @@ def hamlib_on(state, card):
 
 def tcibridge_chosen(state, card):
     tci_on(state, card)
-    state["tcibridge"].update(installed=True, version="1.0.6-link705.1", chosen=True, present=True,
-                              rig="Icom IC-7300", port=CAT)
+    state["tcibridge"].update(installed=True, chosen=True, rig="Icom IC-7300", port=CAT)
 
 
 def extras_on(state, card):

@@ -30,12 +30,20 @@ n=\$(( \$(cat "$tmp/keep-n" 2>/dev/null || echo 0) + 1 )); echo \$n > "$tmp/keep
 [ -e "$tmp/keep-never" ] && { echo "no radio set" >&2; exit 3; }
 cat "$tmp/keep-out"
 EOF
+# rigctld --help: logs the question to help-log, prints rig-help, and hangs
+# while help-hang exists or fails while help-fails does.
 # rigctld: logs its arguments and its ALSA_CONFIG_PATH, and what the bind file
 # holds as it starts; on TERM logs and ends 0, or goes on while rig-stubborn
 # exists; ends by itself with exit 0 after 0.5 s while rig-dies exists.
 rigctld="$tmp/lib/hamlib-stream/rigctld"
 cat > "$rigctld" <<EOF
 #!/usr/bin/env bash
+if [ "\$*" = --help ]; then
+  echo "rigctld --help" >> "$tmp/help-log"
+  cat "$tmp/rig-help"
+  [ ! -e "$tmp/help-hang" ] || { sleep 600 & echo \$! | tee -a "$tmp/sleepers" > "$tmp/help-pid"; wait; }
+  [ ! -e "$tmp/help-fails" ]; exit
+fi
 trap 'echo "rigctld TERM" >> "$tmp/log"; [ -e "$tmp/rig-stubborn" ] || exit 0' TERM
 echo \$\$ > "$tmp/rig-pid"
 cat "$run/bind" > "$tmp/bind-at-start" 2>/dev/null || echo missing > "$tmp/bind-at-start"
@@ -70,7 +78,18 @@ cat > "$tmp/lib/tci-run" <<EOF
 echo "tci-run \$* TCI_SERVING=\$TCI_SERVING" >> "$tmp/log"
 [ ! -e "$tmp/rx-fails" ]
 EOF
-chmod 0755 "$tmp/lib/radio-config" "$rigctld" "$tmp/lib/tailscale-bind" "$tmp/lib/tci-run"
+# hamlib-announce: logs how it was called to announce-log, prints announce-name
+# (when there is one) and fails while announce-fails exists; hangs while
+# announce-hang exists.
+cat > "$tmp/lib/hamlib-announce" <<EOF
+#!/usr/bin/env bash
+echo "hamlib-announce \$*" >> "$tmp/announce-log"
+[ ! -e "$tmp/announce-hang" ] || { sleep 600 & echo \$! | tee -a "$tmp/sleepers" > "$tmp/announce-pid"; wait; }
+cat "$tmp/announce-name" 2>/dev/null
+[ ! -e "$tmp/announce-fails" ]
+EOF
+chmod 0755 "$tmp/lib/radio-config" "$rigctld" "$tmp/lib/tailscale-bind" "$tmp/lib/tci-run" "$tmp/lib/hamlib-announce"
+name='Lab599 TX-500MP (tx500mp)'
 
 real_python=$(command -v python3)
 off=serial_handshake=None,rts_state=OFF,dtr_state=OFF
@@ -85,7 +104,9 @@ saved() {
     grep -v "^$k=" "$tmp/keep-out" > "$tmp/keep-new"; echo "$kv" >> "$tmp/keep-new"; mv "$tmp/keep-new" "$tmp/keep-out"
   done
 }
-reset() { rm -f "$tmp/rx-fails" "$tmp/rig-stubborn" "$tmp/ts-pids" "$tmp/bind-at-start" "$tmp/keep-n" "$tmp/keep-args" "$tmp/keep-never" "$tmp/keep-fail" "$tmp/rig-dies" "$tmp/rig-pid" "$tmp/alsa" "$tmp/args" "$tmp/ts-answer" "$tmp/ts-hang" "$tmp/ts-once" "$tmp/starting" "$tmp/status-at-start" "$tmp/requests" "$run"/*; rm -rf "$tmp/tcp"; : > "$tmp/log"; : > "$tmp/ts-log"; : > "$tmp/port"; }
+# rig_help: the --help of a rigctld that can announce itself, as Hamlib words it.
+rig_help() { printf 'Usage: rigctld [OPTION]...\n      --guard                   x\n      --announce[=NAME]         x\n' > "$tmp/rig-help"; }
+reset() { rm -f "$tmp/rx-fails" "$tmp/rig-stubborn" "$tmp/ts-pids" "$tmp/bind-at-start" "$tmp/keep-n" "$tmp/keep-args" "$tmp/keep-never" "$tmp/keep-fail" "$tmp/rig-dies" "$tmp/rig-pid" "$tmp/alsa" "$tmp/args" "$tmp/ts-answer" "$tmp/ts-hang" "$tmp/ts-once" "$tmp/starting" "$tmp/announce-fails" "$tmp/announce-hang" "$tmp/announce-pid" "$tmp/help-hang" "$tmp/help-fails" "$tmp/help-pid" "$tmp/status-at-start" "$tmp/requests" "$run"/*; rm -rf "$tmp/tcp"; : > "$tmp/log"; : > "$tmp/ts-log"; : > "$tmp/port"; : > "$tmp/announce-log"; echo "$name" > "$tmp/announce-name"; : > "$tmp/help-log"; rig_help; }
 # tailscale_says OUTPUT [EXIT]: changed in one step, as an ask may come at any time.
 tailscale_says() { printf '%s\n%s\n' "${2:-0}" "$1" > "$tmp/ts-new"; mv "$tmp/ts-new" "$tmp/ts-answer"; }
 # start [KEY=VALUE...]: the launcher with these in its environment.
@@ -149,7 +170,7 @@ serves() {
 guard="--guard --refuse-modes=CW,CWR,CWN"
 # want SOUND [PORT [ADDRESS [MAX_TX]]]: what rigctld is started with for the
 # TX-500MP.
-want() { echo "rigctld -m 2060 -r $tmp/port -s 9600 -t ${2:-4532}${3:+ -T $3} --set-conf=$off,stream_sndcard_capture=$1,stream_sndcard_playback=$1 $guard --max-tx=${4:-180}"; }
+want() { echo "rigctld -m 2060 -r $tmp/port -s 9600 -t ${2:-4532}${3:+ -T $3} --set-conf=$off,stream_sndcard_capture=$1,stream_sndcard_playback=$1 $guard --max-tx=${4:-180} --announce=$name"; }
 
 reset; saved right
 serves "TX-500MP on Radio B"
@@ -172,7 +193,7 @@ ok "Radio A is link705_radio_a; a USB radio is plughw:CARD=<id> with no ALSA_CON
 # The PTT method's own arguments, the sound names joined to their --set-conf.
 reset; saved mono CAT_DRIVER=hamlib HAMLIB_MODEL=3073 CAT_PTT=RTS 'TCI_AUDIO_DEVICE=plughw:CARD=CODEC,DEV=0'
 serves "RTS"
-[ "$line" = "rigctld -m 3073 -r $tmp/port -s 9600 -t 4532 -p $tmp/port -P RTS --set-conf=serial_handshake=None,dtr_state=OFF,stream_sndcard_capture=plughw:CARD=CODEC,stream_sndcard_playback=plughw:CARD=CODEC $guard --max-tx=180" ] || fail "RTS: $line"
+[ "$line" = "rigctld -m 3073 -r $tmp/port -s 9600 -t 4532 -p $tmp/port -P RTS --set-conf=serial_handshake=None,dtr_state=OFF,stream_sndcard_capture=plughw:CARD=CODEC,stream_sndcard_playback=plughw:CARD=CODEC $guard --max-tx=180 --announce=$name" ] || fail "RTS: $line"
 ok "a radio keyed by RTS: the PTT method's arguments, with the sound names in its --set-conf"
 
 reset; saved mono 'TCI_AUDIO_DEVICE=plughw:CARD=X,DEV=1'
@@ -218,12 +239,75 @@ reset; saved mono TCI_AUDIO_DEVICE=
 start
 until_log '^rigctld -m' || { stop; fail "no sound device: no rigctld: $(cat "$tmp/err")"; }
 line=$(grep -m 1 '^rigctld -m' "$tmp/log")
-[ "$line" = "rigctld -m 2060 -r $tmp/port -s 9600 -t 4532 --set-conf=$off $guard --max-tx=180" ] || fail "no sound device: $line"
+[ "$line" = "rigctld -m 2060 -r $tmp/port -s 9600 -t 4532 --set-conf=$off $guard --max-tx=180 --announce=$name" ] || fail "no sound device: $line"
 rm -f "$tmp/port"; until_err "is not there" || { stop; fail "no sound device: unplug"; }
 : > "$tmp/port"; until_count '^rigctld -m' 2 || { stop; fail "no sound device: replug: $(log)"; }
 stop
 [ "$(grep -c 'the saved radio has no sound device: no audio is served' "$tmp/err")" -eq 1 ] || fail "no sound device: not said once: $(cat "$tmp/err")"
 ok "a radio off the hat with no sound device: CAT only, no sound names, said once"
+
+# --- the name it is announced by
+reset; saved right
+serves "announced"
+[ "$(tail -n 1 "$tmp/args")" = "--announce=$name" ] || fail "announced: the last argument: $(cat "$tmp/args")"
+[ "$(grep -c -- '--announce' "$tmp/args")" -eq 1 ] || fail "announced: not once: $(cat "$tmp/args")"
+[ "$(cat "$tmp/announce-log")" = "hamlib-announce name" ] || fail "announced: asked as: $(cat "$tmp/announce-log")"
+[ "$(cat "$tmp/help-log")" = "rigctld --help" ] || fail "announced: rigctld not asked once whether it has --announce: $(cat "$tmp/help-log")"
+grep -q 'not announced' "$tmp/err" && fail "announced: $(cat "$tmp/err")"
+ok "rigctld is started with --announce=<the name hamlib-announce name prints>, one argument, the last, asked once"
+
+for how in nothing fails; do
+  reset; saved right
+  if [ "$how" = nothing ]; then rm "$tmp/announce-name"; else : > "$tmp/announce-fails"; fi
+  serves "no name ($how)"
+  grep -q -- '--announce' "$tmp/args" && fail "no name ($how): $(cat "$tmp/args")"
+  [ "$line" = "${line%--max-tx=180}--max-tx=180" ] || fail "no name ($how): $line"
+  [ "$(grep -c -x 'hamlib-run: Hamlib Streaming is not announced on the network: no name for it' "$tmp/err")" -eq 1 ] || fail "no name ($how): not said: $(cat "$tmp/err")"
+done
+ok "no name (nothing printed, or hamlib-announce fails): rigctld is started without --announce, and that is said"
+
+# The launcher gives the ask 5 s; nothing shortens that for a test.
+reset; saved right; : > "$tmp/announce-hang"
+serves "hamlib-announce hangs"
+grep -q -- '--announce' "$tmp/args" && fail "hamlib-announce hangs: $(cat "$tmp/args")"
+[ "$(grep -c -x 'hamlib-run: Hamlib Streaming is not announced on the network: no name for it' "$tmp/err")" -eq 1 ] || fail "hamlib-announce hangs: not said: $(cat "$tmp/err")"
+[ -s "$tmp/announce-pid" ] || fail "hamlib-announce hangs: setup: it did not hang"
+until_dead "$(cat "$tmp/announce-pid")" || fail "hamlib-announce hangs: what it started is still running"
+ok "a hamlib-announce that hangs is ended after 5 s, with what it started, and rigctld is started without --announce"
+
+# The rigctld of an earlier release has no --announce and ends at once when it
+# is given it. One whose --help fails or hangs is taken for one of those.
+no_option='hamlib-run: Hamlib Streaming is not announced on the network: this rigctld has no --announce'
+for how in lacks empty fails hangs; do
+  reset; saved right
+  case "$how" in
+    lacks) printf 'Usage: rigctld [OPTION]...\n      --guard                   x\n' > "$tmp/rig-help" ;;
+    empty) : > "$tmp/rig-help" ;;
+    fails) : > "$tmp/help-fails" ;;
+    hangs) : > "$tmp/help-hang" ;;
+  esac
+  serves "no --announce ($how)"
+  [ "$line --announce=$name" = "$(want link705_radio_b)" ] || fail "no --announce ($how): $line"
+  [ "$(grep -c -x -e "$no_option" "$tmp/err")" -eq 1 ] || fail "no --announce ($how): not said once: $(cat "$tmp/err")"
+  grep -q 'no name for it' "$tmp/err" && fail "no --announce ($how): a name is spoken of: $(cat "$tmp/err")"
+  [ ! -s "$tmp/announce-log" ] || fail "no --announce ($how): the name was asked"
+  [ "$(cat "$tmp/help-log")" = "rigctld --help" ] || fail "no --announce ($how): rigctld asked as: $(cat "$tmp/help-log")"
+done
+[ -s "$tmp/help-pid" ] || fail "rigctld --help hangs: setup: it did not hang"
+until_dead "$(cat "$tmp/help-pid")" || fail "rigctld --help hangs: what it started is still running"
+ok "a rigctld whose --help has no --announce, prints nothing, fails or hangs (ended after 5 s, with what it started) is started without --announce, the guard as ever; said once, and no name is asked"
+
+reset; saved right
+start
+until_log '^rigctld -m' || { stop; fail "name again: no rigctld: $(cat "$tmp/err")"; }
+echo 'QRP Labs QMX+ (shack)' > "$tmp/announce-name"
+rm -f "$tmp/port"; until_err "is not there" || { stop; fail "name again: unplug"; }
+: > "$tmp/port"; until_count '^rigctld -m' 2 || { stop; fail "name again: replug: $(log)"; }
+grep '^rigctld -m' "$tmp/log" | tail -n 1 | grep -q -F -- ' --announce=QRP Labs QMX+ (shack)' || { stop; fail "name again: $(log)"; }
+[ "$(grep -c -x 'hamlib-announce name' "$tmp/announce-log")" -eq 2 ] || { stop; fail "name again: asked: $(cat "$tmp/announce-log")"; }
+[ "$(grep -c -x 'rigctld --help' "$tmp/help-log")" -eq 2 ] || { stop; fail "name again: rigctld asked: $(cat "$tmp/help-log")"; }
+stop
+ok "every start of rigctld asks anew whether it has --announce, and the name"
 
 # --- the return to receive before every start
 reset; saved right; : > "$tmp/rx-fails"

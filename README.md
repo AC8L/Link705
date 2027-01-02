@@ -737,8 +737,9 @@ save a radio on the hat.
 ## TCI Server
 
 The card can also serve one radio over **TCI** (Expert Electronics'
-Transceiver Control Interface), for JTDX, WSJT-X Improved, MSHV and other
-programs that speak it. The program on your computer gets the radio's
+Transceiver Control Interface), for JTDX, WSJT-X Improved, MSHV,
+JS8Call-Mobile, RadioMail and other programs that speak it. The program on
+your computer, phone or tablet gets the radio's
 frequency, mode, transmit and audio over the network, with nothing to install
 but the program itself. The TCI Server and the qFT8 Bridge use the same radio
 and sound card, so only one of them runs at a time: switching one on
@@ -761,7 +762,13 @@ service type `_tci._tcp`, as "Link705 on <card name>"), the way radios with a
 TCI server of their own do. A program that looks for TCI servers finds the
 card by itself; in any other, type the address as above. The server tells the
 program the card's own name, `link705` or `link705-<card name>`, and
-RadioMail 2.1.1 lists the card under that name.
+RadioMail 2.1.1 lists the card under that name, and JS8Call-Mobile finds the
+card the same way.
+
+While TCI is on, `http://<card name>.local:58080` opens the card's
+[Radio tab](#the-radio-for-tci-and-varanny), with either TCI server.
+JS8Call-Mobile opens that address from inside the app, for the radio's
+settings.
 
 A few things to know:
 
@@ -977,7 +984,7 @@ commit is the one in
 Hamlib's model 2 (NET rigctl) with the card's address and port, for example
 `192.168.1.50:4532`.
 
-**In 1.5-beta8, give the program the card's IPv4 address, not its name.** With
+**Give the program the card's IPv4 address, not its name.** With
 the name (`link705.local`) a program on a Mac gets the CAT connection and no
 audio: the name gives the computer an IPv6 address first, Hamlib asks for the
 audio there, and the card's server takes the audio only from the address the
@@ -1294,94 +1301,54 @@ not been tried.
 
 ## Status
 
-**1.5-beta10.** [TCIBridge (beta)](#tcibridge-beta) now comes with the card's
-software: the TCI tab chooses between the two TCI servers, with nothing to
-install and no download. A card that had TCIBridge installed keeps its choice;
-the downloaded copy is removed.
-While TCI is on, with either server, `http://<card name>.local:58080` now opens
-the card's [Radio tab](#the-radio-for-tci-and-varanny). TCIBridge's own page
-is kept for the card's own use and answers the card itself only.
-For the TX-500MP, TCIBridge now answers TCI's `rx_filter_band` in DIG and USB,
-as the card's own server does: a program can read the radio's receive filter
-and ask for one, and is told the filter the radio then uses. Tried on a
-TX-500MP with a test program and with RadioMail. TCIBridge also puts the
-TX-500MP in DIG when it starts: before, a program that found DIG already named
-sent no mode, and the radio transmitted in the mode it had been left in, at a
-fraction of its power in USB [to be confirmed on the bench].
-[Hamlib Streaming (Experimental)](#hamlib-streaming-experimental) is built from
-the updated streaming code (Hamlib pull requests 2484 and 2475), and `rigctld`
-now announces itself on the network. Receive has been tried on a TX-500MP with
-this build, transmitting has not.
-The card's own TCI server now answers a program that ends a
-transmission (TCI's `trx:0,false`) when the radio is back in receive: after the
-transmit audio it still held has played out and the radio has been unkeyed, a
-few tenths of a second later. Before, it answered at once, while the radio
-still transmitted; RadioMail, which starts listening on that answer, then
-logged "the radio is still keyed". The answer waits 0.7 s at most, because JTDX
-gives it 1 s. With JTDX and RadioMail on a card and a radio this is yet to be
-tried [to be confirmed on the bench]. TCIBridge (beta) answers at once, as
-before.
-
-**1.5-beta9.** A new build of [TCIBridge (beta)](#tcibridge-beta),
-1.0.6-link705.2. A program that asks for its audio in one channel (the TCI
-command `audio_stream_channels`) now gets it in one channel, and is asked for
-its transmit audio in the block size it named. RadioMail asks for this: with
-the build before, it connected to TCIBridge and then said that the radio is
-not sending audio. A program that does not ask for one channel gets what it
-got before. On a card that has TCIBridge installed the TCI tab offers
-**Update** (the card needs the internet for it). RadioMail with TCIBridge on a
-card and a radio is yet to be tried [to be confirmed on the bench]. The qFT8
-version the card was tested with is 3.53.
-
-**1.5-beta8.** A new mode to try, [Hamlib Streaming
+**1.5.** The TCI Server and Varanny now serve any radio that Hamlib controls
+over a serial port, where they served two, the TX-500MP and the QMX+. A new
+tab, **Radio**, holds the radio: its model from Hamlib's list (322 entries on
+the card, more than 300 of them radios), the CAT port, the baud rate, the PTT
+method and the sound card, with a line that says whether the radio answers.
+See [The radio for TCI and Varanny](#the-radio-for-tci-and-varanny). The TCI
+and Varanny tabs have lost their radio boxes. Only the TX-500MP and the QMX+
+have been on the bench; other radios are untested.
+RadioMail and JS8Call-Mobile, on iOS and the Mac, find the card's
+[TCI Server](#tci-server) on the network and work with it. RadioMail 2.1.1
+lists the card under the card's name, and JS8Call-Mobile opens the card's
+Radio tab, at `http://<card name>.local:58080`, for the radio's settings.
+The card's own TCI server answers TCI's `rx_filter_band`: a program can read
+the radio's receive filter and ask for one, and is told the filter the radio
+then uses. For the TX-500MP, with its four receive filters as measured. The
+server's first line to a program is `protocol:esdr,2.1`, and it always tells
+a program the card's own name, `link705` or `link705-<card name>`. A fault
+that made RadioMail send no audio for about one transmission in thirty is
+fixed. The server answers a program that ends a transmission (TCI's
+`trx:0,false`) when the radio is back in receive, 0.7 s later at most, where
+it answered at once, while the radio still transmitted. With JTDX and
+RadioMail on a card and a radio this last change is yet to be tried
+[to be confirmed on the bench].
+A second TCI server, [TCIBridge (beta)](#tcibridge-beta) by Chris Olson,
+AC9KH, comes with the card's software and is chosen on the TCI tab, with
+nothing to install and no download; the card's own server stays the default.
+A card that had TCIBridge installed by a beta keeps its choice; the downloaded
+copy is removed. A program that asks for its audio in one channel, as
+RadioMail does, gets it in one channel. For the TX-500MP, TCIBridge answers
+`rx_filter_band` in DIG and USB and puts the radio in DIG when it starts. Its
+own page is kept for the card's own use and answers the card itself only.
+A new mode to try, [Hamlib Streaming
 (Experimental)](#hamlib-streaming-experimental): a switch on the Main page that
 runs `rigctld` of a Hamlib 5.0 build with the radio's audio as Hamlib streams,
 for programs built from the same Hamlib. The sound card audio source and the
-guard in that build are this project's additions, not part of Hamlib. It serves the radio saved on the
-Radio tab, is announced on the network by Bonjour and refuses CW. The card
-builds it from a second Hamlib of its own; the one that TCI and Varanny use is
-unchanged. Receive has been tried on a TX-500MP, transmitting has not; a
-program has to be given the card's IPv4 address, not its name. A card on 1.3 or later updates
-to it from its Update tab (with **Betas** switched on).
-
-**1.5-beta7.** The TCI Server always tells a program the card's own name,
-`link705` or `link705-<card name>`. A setting for trials that could give
-another name (`TCI_DEVICE_AS`, for RadioMail builds that listed only an
-OpenX6X00 radio) is removed; one left on a card does nothing. RadioMail 2.1.1
-finds the card's TCI Server by itself and lists it under the card's name.
-
-**1.5-beta6.** A new tab, **Radio**, holds the radio that the TCI Server and
-Varanny serve: its model from Hamlib's list, the CAT port, the baud rate, the
-PTT method and the sound card, with a line that says whether the radio
-answers. See [The radio for TCI and Varanny](#the-radio-for-tci-and-varanny).
-The TCI and Varanny tabs have lost their radio boxes, and
-[TCIBridge](#tcibridge-beta) takes its settings from the same tab. Hamlib,
-XARA and Varanny are built from source, for the image and by `install.sh`.
+guard in that build are this project's additions, not part of Hamlib. It
+serves the radio saved on the Radio tab, is announced on the network and
+refuses CW. Receive has been tried on a TX-500MP, transmitting has not; a
+program has to be given the card's IPv4 address, not its name.
+Hamlib, XARA and Varanny are built from source, for the image and by
+`install.sh`.
 Link705 also comes as a program for a Linux computer, as a deb and as an
 AppImage: see [On a Linux computer](#on-a-linux-computer-experimental).
 These packages are experimental. The Link705 card on a Raspberry Pi Zero 2 W is the only fully tested way to run Link705 so far. That card is made from the ready image, or by a manual build on your own Raspberry Pi OS card with `install.sh`.
 No package has been tried on a radio yet.
-
-**1.5-beta3.** Two faults of the card's own TCI server are fixed. Both had
-one cause: what the server read from the radio just before a program's
-command was told to the program, just after it, as a change on the radio. A
-program that keyed the radio could be told at once that the radio was
-receiving, and RadioMail then sent no audio for that transmission (about one
-in thirty). And a receive filter asked for together with a new mode could be
-chosen from the filters of the mode just left (1.5-beta2 only).
-
-**1.5-beta2.** The card's own TCI server answers TCI's `rx_filter_band`: a
-program can read the radio's receive filter and ask for one, and is told the
-filter the radio then uses. For the TX-500MP, with its four receive filters
-as measured. The server's first line to a program is now `protocol:esdr,2.1`
-(`Link705,2.1` before). Its log says how long after a program ended a
-transmission the radio went back to receive.
-
-**1.5-beta1.** A second TCI server to try: [TCIBridge](#tcibridge-beta) by
-Chris Olson, AC9KH, installed and chosen on the TCI tab. A beta: the card's
-own TCI server is unchanged and stays the default, and a card that does not
-install TCIBridge runs as 1.4.1 does. Cards update to a beta only with
-**Betas** switched on on the Update tab.
+The qFT8 version the card was tested with is 3.53. A card on 1.3 or later, or
+on a 1.5 beta, updates to it from its Update tab; an older card flashes this
+image.
 
 **1.4.1.** The TCI Server is announced on the network (Bonjour, service type
 `_tci._tcp`) while TCI is switched on, so a program that looks for TCI servers

@@ -255,7 +255,7 @@ def test_the_problem_line(client, card):
 
 def test_tcibridge_serving_the_radio_is_not_called_not_served(client, card):
     on(card, saved=dict(SAVED, audio_device=""), problem="no sound card is set")
-    card.state_value["tcibridge"].update(installed=True, chosen=True, present=True)
+    card.state_value["tcibridge"].update(installed=True, chosen=True)
     assert "Not served" not in words(client.get("/radio"))
     card.state_value["modes"].update(tci="inactive", varanny="active")     # Varanny cannot serve it
     assert "Not served: no sound card is set." in words(client.get("/radio"))

@@ -25,6 +25,7 @@ printf 'link705d stand-in\n' > "$src/bin/link705d"
 printf 'benchprobe stand-in\n' > "$src/bin/benchprobe"
 printf 'xara stand-in\n' > "$src/bin/xara"
 printf 'varanny stand-in\n' > "$src/bin/varanny"
+printf 'tci-bridge stand-in\n' > "$src/bin/tci-bridge"
 cp -R "$repo/deploy" "$src/deploy"
 cp -R "$repo/web/link705web" "$src/web/link705web"
 mkdir -p "$src/tci" && cp -R "$repo/tci/link705tci" "$src/tci/link705tci" && rm -rf "$src/tci/link705tci/__pycache__"
@@ -384,7 +385,9 @@ ok "an update's leftovers are gone (its staging emptied but the directory kept, 
 [ "$(tail -n 1 "$tmp/out")" = "factory-reset: done; the card restarts as Link-705" ] || fail "reset: last line: $(tail -n 1 "$tmp/out")"
 grep -q -x 'factory-reset: qFT8 removed' "$tmp/out" || fail "reset: no line for qFT8: $(cat "$tmp/out")"
 [ "$(grep -c '^factory-reset: ' "$tmp/out")" -ge 7 ] || fail "reset: not one line per step: $(cat "$tmp/out")"
-listing "$root" | but_id > "$tmp/after"
+# The staging of an older release's download is emptied, not removed (the
+# installer removes the folder): checked below, so left out of the comparison.
+listing "$root" | but_id | grep -v '^\./var/lib/link705/staging-tcibridge ' > "$tmp/after"
 # What the reset leaves that a fresh install does not have: the two
 # directories qFT8 made, emptied (their owner is qFT8's, kept as it was).
 but_id < "$tmp/fresh" > "$tmp/fresh-but-id"
@@ -507,22 +510,23 @@ grep -q -x 'tailscale reset card=rw' "$tmp/calls" || fail "tailscale: not 'reset
 grep -q -x "factory-reset: Tailscale switched off, signed out and removed; SSH is no longer tied to it" "$tmp/out" || fail "tailscale: no line for the step: $(cat "$tmp/out")"
 ok "Tailscale: tailscale reset once, with the card open, before ssh-login reset; the step's line said"
 
-# TCIBridge (beta): the choice, the program, its saved radio and its download
-# go, a step of its own with the card open, after standby (the TCI unit is
+# TCIBridge (beta): the choice goes, and with it an older release's saved radio
+# and download; the program that came with the card stays. A step of its own with the card open, after standby (the TCI unit is
 # stopped) and before the SSH login step. The comparison with a fresh install
 # above has already found none of its files.
 [ "$(grep -c '^tcibridge' "$tmp/calls")" -eq 1 ] || fail "tcibridge: not called once: $(calls)"
 grep -q -x 'tcibridge reset card=rw' "$tmp/calls" || fail "tcibridge: not 'reset' with the card open: $(grep '^tcibridge' "$tmp/calls")"
 [ "$(line_of '^tcibridge')" -gt "$(line_of '^set-mode standby')" ] || fail "tcibridge: before standby: $(calls)"
 [ "$(line_of '^tcibridge')" -lt "$(line_of '^ssh-login')" ] || fail "tcibridge: not before ssh-login: $(calls)"
-grep -q -x "factory-reset: TCIBridge removed" "$tmp/out" || fail "tcibridge: no line for the step: $(cat "$tmp/out")"
+grep -q -x "factory-reset: the TCI server is the card's own again" "$tmp/out" || fail "tcibridge: no line for the step: $(cat "$tmp/out")"
 for f in etc/systemd/system/link705-tci.service.d opt/link705-tcibridge etc/link705/tcibridge.json etc/link705/tcibridge.json.Tb12Cd \
   var/lib/link705/staging-tcibridge/link705-tcibridge-1.0.6-link705.1-arm64.tar.gz; do
   [ ! -e "$root/$f" ] && [ ! -L "$root/$f" ] || fail "tcibridge: $f is left"
 done
 [ -d "$root/var/lib/link705/staging-tcibridge" ] || fail "tcibridge: the staging folder itself is gone"
+[ -x "$root/usr/local/bin/tci-bridge" ] && cmp -s "$root/usr/local/bin/tci-bridge" "$src/bin/tci-bridge" || fail "tcibridge: the card's program is gone or changed"
 grep -q -x 'systemctl daemon-reload' "$tmp/calls" || fail "tcibridge: systemd was not told that the drop-in went: $(calls)"
-ok "TCIBridge: tcibridge reset once, with the card open, after standby and before ssh-login reset; the drop-in and its folder, the program, the saved radio with its half-written copy and the download are gone, the staging folder stays; the step's line said"
+ok "TCIBridge: tcibridge reset once, with the card open, after standby and before ssh-login reset; the drop-in and its folder, an older release's program, saved radio (with its half-written copy) and download are gone, the card's program and the staging folder stay; the step's line said"
 
 # The SSH login of a card made from the image: off again, a step of its own
 # with the card open, before the Wi-Fi step.
@@ -592,7 +596,7 @@ fresh_card; dirty; reset_run; : > "$tmp/tb-fails"
 run RESET
 [ "$rc" -eq 1 ] || fail "tcibridge fails: exit $rc"
 grep -q -x "tcibridge: could not remove /opt/link705-tcibridge" "$tmp/err" || fail "tcibridge fails: the helper's words are not shown: $(cat "$tmp/err")"
-grep -q -x "factory-reset: failed: TCIBridge was not removed completely" "$tmp/err" || fail "tcibridge fails: not said: $(cat "$tmp/err")"
+grep -q -x "factory-reset: failed: the choice of TCI server was not put back completely" "$tmp/err" || fail "tcibridge fails: not said: $(cat "$tmp/err")"
 [ "$(tail -n 1 "$tmp/err")" = "factory-reset: finished with 1 step failed; the card restarts" ] || fail "tcibridge fails: last line: $(tail -n 1 "$tmp/err")"
 [ "$(line_of '^ssh-login')" -gt "$(line_of '^tcibridge')" ] || fail "tcibridge fails: ssh-login did not follow: $(calls)"
 [ ! -e "$conns/preconfigured.nmconnection" ] && grep -q -x 'psk=abcdefgh' "$ap" || fail "tcibridge fails: the Wi-Fi step was not done"
@@ -611,7 +615,7 @@ for f in etc/avahi/services/link705-gpsd.service etc/avahi/services/link705-ntp.
 # The TCI server's announcement in the same directory, as if set-mode's
 # standby (a fake here) had not taken it away.
 cp "$repo/deploy/avahi-tci.service" "$root/etc/avahi/services/link705-tci.service"
-cp "$repo/deploy/avahi-hamlib.service" "$root/etc/avahi/services/link705-hamlib.service"
+echo "an earlier release wrote this" > "$root/etc/avahi/services/link705-hamlib.service"
 echo 'pool 2.debian.pool.ntp.org iburst' > "$root/etc/chrony/chrony.conf"
 cp "$root/etc/chrony/chrony.conf" "$tmp/chrony.conf.before"; cp "$root/etc/default/gpsd" "$tmp/gpsd.default.before"
 run RESET

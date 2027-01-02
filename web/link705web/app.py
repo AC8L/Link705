@@ -827,22 +827,15 @@ def tci_shown(state):
 
 
 # TCIBridge (beta), by Chris Olson AC9KH: the second TCI server, chosen on the
-# TCI tab. It has a page of its own, on this port, where its radio is set.
-TCIBRIDGE_WEB_PORT = 58080
-TB_BUSY_LINES = {"downloading": "TCIBridge is being downloaded.",
-                 "checking": "The download is being checked.",
-                 "installing": "TCIBridge is being installed."}
-TB_BUSY_REFUSAL = "TCIBridge is being installed: try again when it is done."
-TB_NOT_INSTALLED = "TCIBridge is chosen but is not installed: install it, or choose Link705 and save."
+# TCI tab. Its radio is set on the Radio tab.
+TB_NOT_INSTALLED = "TCIBridge is chosen but is not on the card: choose Link705 and save."
 
 
-def tcibridge_part(state, host=""):
+def tcibridge_part(state):
     """TCIBridge as the pages show it, from card-state's part (a state
-    without one: not installed). host: the name the browser asked the card
-    under, for the address of TCIBridge's own page; that address is given
-    only while TCI runs it. radio: the radio set on that page and where it
-    is, "" with none. outdated: the version this card's software names is not
-    the one installed. present: Remove has something to take away."""
+    without one: not on the card). radio: the radio set in TCIBridge and
+    where it is; while TCIBridge names none (its settings are not written
+    yet, or the unit failed), the card's saved radio; "" with neither."""
     t = state.get("tcibridge")
     t = t if isinstance(t, dict) else {}
 
@@ -850,23 +843,14 @@ def tcibridge_part(state, host=""):
         return t[key] if isinstance(t.get(key), str) else ""
 
     installed, chosen = t.get("installed") is True, t.get("chosen") is True
-    version, pinned, fetch = text("version"), text("pinned"), text("fetch")
-    reason = text("fetch_reason")
-    failure = ""
-    if fetch == "failed":
-        failure = ("The last install was cut short before it was done." if reason == "interrupted"
-                   else "The last install failed: " + reason)
-    running = chosen and installed and state.get("modes", {}).get("tci") == "active"
     radio = text("rig")
     if radio and text("port"):
         radio += " · " + place_short((state.get("tci") or {}).get("place", ""))
-    return {"installed": installed, "chosen": chosen, "version": version, "pinned": pinned,
-            "outdated": installed and bool(pinned) and pinned != version,
-            "present": installed or chosen or t.get("present") is True,
-            "busy": fetch in TB_BUSY_LINES, "busy_line": TB_BUSY_LINES.get(fetch, ""),
-            "bar": progress_bar(t), "failure": failure, "radio": radio,
-            "page": ("http://%s:%d" % ("[%s]" % host if ":" in host else host, TCIBRIDGE_WEB_PORT)
-                     if running and host else "")}
+    if not radio:
+        saved = radio_tab_part(state)["saved"]
+        if saved:
+            radio = "%s · %s" % (saved_name(saved), saved_place(saved))
+    return {"installed": installed, "chosen": chosen, "radio": radio}
 
 
 def varanny_shown(state):
@@ -1444,8 +1428,7 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def tcibridge(state):
         """tcibridge_part, or its empty form in an edition without a choice of
         TCI server."""
-        return tcibridge_part(state if edition.has("/tci/server") else {},
-                              host_name(request.headers.get("Host")))
+        return tcibridge_part(state if edition.has("/tci/server") else {})
 
     def main_page(notice=None, status=200, password=None, fresh=False, typed_name=None):
         """The Main page. typed_name: what was typed into the bridge's name,
@@ -1552,11 +1535,13 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             else:
                 if g.state["modes"].get("tci") == "active":
                     t = tci_part(g.state)
-                    notice = ({"kind": "ok", "text": "TCI is On: TCIBridge. Set the radio up on its "
-                                                     "page, port %d." % TCIBRIDGE_WEB_PORT}
-                              if tcibridge(g.state)["chosen"] else
-                              {"kind": "ok", "text": "TCI is On. %s · %s." % (t["name"], t["place"])}
-                              if t["chosen"] else
+                    tb = tcibridge(g.state)
+                    if tb["chosen"]:
+                        radio = tb["radio"]
+                    else:
+                        radio = "%s · %s" % (t["name"], t["place"]) if t["chosen"] else ""
+                    notice = ({"kind": "ok", "text": "TCI is On. %s." % radio}
+                              if radio else
                               {"kind": "wait", "text": "TCI is On. %s: see the Radio tab." % capital(t["no_radio"])})
         if want == "hamlib":
             # The same for Hamlib Streaming.
@@ -2529,16 +2514,14 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
     def tci_get():
         return tci_page()
 
-    # TCIBridge (beta) on the TCI tab: which server TCI runs, and TCIBridge's
-    # install, update and removal. Its forms exist while the tab does.
+    # TCIBridge (beta) on the TCI tab: which server TCI runs. The form exists
+    # while the tab does.
 
     @app.post("/tci/server")
     def tci_server():
         if not tci_shown(g.state):
             return tci_page()
         tb = tb_part()
-        if tb["busy"]:
-            return tci_refused(TB_BUSY_REFUSAL)
         server = request.form.get("server", "")
         if server not in ("link705", "tcibridge"):
             return tci_refused("Choose Link705 or TCIBridge.")
@@ -2546,55 +2529,14 @@ def create_app(card: Card | None = None, emulator_ready: bool = False,
             return tci_page({"kind": "ok", "text": "%s is the TCI server already."
                              % ("TCIBridge" if tb["chosen"] else "Link705")})
         if server == "tcibridge" and not tb["installed"]:
-            return tci_refused("TCIBridge is not installed: install it first.")
+            return tci_refused("TCIBridge is not on the card.")
         result = card.tcibridge("use-" + server)
         fresh_state()
         if not result.ok:
             return tci_page(notice_for(result))
         if server == "link705":
             return tci_page({"kind": "ok", "text": "Saved. TCI now runs the card's own server."})
-        page = tb_part()["page"]
-        return tci_page({"kind": "ok", "text": "Saved. TCI now runs TCIBridge. Set the radio up on its page"
-                         + (": " + page if page else ", port %d." % TCIBRIDGE_WEB_PORT)})
-
-    @app.post("/tci/tcibridge/install")
-    def tci_tcibridge_install():
-        """Install, and Update when it is installed (which asks first)."""
-        if not tci_shown(g.state):
-            return tci_page()
-        tb = tb_part()
-        if tb["busy"]:
-            return tci_refused(TB_BUSY_REFUSAL)
-        if tb["installed"]:
-            if not tb["outdated"]:
-                return tci_refused("TCIBridge %s is installed already." % tb["version"])
-            if request.form.get("confirm") != "yes":
-                return confirm("Update TCIBridge to %s?" % tb["pinned"],
-                               "The TCI server stops for a moment while TCIBridge is replaced. "
-                               "The radio set on its page is kept.",
-                               "Update", {}, tab="tci", back="/tci")
-        result = card.tcibridge("start-install")
-        fresh_state()
-        return tci_page(None if result.ok else notice_for(result))
-
-    @app.post("/tci/tcibridge/remove")
-    def tci_tcibridge_remove():
-        if not tci_shown(g.state):
-            return tci_page()
-        tb = tb_part()
-        if tb["busy"]:
-            return tci_refused(TB_BUSY_REFUSAL)
-        if not tb["present"]:
-            return tci_refused("TCIBridge is not on the card.")
-        if request.form.get("confirm") != "yes":
-            return confirm("Remove TCIBridge from the card?",
-                           "TCI goes back to the card's own server. TCIBridge is deleted from the card.",
-                           "Remove", {}, tab="tci", back="/tci")
-        result = card.tcibridge("remove")
-        fresh_state()
-        if not result.ok:
-            return tci_page(notice_for(result))
-        return tci_page({"kind": "ok", "text": "TCIBridge was removed."})
+        return tci_page({"kind": "ok", "text": "Saved. TCI now runs TCIBridge."})
 
     # The Varanny tab: what Varanny serves, where RadioMail connects, the
     # callsign. Only while Varanny is on or failed. The radio is set on the

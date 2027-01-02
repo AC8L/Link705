@@ -30,12 +30,27 @@ Bundled in the card's image and update file
   (hamlib-stream-COPYING and hamlib-stream-COPYING.LIB beside this file), but
   for the files of Hamlib named below, which are in this one too. Built from
   one commit of the branch link705-stream of AC8L/Hamlib,
-  194d7cf506ae41ae9d4b869bab15a597d4f138ae, the one that
+  afa7819828088807dca80f639a33ad5ca7c34c90, the one that
   deploy/hamlib-stream.source in Link705's repository names. It is not
   unmodified: it is Hamlib's master with the TX-500MP, a sound card stream
-  source and a guard in rigctld, added by this project. Source:
+  source, a guard in rigctld and rigctld's announcement on the network by
+  DNS-SD (--announce), added by this project. Avahi's client library,
+  LGPL-2.1-or-later, is linked into hamlib-stream/rigctld, from Debian 13's
+  package libavahi-client-dev (source package avahi); its licence text is the
+  LGPL in hamlib-stream-COPYING.LIB. The version of Avahi linked in is named in
+  hamlib-stream-AVAHI-VERSION and its copyright notice is
+  hamlib-stream-AVAHI-COPYRIGHT, both beside this file. Debian's source for
+  that version is at https://sources.debian.org/src/avahi/. Source:
     https://github.com/AC8L/Hamlib/tree/link705-stream
     https://github.com/AC8L/Link705/blob/main/deploy/hamlib-stream.source
+  TCIBridge (tci-bridge, /usr/local/bin/tci-bridge on the card), a TCI server,
+  Copyright (c) 2026 Chris Olson, AC9KH: BSD 3-Clause (tcibridge-LICENSE
+  beside this file). Built from one commit of the branch link705 of
+  AC8L/TCIBridge, eaf12b8b9649abced2941c396be64625486746c8, the one that
+  deploy/tcibridge.source in Link705's repository names: his source with the
+  TX-500MP and this project's changes. Source:
+    https://github.com/AC8L/TCIBridge
+    https://github.com/AC8L/Link705/blob/main/deploy/tcibridge.source
   The libraries built into these programs and into link705d, benchprobe and
   capdump: named in the next part. Their notices are below, each with its
   source.
@@ -136,11 +151,6 @@ Not included; downloaded by the card only when its owner asks
 
   qFT8, (c) Luis Quesada Torres, all rights reserved: https://qft8.com
   Tailscale, BSD-3-Clause: https://github.com/tailscale/tailscale
-  TCIBridge, (c) Chris Olson, BSD-3-Clause, built with Hamlib (the programs
-    GPL-2.0-or-later, the library LGPL-2.1-or-later; the files of Hamlib with
-    terms of their own are named above for the commit the card's programs are
-    built from); the source of both is named in the download's SOURCES file:
-    https://github.com/AC8L/TCIBridge
 
 
 Notices of the libraries built into the card's programs

@@ -38,6 +38,7 @@ ok "the build and qemu's registration run in the images of deploy/build-images.c
 programs="$src/.image-work/programs"
 [ "$(grep '^build-' "$tmp/calls")" = "build-xara.sh $programs
 build-varanny.sh $programs
+build-tcibridge.sh $programs
 build-hamlib.sh $programs/hamlib
 build-hamlib.sh --stream $programs/hamlib-stream" ] || fail "the programs' builds: $(cat "$tmp/calls")"
 # What the container runs to take the programs in, with a folder in /work's
@@ -47,8 +48,8 @@ grep -q hamlib "$tmp/take.sh" || fail "setup: the lines that take the programs i
 elf() { printf 'ELF45678901234567\n%b' "$1" > "$2"; }
 fill() {
   rm -rf "$tmp/work" "$tmp/build"; mkdir -p "$tmp/work/programs/hamlib" "$tmp/work/programs/hamlib-stream" "$tmp/build/bin/linux-arm64"
-  for p in xara varanny hamlib/rigctl hamlib/rigctld hamlib-stream/rigctld; do elf '\0267\0000' "$tmp/work/programs/$p"; done
-  for p in hamlib/models.txt hamlib/COPYING hamlib/COPYING.LIB hamlib-stream/COPYING hamlib-stream/COPYING.LIB; do echo "$p" > "$tmp/work/programs/$p"; done
+  for p in xara varanny tci-bridge hamlib/rigctl hamlib/rigctld hamlib-stream/rigctld; do elf '\0267\0000' "$tmp/work/programs/$p"; done
+  for p in hamlib/models.txt hamlib/COPYING hamlib/COPYING.LIB hamlib-stream/COPYING hamlib-stream/COPYING.LIB hamlib-stream/AVAHI-COPYRIGHT hamlib-stream/AVAHI-VERSION; do echo "$p" > "$tmp/work/programs/$p"; done
 }
 take() { (cd "$tmp/build" && bash -c "set -euo pipefail; $(cat "$tmp/take.sh")") >"$tmp/stdout" 2>"$tmp/err"; rc=$?; }
 fill; take
@@ -56,13 +57,18 @@ fill; take
 diff -r "$tmp/work/programs/hamlib" "$tmp/build/bin/hamlib-arm64" && diff -r "$tmp/work/programs/hamlib-stream" "$tmp/build/bin/hamlib-stream-arm64" ||
   fail "the two Hamlibs are not in bin/ as they were built"
 [ -x "$tmp/build/bin/hamlib-stream-arm64/rigctld" ] || fail "the second rigctld is not executable"
+for p in xara varanny tci-bridge; do [ -x "$tmp/build/bin/linux-arm64/$p" ] || fail "$p is not taken into bin/linux-arm64"; done
+fill; rm "$tmp/work/programs/tci-bridge"; take
+[ "$rc" -eq 1 ] && grep -q 'programs/tci-bridge is missing' "$tmp/err" || fail "no tci-bridge: exit $rc: $(cat "$tmp/err")"
 fill; rm "$tmp/work/programs/hamlib-stream/rigctld"; take
 [ "$rc" -eq 1 ] && grep -q 'hamlib-stream/rigctld is missing' "$tmp/err" || fail "no second rigctld: exit $rc: $(cat "$tmp/err")"
 fill; elf '\0076\0000' "$tmp/work/programs/hamlib-stream/rigctld"; take
 [ "$rc" -eq 1 ] && grep -q 'hamlib-stream/rigctld is not an aarch64 program' "$tmp/err" || fail "an x86-64 second rigctld: exit $rc: $(cat "$tmp/err")"
-fill; rm "$tmp/work/programs/hamlib-stream/COPYING"; take
-[ "$rc" -ne 0 ] || fail "no licence of the second Hamlib: exit 0"
-ok "XARA, Varanny and both Hamlibs are built, each into its folder, and taken into bin/; a second rigctld that is missing or not for aarch64 stops the build"
+for f in COPYING AVAHI-COPYRIGHT AVAHI-VERSION; do
+  fill; rm "$tmp/work/programs/hamlib-stream/$f"; take
+  [ "$rc" -ne 0 ] || fail "no $f of the second Hamlib: exit 0"
+done
+ok "XARA, Varanny, TCIBridge and both Hamlibs are built, each into its folder, and taken into bin/; a second rigctld that is missing or not for aarch64 stops the build"
 
 for g in "golang:1.25.13-trixie@sha256:$hex" "golang:1.25-trixie@sha256:$hex" "golang:1.25.140-trixie@sha256:$hex" "golang@sha256:$hex" "golang:1.25.14-trixie"; do
   conf "$g" "$binfmt"; run

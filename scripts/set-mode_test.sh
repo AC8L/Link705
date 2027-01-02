@@ -35,35 +35,35 @@ printf '#!/bin/sh\necho "radio $* radio=$LINK705_RADIO_HELD card=$LINK705_CARD_H
 printf '#!/bin/sh\necho "tci-announce $1 card=$LINK705_CARD_HELD" >> "%s/calls"\nif [ -e "%s/announce-fails" ]; then echo "tci-announce: could not write the file" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tci-announce"
 printf '#!/bin/sh\necho "varanny-precheck" >> "%s/calls"\nif [ -e "%s/varanny-precheck-fails" ]; then echo "varanny-precheck: Varanny is not installed" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/varanny-precheck"
 printf '#!/bin/sh\necho "hamlib-precheck" >> "%s/calls"\nif [ -e "%s/hamlib-precheck-fails" ]; then echo "hamlib-precheck: the second Hamlib is not installed" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/hamlib-precheck"
-# hamlib-announce as tci-announce; it fails when $tmp/hamlib-announce-fails exists.
-printf '#!/bin/sh\necho "hamlib-announce $1 card=$LINK705_CARD_HELD" >> "%s/calls"\nif [ -e "%s/hamlib-announce-fails" ]; then echo "hamlib-announce: could not write the file" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/hamlib-announce"
+# hamlib-announce: logged; set-mode must not call it.
+printf '#!/bin/sh\necho "hamlib-announce $1" >> "%s/calls"\necho "hamlib-announce $1" >> "%s/hamlib-announce-calls"\n' "$tmp" "$tmp" > "$tmp/lib/hamlib-announce"
 chmod 0755 "$tmp/bin/"* "$tmp/lib/hamlib-precheck" "$tmp/lib/hamlib-announce" "$tmp/lib/varanny-precheck" "$tmp/lib/bridge-precheck" "$tmp/lib/bridge-radio" "$tmp/lib/tci-precheck" "$tmp/lib/radio" "$tmp/lib/tci-announce"
 export PATH="$tmp/bin:$PATH" LINK705_ROOT="$tmp/root" LINK705_RUN="$tmp/run" LINK705_LIB="$tmp/lib"
-reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/tci-precheck-fails" "$tmp/varanny-precheck-fails" "$tmp/hamlib-precheck-fails" "$tmp/hamlib-announce-fails" "$tmp/detect-rc" "$tmp/announce-fails" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
+reset() { rm -rf "$tmp/run" "$tmp/calls" "$tmp/precheck-fails" "$tmp/tci-precheck-fails" "$tmp/varanny-precheck-fails" "$tmp/hamlib-precheck-fails" "$tmp/detect-rc" "$tmp/announce-fails" "$tmp/radio-busy" "$tmp/mount-slow" "$tmp/rf-fails" "$tmp/ro-fails" "$tmp/sdrun-fails"; : > "$tmp/calls"; echo ro,noatime > "$tmp/opts"; }
 calls() { tr '\n' '|' < "$tmp/calls"; }
 run() { bash "$repo/deploy/helpers/$1.sh" "${@:2}" >"$tmp/out" 2>"$tmp/err"; }
 
 reset
 run set-mode bridge || fail "bridge: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|bridge-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl disable --now link705-tci|tci-announce off card=1|hamlib-announce off card=1|systemctl enable qft8-bridge|flock 9|sync |mount -o remount,ro /|systemctl reset-failed qft8-bridge|systemctl restart qft8-bridge|'
+want='flock -n 8|bridge-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl disable --now link705-tci|tci-announce off card=1|systemctl enable qft8-bridge|flock 9|sync |mount -o remount,ro /|systemctl reset-failed qft8-bridge|systemctl restart qft8-bridge|'
 [ "$(calls)" = "$want" ] || fail "bridge: calls were: $(calls)"
 ok "bridge: radio lock, precheck, card open only for link705d, Varanny, Hamlib Streaming and TCI off and the bridge enabled, then closed, then the bridge started"
 
 reset
 run set-mode emulator || fail "emulator: exit $?"
-want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl disable --now link705-tci|tci-announce off card=1|hamlib-announce off card=1|systemctl enable link705d|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705d|systemctl start link705d|'
+want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl disable --now link705-tci|tci-announce off card=1|systemctl enable link705d|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705d|systemctl start link705d|'
 [ "$(calls)" = "$want" ] || fail "emulator: calls were: $(calls)"
 ok "emulator: card open only for the bridge, Varanny, Hamlib Streaming and TCI off and link705d enabled, then closed, then link705d started"
 
 reset
 run set-mode standby || fail "standby: exit $?"
-want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl disable --now link705-tci|tci-announce off card=1|hamlib-announce off card=1|flock 9|sync |mount -o remount,ro /|'
+want='flock -n 8|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl disable --now link705-tci|tci-announce off card=1|flock 9|sync |mount -o remount,ro /|'
 [ "$(calls)" = "$want" ] || fail "standby: calls were: $(calls)"
 ok "standby: all five off with the card open, then closed"
 
 reset
 run set-mode tci || fail "tci: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|tci-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl stop link705-tci|radio detect --if-none radio=1 card=1|systemctl enable link705-tci|tci-announce on card=1|hamlib-announce off card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
+want='flock -n 8|tci-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl stop link705-tci|radio detect --if-none radio=1 card=1|systemctl enable link705-tci|tci-announce on card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
 [ "$(calls)" = "$want" ] || fail "tci: calls were: $(calls)"
 ok "tci: radio lock, its precheck, card open only for the bridge, link705d, Varanny and Hamlib Streaming off, detection with both locks held, TCI enabled, then closed, then TCI started"
 
@@ -123,11 +123,11 @@ ok "the TCI server is announced once TCI is enabled and the announcement is take
 # TCIBridge chosen on the TCI tab (the drop-in is in place): its own check in
 # place of the card's precheck; the radio is the card's saved one, looked for as ever.
 dropin="$tmp/root/etc/systemd/system/link705-tci.service.d/tcibridge.conf"
-printf '#!/bin/sh\necho "tcibridge-run $*" >> "%s/calls"\nif [ -e "%s/tcibridge-check-fails" ]; then echo "tcibridge-run: TCIBridge is not installed: install it on the TCI tab, or choose Link705 there" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tcibridge-run"
+printf '#!/bin/sh\necho "tcibridge-run $*" >> "%s/calls"\nif [ -e "%s/tcibridge-check-fails" ]; then echo "tcibridge-run: TCIBridge program is missing" >&2; exit 1; fi\n' "$tmp" "$tmp" > "$tmp/lib/tcibridge-run"
 chmod 0755 "$tmp/lib/tcibridge-run"
 reset; mkdir -p "$(dirname "$dropin")"; : > "$dropin"
 run set-mode tci || fail "tci, TCIBridge chosen: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|tcibridge-run check|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl stop link705-tci|radio detect --if-none radio=1 card=1|systemctl enable link705-tci|tci-announce on card=1|hamlib-announce off card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
+want='flock -n 8|tcibridge-run check|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-varanny|systemctl disable --now link705-hamlib|systemctl stop link705-tci|radio detect --if-none radio=1 card=1|systemctl enable link705-tci|tci-announce on card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-tci|systemctl restart link705-tci|'
 [ "$(calls)" = "$want" ] || fail "tci, TCIBridge chosen: calls were: $(calls)"
 reset; mkdir -p "$(dirname "$dropin")"; : > "$dropin"; echo 3 > "$tmp/detect-rc"
 run set-mode tci || fail "tci, TCIBridge chosen, detect exit 3: exit $?: $(cat "$tmp/err")"
@@ -140,12 +140,12 @@ ok "tci with TCIBridge chosen: its own check, no precheck of the card's server; 
 
 reset; mkdir -p "$(dirname "$dropin")"; : > "$dropin"; : > "$tmp/tcibridge-check-fails"
 run set-mode tci; rc=$?
-[ "$rc" -eq 1 ] || fail "tci, TCIBridge chosen but not installed: exit $rc"
-grep -q 'TCIBridge is not installed' "$tmp/err" || fail "tci, TCIBridge not installed: its message is not on stderr: $(cat "$tmp/err")"
-grep -q -x 'set-mode: TCIBridge cannot be started; nothing was changed' "$tmp/err" || fail "tci, TCIBridge not installed: $(cat "$tmp/err")"
-grep -q -E '^(systemctl|mount)' "$tmp/calls" && fail "tci, TCIBridge not installed: changed things: $(calls)"
+[ "$rc" -eq 1 ] || fail "tci, TCIBridge chosen but its program is missing: exit $rc"
+grep -q 'TCIBridge program is missing' "$tmp/err" || fail "tci, TCIBridge program missing: its message is not on stderr: $(cat "$tmp/err")"
+grep -q -x 'set-mode: TCIBridge cannot be started; nothing was changed' "$tmp/err" || fail "tci, TCIBridge program missing: $(cat "$tmp/err")"
+grep -q -E '^(systemctl|mount)' "$tmp/calls" && fail "tci, TCIBridge program missing: changed things: $(calls)"
 rm -rf "$tmp/root/etc/systemd" "$tmp/tcibridge-check-fails"
-ok "tci with TCIBridge chosen but not installed: exit 1, said, nothing changed"
+ok "tci with TCIBridge chosen but its program is missing: exit 1, said, nothing changed"
 
 # A link in the drop-in's place is not the choice.
 reset; mkdir -p "$(dirname "$dropin")"; ln -s /nonexistent "$dropin"
@@ -164,7 +164,7 @@ ok "tci precheck refuses: exit 1, message on stderr, nothing changed"
 
 reset
 run set-mode varanny || fail "varanny: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|varanny-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-tci|systemctl disable --now link705-hamlib|systemctl stop link705-varanny|radio detect --if-none radio=1 card=1|tci-announce off card=1|hamlib-announce off card=1|systemctl enable link705-varanny|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-varanny|systemctl restart link705-varanny|'
+want='flock -n 8|varanny-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-tci|systemctl disable --now link705-hamlib|systemctl stop link705-varanny|radio detect --if-none radio=1 card=1|tci-announce off card=1|systemctl enable link705-varanny|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-varanny|systemctl restart link705-varanny|'
 [ "$(calls)" = "$want" ] || fail "varanny: calls were: $(calls)"
 ok "varanny: radio lock, its precheck, card open only for the other four off, Varanny stopped, detection with both locks held, Varanny enabled, then closed, then Varanny started"
 
@@ -202,9 +202,9 @@ ok "bridge, emulator, tci, hamlib and standby each also disable --now link705-va
 
 reset
 run set-mode hamlib || fail "hamlib: exit $?: $(cat "$tmp/err")"
-want='flock -n 8|hamlib-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-tci|systemctl disable --now link705-varanny|systemctl stop link705-hamlib|radio detect --if-none radio=1 card=1|tci-announce off card=1|systemctl enable link705-hamlib|hamlib-announce on card=1|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-hamlib|systemctl restart link705-hamlib|'
+want='flock -n 8|hamlib-precheck|flock 9|findmnt -no OPTIONS /|mount -o remount,rw /|systemctl disable --now qft8-bridge|systemctl disable --now link705d|systemctl disable --now link705-tci|systemctl disable --now link705-varanny|systemctl stop link705-hamlib|radio detect --if-none radio=1 card=1|tci-announce off card=1|systemctl enable link705-hamlib|flock 9|sync |mount -o remount,ro /|systemctl reset-failed link705-hamlib|systemctl restart link705-hamlib|'
 [ "$(calls)" = "$want" ] || fail "hamlib: calls were: $(calls)"
-ok "hamlib: radio lock, its precheck, card open only for the other four off, Hamlib Streaming stopped, detection with both locks held, the TCI announcement taken away, Hamlib Streaming enabled and announced, then closed, then Hamlib Streaming started"
+ok "hamlib: radio lock, its precheck, card open only for the other four off, Hamlib Streaming stopped, detection with both locks held, the TCI announcement taken away, Hamlib Streaming enabled, then closed, then Hamlib Streaming started"
 
 # Detection exit 3 (no radio found) goes on; any other failure stops the change.
 reset; echo 3 > "$tmp/detect-rc"
@@ -214,7 +214,7 @@ grep -q -x 'systemctl restart link705-hamlib' "$tmp/calls" || fail "hamlib, dete
 reset; echo 1 > "$tmp/detect-rc"
 run set-mode hamlib; rc=$?
 [ "$rc" -eq 1 ] || fail "hamlib, detect exit 1: exit $rc"
-grep -q -E '(enable|restart) link705-hamlib|hamlib-announce on' "$tmp/calls" && fail "hamlib, detect exit 1: enabled, started or announced: $(calls)"
+grep -q -E '(enable|restart) link705-hamlib' "$tmp/calls" && fail "hamlib, detect exit 1: enabled or started: $(calls)"
 [ "$(cat "$tmp/opts")" = ro ] || fail "hamlib, detect exit 1: card left writable"
 ok "hamlib: detection exit 3 (no radio) still enables and starts Hamlib Streaming; exit 1 fails the change without enabling"
 
@@ -226,26 +226,17 @@ grep -q -x 'set-mode: Hamlib Streaming cannot be started; nothing was changed' "
 grep -q -E '^(systemctl|mount)' "$tmp/calls" && fail "hamlib precheck refusal changed things: $(calls)"
 ok "hamlib precheck refuses: exit 1, message and 'nothing was changed' on stderr, no systemctl"
 
-# Every other mode switches Hamlib Streaming off and takes its announcement
-# away, with the card open; a failure of the announcer stops no change.
+# Every other mode switches Hamlib Streaming off; its announcement goes with
+# its rigctld.
 for m in bridge emulator tci varanny standby; do
   reset
   run set-mode "$m" || fail "$m turns Hamlib Streaming off: exit $?"
   grep -q -x 'systemctl disable --now link705-hamlib' "$tmp/calls" || fail "$m does not disable Hamlib Streaming: $(calls)"
-  [ "$(grep '^hamlib-' "$tmp/calls")" = 'hamlib-announce off card=1' ] || fail "$m: the announcement is not taken away once, or a check was run: $(calls)"
-  an=$(grep -n -x 'hamlib-announce off card=1' "$tmp/calls" | cut -d: -f1)
-  ro=$(grep -n -x 'mount -o remount,ro /' "$tmp/calls" | cut -d: -f1)
-  [ "$an" -lt "$ro" ] || fail "$m: Hamlib Streaming's announcement not taken away while the card is open: $(calls)"
+  ! grep -q '^hamlib-' "$tmp/calls" || fail "$m: a Hamlib Streaming helper was run: $(calls)"
 done
-for m in bridge emulator tci varanny hamlib standby; do
-  reset; : > "$tmp/hamlib-announce-fails"
-  run set-mode "$m" || fail "hamlib-announce fails, $m: exit $?: $(cat "$tmp/err")"
-  way=off; [ "$m" != hamlib ] || way=on
-  grep -q -x "set-mode: Hamlib Streaming's announcement on the network could not be switched $way; the mode change goes on" "$tmp/err" || fail "hamlib-announce fails, $m: not said: $(cat "$tmp/err")"
-  [ "$(cat "$tmp/opts")" = ro ] || fail "hamlib-announce fails, $m: card left writable"
-  [ "$m" != hamlib ] || grep -q -x 'systemctl restart link705-hamlib' "$tmp/calls" || fail "hamlib-announce fails: Hamlib Streaming not started: $(calls)"
-done
-ok "bridge, emulator, tci, varanny and standby each also disable --now link705-hamlib and take its announcement away; a failing hamlib-announce is said and the mode change goes on"
+ok "bridge, emulator, tci, varanny and standby each also disable --now link705-hamlib"
+[ ! -e "$tmp/hamlib-announce-calls" ] || fail "set-mode called hamlib-announce: $(cat "$tmp/hamlib-announce-calls")"
+ok "no mode change calls hamlib-announce: rigctld announces itself"
 
 # With the settings naming an RX command: in emulator and standby, the radio
 # is returned to receive once the stops have returned (the bridge unit's own

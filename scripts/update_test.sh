@@ -358,10 +358,10 @@ exit 0
 EOT
 chmod 0644 "$tmp/stage-proto/scripts/install-card.sh"
 mkdir -p "$tmp/stage-proto/deploy/helpers"; echo helper > "$tmp/stage-proto/deploy/helpers/x.sh"
-# Varanny's programs and the two Hamlibs, without which make-update-file.sh makes no release.
-mkdir -p "$tmp/stage-proto/bin"; for p in xara varanny; do printf '#!/bin/sh\n' > "$tmp/stage-proto/bin/$p"; done
+# Varanny's programs, TCIBridge's and the two Hamlibs, without which make-update-file.sh makes no release.
+mkdir -p "$tmp/stage-proto/bin"; for p in xara varanny tci-bridge; do printf '#!/bin/sh\n' > "$tmp/stage-proto/bin/$p"; done
 mkdir -p "$tmp/stage-proto/hamlib"; for p in rigctl rigctld models.txt; do echo "$p" > "$tmp/stage-proto/hamlib/$p"; done
-mkdir -p "$tmp/stage-proto/hamlib-stream"; for p in rigctld COPYING COPYING.LIB; do echo "$p" > "$tmp/stage-proto/hamlib-stream/$p"; done
+mkdir -p "$tmp/stage-proto/hamlib-stream"; for p in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do echo "$p" > "$tmp/stage-proto/hamlib-stream/$p"; done
 
 # update_file <version in the file> <raspios> <kernels> [<name>]: $tmp/srv
 # gets <name>-update.tar.gz (link705-1.4 when not given: the name for the

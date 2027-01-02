@@ -8,8 +8,8 @@
 # sudo rules the image ships.
 #
 # The programs make build leaves in bin/linux-arm64 (Varanny's xara and
-# varanny among them) are looked for before the build starts: one missing is
-# exit 1, naming the file.
+# varanny, and TCIBridge's tci-bridge, among them) are looked for before the
+# build starts: one missing is exit 1, naming the file.
 #
 # The build itself must never start, on any system or as any user (the Linux
 # container run of the tests is root). So the script is run from a copy, in a
@@ -27,12 +27,12 @@ ok() { echo "ok - $1"; }
 
 mkdir -p "$tmp/tree/image" "$tmp/tree/bin/linux-arm64" "$tmp/tree/scripts"
 cp "$here/../image/base-image.conf" "$tmp/tree/image/"
-for p in link705d benchprobe xara varanny; do printf '#!/bin/sh\n' > "$tmp/tree/bin/linux-arm64/$p"; done
+for p in link705d benchprobe xara varanny tci-bridge; do printf '#!/bin/sh\n' > "$tmp/tree/bin/linux-arm64/$p"; done
 printf '#!/bin/sh\n' > "$tmp/tree/scripts/install-card.sh"
 mkdir -p "$tmp/tree/bin/hamlib-arm64"
 for p in rigctl rigctld models.txt; do echo "$p" > "$tmp/tree/bin/hamlib-arm64/$p"; done
 mkdir -p "$tmp/tree/bin/hamlib-stream-arm64"
-for p in rigctld COPYING COPYING.LIB; do echo "$p" > "$tmp/tree/bin/hamlib-stream-arm64/$p"; done
+for p in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do echo "$p" > "$tmp/tree/bin/hamlib-stream-arm64/$p"; done
 script="$tmp/tree/image/build-image.sh"
 marker='[ "$(uname -s)" = Linux ] ||'
 [ "$(grep -c -F -e "$marker" "$real")" -eq 1 ] || fail "the script's first system check is not found once; the stop line cannot be put in"
@@ -79,17 +79,17 @@ VER=1.0/beta run; rc=$?
 [ "$rc" -eq 77 ] || fail "no label, odd VERSION: exit $rc, not 77 (without a label nothing changes)"
 ok "without --build-label nothing changes"
 
-# A release carries Varanny's programs: without either, the build stops
+# A release carries Varanny's programs and TCIBridge: without any, the build stops
 # before it starts, naming the file.
-for prog in xara varanny; do
+for prog in xara varanny tci-bridge; do
   mv "$tmp/tree/bin/linux-arm64/$prog" "$tmp/$prog.away"
   run; rc=$?
   mv "$tmp/$prog.away" "$tmp/tree/bin/linux-arm64/$prog"
   [ "$rc" -eq 1 ] || fail "no bin/linux-arm64/$prog: exit $rc, not 1"
   grep -q "bin/linux-arm64/$prog is missing" "$tmp/err" || fail "no bin/linux-arm64/$prog: the file is not named: $(cat "$tmp/err")"
 done
-run; [ $? -eq 77 ] || fail "with both programs back: not past the checks: $(cat "$tmp/err")"
-ok "bin/linux-arm64/xara or bin/linux-arm64/varanny missing: exit 1, naming the file, before any check of the system"
+run; [ $? -eq 77 ] || fail "with the three programs back: not past the checks: $(cat "$tmp/err")"
+ok "bin/linux-arm64/xara, varanny or tci-bridge missing: exit 1, naming the file, before any check of the system"
 for prog in rigctl rigctld models.txt; do
   mv "$tmp/tree/bin/hamlib-arm64/$prog" "$tmp/$prog.away"
   run; rc=$?
@@ -99,7 +99,7 @@ for prog in rigctl rigctld models.txt; do
 done
 run; [ $? -eq 77 ] || fail "with Hamlib back: not past the checks: $(cat "$tmp/err")"
 ok "bin/hamlib-arm64/rigctl, rigctld or models.txt missing: exit 1, naming the file"
-for f in rigctld COPYING COPYING.LIB; do
+for f in rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION; do
   mv "$tmp/tree/bin/hamlib-stream-arm64/$f" "$tmp/$f.away"
   run; rc=$?
   mv "$tmp/$f.away" "$tmp/tree/bin/hamlib-stream-arm64/$f"
@@ -107,7 +107,7 @@ for f in rigctld COPYING COPYING.LIB; do
   grep -q "bin/hamlib-stream-arm64/$f is missing" "$tmp/err" || fail "no bin/hamlib-stream-arm64/$f: the file is not named: $(cat "$tmp/err")"
 done
 run; [ $? -eq 77 ] || fail "with the second Hamlib back: not past the checks: $(cat "$tmp/err")"
-ok "bin/hamlib-stream-arm64/rigctld, COPYING or COPYING.LIB missing: exit 1, naming the file"
+ok "bin/hamlib-stream-arm64/rigctld, COPYING, COPYING.LIB, AVAHI-COPYRIGHT or AVAHI-VERSION missing: exit 1, naming the file"
 
 grep -q -e '--build-label' "$real" || fail "the script does not mention --build-label"
 sed -n '1,/^set -euo/p' "$real" | grep -q -e '--build-label' || fail "the header comment does not describe --build-label"

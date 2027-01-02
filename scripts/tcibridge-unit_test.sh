@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks of the units of the TCIBridge beta: the drop-in that makes
-# link705-tci.service start TCIBridge, the unit that installs it, and the
-# pair that keeps its settings on the card.
+# link705-tci.service start TCIBridge and the pair that keeps its settings on
+# the card. No unit installs it: it comes with the card's software.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 deploy="$here/../deploy"
@@ -15,6 +15,7 @@ d="$deploy/link705-tci-tcibridge.conf"
 [ -f "$d" ] || fail "deploy/link705-tci-tcibridge.conf is missing"
 want="[Unit]
 Wants=link705-tcibridge-save.path
+Requires=link705-tcibridge-page.service
 [Service]
 ExecStartPre=
 ExecStartPre=$LIB/tcibridge-run check
@@ -34,10 +35,38 @@ grep -q -E '^(User|Group|RuntimeDirectory|EnvironmentFile|Restart|Conflicts|Bind
 grep -q -E '^Exec[A-Za-z]*=[-@:!]*\+' "$d" && fail "the drop-in runs a command with full rights"
 ok "it runs as the unit's user with the unit's settings and folder, with no mount and no command of root's"
 
-f="$deploy/link705-tcibridge-fetch.service"
-has "$f" "Type=oneshot"; has "$f" "ExecStart=$LIB/tcibridge run-install"; has "$f" "After=link705-net.service"
-grep -q '^\[Install\]' "$f" && fail "the fetch unit can be enabled"
-ok "the install runs as a oneshot unit that nothing enables"
+# TCIBridge's own page answers the card itself only: a unit of root's loads
+# one packet filter table before the TCI unit starts, and the TCI unit
+# requires it while TCIBridge is the server.
+f="$deploy/link705-tcibridge-page.service"; n="$deploy/tcibridge-page.nft"
+[ -f "$f" ] || fail "deploy/link705-tcibridge-page.service is missing"
+[ -f "$n" ] || fail "deploy/tcibridge-page.nft is missing"
+want="[Unit]
+Description=Link-705: TCIBridge's own page (port 58081) answers the card itself only
+PartOf=link705-tci.service
+Before=link705-tci.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/local/share/link705/tcibridge-page.nft
+ExecStop=-/usr/sbin/nft delete table inet link705_tcibridge"
+[ "$(lines "$f")" = "$want" ] || fail "the page's unit is not as designed: $(lines "$f" | tr '\n' '|')"
+grep -q '^\[Install\]' "$f" && fail "link705-tcibridge-page.service can be enabled"
+grep -q '^Requires=link705-tcibridge-page.service$' "$u" && fail "the card's own TCI server requires TCIBridge's rule"
+ok "the page's unit: root loads the rule before the TCI unit starts and deletes it after; required by the TCI unit with TCIBridge only (no rule, no TCIBridge), stopped and restarted with it, never enabled"
+want='table inet link705_tcibridge
+delete table inet link705_tcibridge
+table inet link705_tcibridge {
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname != "lo" tcp dport 58081 drop
+	}
+}'
+[ "$(lines "$n")" = "$want" ] || fail "the page's rule is not as designed: $(lines "$n" | tr '\n' '|')"
+ok "the page's rule: the table link705_tcibridge, replaced whole at each load, drops TCP to port 58081 that does not come through lo"
+
+[ ! -e "$deploy/link705-tcibridge-fetch.service" ] || fail "deploy/link705-tcibridge-fetch.service is still there"
+ok "there is no unit that downloads TCIBridge"
 
 p="$deploy/link705-tcibridge-save.path"; s="$deploy/link705-tcibridge-save.service"
 has "$p" "PathChanged=/run/link705-tci/tcibridge/config.json"

@@ -45,7 +45,8 @@
 #      hamlib.env and radio.json removed; the saved radio
 #      (/etc/link705/radio.json) and the TCI server's
 #      announcement (/etc/avahi/services/link705-tci.service) removed, and
-#      Hamlib Streaming's (link705-hamlib.service there); Hamlib Streaming's
+#      the file an earlier release announced Hamlib Streaming with
+#      (link705-hamlib.service there); Hamlib Streaming's
 #      settings (/etc/link705/hamlib.env) replaced by the factory copy; Varanny's
 #      settings (/etc/link705/varanny.env) replaced by the factory copy (the
 #      callsign goes) and the owner's /etc/link705/xara removed with every
@@ -92,11 +93,14 @@
 #      /etc/default/gpsd, the masks of Debian's gpsd units) stay. A failure is
 #      counted and the reset goes on.
 #  7b. TCIBridge (beta), the second TCI server of the TCI tab (tcibridge
-#      reset, which does the work): the choice (the TCI unit's drop-in), the
-#      program under /opt/link705-tcibridge, its settings file of a release
-#      before 1.5-beta4 (/etc/link705/tcibridge.json) and its download removed, so
-#      that TCI is the card's own server again. A card with nothing of it is fine (exit
-#      0); a failure is counted and the reset goes on.
+#      reset, which does the work): the choice (the TCI unit's drop-in)
+#      removed, so that TCI is the card's own server again, with the settings
+#      file of a release before 1.5-beta4 (/etc/link705/tcibridge.json) and
+#      what an earlier release downloaded, if it is still there
+#      (/opt/link705-tcibridge, the download's staging). The program,
+#      /usr/local/bin/tci-bridge, came with the card and stays. A card with
+#      nothing of it is fine (exit 0); a failure is counted and the reset goes
+#      on.
 #   8. the SSH login of a card made from the image, as the image ships it
 #      (ssh-login reset, which tells the cards apart: a card set up with the
 #      installer keeps its owner's login and SSH, and that is said): SSH off,
@@ -586,7 +590,8 @@ factory tci.env.example "$etc/tci.env" 644 root:root || r=1
 # The TCI server's announcement on the network (tci-announce). Step 1's
 # standby has taken it away already; this is for one that outlived it.
 remove_file "$LINK705_ROOT/etc/avahi/services/link705-tci.service" || r=1
-# Hamlib Streaming's settings, and its announcement, as the TCI server's above.
+# Hamlib Streaming's settings, and the announcement file an earlier release
+# wrote (rigctld announces itself now).
 factory hamlib.env.example "$etc/hamlib.env" 644 root:root || r=1
 remove_file "$LINK705_ROOT/etc/avahi/services/link705-hamlib.service" || r=1
 # Varanny's settings: the callsign saved on the Varanny tab goes. The owner's
@@ -676,13 +681,14 @@ fi
 step "$r" "GPS and the time server switched off, their files removed" "GPS and the time server were not switched off completely"
 
 # 7b. TCIBridge (beta), the second TCI server of the TCI tab: tcibridge reset
-# removes the choice (the TCI unit's drop-in), the program, an old settings
-# file and its download. The TCI unit is stopped (standby). Its own
-# words go to the output; a failure is counted and the reset goes on.
+# removes the choice (the TCI unit's drop-in), and an earlier release's
+# settings file and download; the program stays. The TCI unit is stopped
+# (standby). Its own words go to the output; a failure is counted and the
+# reset goes on.
 tb_said=$("$LINK705_LIB/tcibridge" reset 7>&- 8>&- </dev/null 2>&1)
 tb_rc=$?
 [ -z "$tb_said" ] || { if [ "$tb_rc" -eq 0 ]; then printf '%s\n' "$tb_said"; else printf '%s\n' "$tb_said" >&2; fi; }
-step "$tb_rc" "TCIBridge removed" "TCIBridge was not removed completely"
+step "$tb_rc" "the TCI server is the card's own again" "the choice of TCI server was not put back completely"
 
 # 8. the SSH login of a card made from the image, as the image ships it.
 # ssh-login tells the cards apart itself: exit 2 is a card whose login is its

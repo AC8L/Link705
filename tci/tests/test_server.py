@@ -193,7 +193,8 @@ def run(coro):
 
 
 async def until_unkeyed(radio, timeout=1.0):
-    """The echo of trx:0,false comes first; the radio unkeys just after it."""
+    """True once the radio is in receive. It is when the echo of trx:0,false
+    comes, unless the audio took longer to play out than the echo waits."""
     loop = asyncio.get_running_loop()
     end = loop.time() + timeout
     while radio.tx and loop.time() < end:
@@ -493,9 +494,31 @@ def test_when_the_client_unkeys_the_audio_in_hand_plays_out_before_the_radio_unk
     run(go())
 
 
-def test_the_unkey_echo_does_not_wait_for_the_audio_to_play_out(bench):
+def test_the_unkey_echo_comes_when_the_radio_is_back_in_receive(bench, caplog):
+    # RadioMail takes the echo of trx:0,false as "the radio is in receive": it
+    # starts listening on it, and takes a request for transmit audio that
+    # comes after it as a radio stuck keyed ("still keyed, un-keying it").
+    async def go():
+        b = bench(silence=5.0, stop_delay=0.3)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        c.text("trx:0,false;")
+        await c.until_text("trx:0,false;")
+        assert not b.radio.tx and b.playbacks[-1].keyed_at_stop is True
+        await c.close()
+        await b.server.close()
+    caplog.set_level("INFO")
+    run(go())
+    assert not any("not yet unkeyed" in r.getMessage() for r in caplog.records)
+
+
+def test_the_unkey_echo_waits_no_longer_for_the_radio_than_jtdx_allows(bench, caplog):
     # JTDX waits 1 s for the trx echo, then counts the rig as failed and
-    # starts its connection again (TCITransceiver::do_ptt).
+    # starts its connection again (TCITransceiver::do_ptt). The echo is sent
+    # 0.7 s after the request when the audio has not played out by then.
     async def go():
         b = bench(silence=5.0, stop_delay=1.5, poll=0.1)
         await b.server.start()
@@ -507,16 +530,43 @@ def test_the_unkey_echo_does_not_wait_for_the_audio_to_play_out(bench):
         t0 = loop.time()
         c.text("trx:0,false;")
         await c.until_text("trx:0,false;", timeout=3)
-        assert loop.time() - t0 < 0.5
+        assert 0.65 <= loop.time() - t0 < 0.95
+        assert b.radio.tx
         # while the audio plays out the radio is still keyed: the poll must
         # not tell the client so
         with pytest.raises(asyncio.TimeoutError):
-            await c.until_text("trx:0,true;", timeout=1.7)
+            await c.until_text("trx:0,true;", timeout=1.0)
         for _ in range(20):
             if not b.radio.tx:
                 break
             await asyncio.sleep(0.05)
         assert not b.radio.tx and b.playbacks[-1].keyed_at_stop is True
+        await c.close()
+        await b.server.close()
+    caplog.set_level("INFO")
+    run(go())
+    said = [r.getMessage() for r in caplog.records if "not yet unkeyed" in r.getMessage()]
+    assert len(said) == 1 and "trx:0,false told after 0.7 s, the radio not yet unkeyed" in said[0], said
+
+
+def test_commands_after_an_unkey_in_the_same_message_are_carried_out_before_it(bench):
+    # The unkey takes its time (the play-out). A command to the radio and a
+    # key that follow it in the same message must not run beside it: the key
+    # would start a second playback that the unkey then drops without
+    # stopping it.
+    async def go():
+        b = bench(silence=5.0, stop_delay=0.3)
+        await b.server.start()
+        c = await Client.connect(b.port)
+        await c.until_text("start;")
+        c.text("trx:0,true;")
+        await c.until_text("trx:0,true;")
+        c.text("trx:0,false;vfo:0,0,7075000;trx:0,true;")
+        await c.until_text("vfo:0,0,7075000;")
+        assert await until_unkeyed(b.radio)
+        await asyncio.sleep(0.2)
+        assert len(b.playbacks) == 1 and b.playbacks[0].running is False
+        assert b.radio.freq == 7075000
         await c.close()
         await b.server.close()
     run(go())
@@ -626,9 +676,9 @@ def test_the_level_of_silence_and_of_no_audio_at_all(bench, caplog):
 
 
 def test_the_unkey_line_says_how_long_after_the_request_the_radio_was_unkeyed(bench, caplog):
-    """A program that ends a transmission is answered at once; the radio stays
-    keyed while the sound card plays out what it holds (0.4 s here). The line
-    gives that time, from the client's trx:0,false to the radio's RX."""
+    """The radio stays keyed while the sound card plays out what it holds
+    (0.4 s here) after a program ends a transmission. The line gives that
+    time, from the client's trx:0,false to the radio's RX."""
     line = unkey_line_after(bench, caplog, [[0.5, 0.0] * 1024], stop_delay=0.4)
     m = re.search(r"after \d+\.\d s, (\d+\.\d\d) s after the request: ", line)
     assert m, line

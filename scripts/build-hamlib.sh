@@ -22,7 +22,7 @@
 # (pinned-image.sh); BUILD_IMAGES names another file for it.
 #
 # OUT/.stamp holds the SHA-256 of hamlib.source, build-images.conf and this
-# script together: with the stamp it would get now, and the five files there
+# script together: with the stamp it would get now, and all its files there
 # (the two programs ELF files for aarch64), nothing runs; else all of them are
 # removed before the build, so a failed one leaves none. A program that is not
 # an ELF file for aarch64 is never put in OUT, and a Hamlib that does not list
@@ -55,12 +55,24 @@
 # --stream, as the first word, builds the card's second Hamlib instead, the one
 # of Hamlib Streaming (Experimental), from the commit deploy/hamlib-stream.source
 # names (HAMLIB_STREAM_SOURCE names another file). It needs libasound2-dev too,
-# for the sound card stream source, and is built without libsamplerate, which
-# the card does not have. OUT is then bin/hamlib-stream-arm64 if not given, and
-# gets rigctld, COPYING and COPYING.LIB only. A rigctld without the
-# configuration tokens stream_sndcard_capture and stream_sndcard_playback (a
-# build that found no ALSA), without --guard, or without model 2060 is refused.
-# A commit of zeros stands for one that is not chosen yet, and is refused. Not
+# for the sound card stream source, and libavahi-client-dev, for rigctld's
+# --announce (DNS-SD), and is built without libsamplerate, which the card does
+# not have. It is built without the K4 network backend and without INDI, which
+# configure would take in wherever the building machine has OpenSSL or INDI's
+# libraries: the build must not depend on that. Avahi's client library is linked
+# into rigctld, so that a card needs no new package. OUT is then
+# bin/hamlib-stream-arm64 if not given, and gets only rigctld, COPYING,
+# COPYING.LIB and two files about the Avahi that was linked in: AVAHI-COPYRIGHT,
+# a copy of /usr/share/doc/libavahi-client-dev/copyright of the machine that
+# built (AVAHI_COPYRIGHT names another file, for the tests), and AVAHI-VERSION,
+# one line, the version of the package libavahi-client-dev there. A build where
+# either cannot be made is refused. A rigctld without the configuration tokens
+# stream_sndcard_capture and stream_sndcard_playback (a build that found no
+# ALSA), without --guard, without --announce, or without model 2060 is
+# refused; so is one that needs libavahi-client.so.3, or any library but
+# libavahi-common.so.3, libdbus-1.so.3, libasound.so.2, libm.so.6, libc.so.6
+# and the loader, or that names no libc.so.6 (readelf was not understood). A
+# commit of zeros stands for one that is not chosen yet, and is refused. Not
 # together with --target.
 #
 # --check builds and removes nothing: exit 0 if OUT is up to date, else 3.
@@ -124,7 +136,7 @@ if [ "$stream" = 1 ]; then
   out=bin/hamlib-stream-arm64
   source_file=${HAMLIB_STREAM_SOURCE:-$here/../deploy/hamlib-stream.source}
   programs=(rigctld)
-  files=(rigctld COPYING COPYING.LIB)
+  files=(rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION)
 fi
 out=${1:-$here/../$out}
 
@@ -202,10 +214,11 @@ if [ "$native" = 0 ] && [ -n "$platform" ]; then
   if [ "$stream" = 1 ]; then
     inside='
       set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
       apt-get update -qq
-      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config libasound2-dev >/dev/null
+      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates autoconf automake libtool pkg-config libasound2-dev libavahi-client-dev >/dev/null
       bash /scripts/build-hamlib.sh --stream --native /out
-      cd /out && chown "$HOST_UID:$HOST_GID" rigctld COPYING COPYING.LIB .stamp'
+      cd /out && chown "$HOST_UID:$HOST_GID" rigctld COPYING COPYING.LIB AVAHI-COPYRIGHT AVAHI-VERSION .stamp'
   fi
   docker run --rm --platform "$platform" \
     -v "$here":/scripts:ro -v "$source_file":/hamlib.source:ro -v "$images":/build-images.conf:ro -v "$out":/out \
@@ -213,7 +226,7 @@ if [ "$native" = 0 ] && [ -n "$platform" ]; then
     -e BUILD_JOBS ${more[@]+"${more[@]}"} \
     "$image" bash -c "$inside"
   for f in "${files[@]}"; do
-    [ -s "$out/$f" ] || { [ -z "$target" ] || clear_out; die "the container did not leave $out/$f"; }
+    [ -s "$out/$f" ] || { { [ -z "$target" ] && [ "$stream" = 0 ]; } || clear_out; die "the container did not leave $out/$f"; }
   done
   if ! all_right "$out"; then
     clear_out
@@ -265,7 +278,12 @@ cd "$work/hamlib"
   archive --format=tar --prefix="hamlib-$commit/" -o "$work/$source_tar" "$commit"
 step bootstrap ./bootstrap
 options=(--enable-static --disable-shared --without-cxx-binding --without-libusb --without-readline)
-[ "$stream" = 0 ] || options+=(--without-samplerate)
+# Avahi's client library goes into rigctld, so that a card needs no package for
+# --announce: what it needs then comes with avahi-daemon.
+# The K4 network backend (OpenSSL, libopus) and INDI are taken from whatever the
+# building machine has: off, so that a Pi builds what the container builds.
+[ "$stream" = 0 ] || options+=(--without-samplerate --without-k4-network --without-indi
+  'AVAHI_CLIENT_LIBS=-l:libavahi-client.a -lavahi-common -ldbus-1')
 step configure ./configure --prefix="$work/inst" "${options[@]}"
 step make make -j"$jobs"
 step install make install
@@ -296,11 +314,36 @@ if [ "$stream" = 1 ]; then
   done
   "$work/inst/bin/rigctld" --help > "$work/help" || die "rigctld --help failed"
   grep -q -w -e '--guard' "$work/help" || die "the rigctld built here has no --guard"
+  # configure only warns when its test of Avahi fails, and builds without it.
+  grep -q -w -e '--announce' "$work/help" ||
+    die "the rigctld built here was built without DNS-SD: libavahi-client-dev is missing, or its link test failed"
+  LC_ALL=C readelf -d "$work/inst/bin/rigctld" > "$work/dynamic" || die "readelf -d rigctld failed"
+  needed=$(sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' "$work/dynamic")
+  for l in $needed; do
+    case "$l" in
+      libavahi-client.so.3) die "the rigctld built here needs $l: Avahi's client library was not linked in" ;;
+      libavahi-common.so.3|libdbus-1.so.3|libasound.so.2|libm.so.6|libc.so.6|ld-linux-aarch64.so.1) ;;
+      *) die "the rigctld built here needs $l, which a card does not have" ;;
+    esac
+  done
+  grep -q -x -F libc.so.6 <<<"$needed" ||
+    die "the rigctld built here names no libc.so.6 among the libraries it needs: what readelf says of it was not understood"
+  # What was linked in: Debian's package is not pinned, so its version and its
+  # copyright notice go with the program.
+  avahi_copyright=${AVAHI_COPYRIGHT:-/usr/share/doc/libavahi-client-dev/copyright}
+  avahi_version=$(dpkg-query -W -f='${Version}\n' libavahi-client-dev) || avahi_version=''
+  [[ "$avahi_version" =~ ^[0-9][0-9A-Za-z.+:~-]*$ ]] ||
+    die "the version of libavahi-client-dev, which is linked in, could not be read"
+  [ -s "$avahi_copyright" ] || die "Avahi's copyright notice, $avahi_copyright, is missing"
 fi
 
 for p in "${programs[@]}"; do install -m 0755 "$work/inst/bin/$p" "$out/"; done
 [ "$stream" = 1 ] || install -m 0644 "$work/models.txt" "$out/"
 install -m 0644 "$work/hamlib/COPYING" "$work/hamlib/COPYING.LIB" "$out/"
+if [ "$stream" = 1 ]; then
+  install -m 0644 "$avahi_copyright" "$out/AVAHI-COPYRIGHT"
+  printf '%s\n' "$avahi_version" > "$out/AVAHI-VERSION"
+fi
 [ -z "$target" ] || install -m 0644 "$work/$source_tar" "$out/"
 # On the disk before the stamp says so: a power cut must not leave a stamp
 # beside a program that is not whole.

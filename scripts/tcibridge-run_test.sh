@@ -11,7 +11,7 @@ ok() { echo "ok - $1"; }
 tmp="$(mktemp -d)" && [ -d "$tmp" ] && tmp="$(cd "$tmp" && pwd -P)" || fail "there is no temporary folder"
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$tmp"' EXIT
 
-lib="$tmp/lib"; home="$tmp/opt/current"; rund="$tmp/run"; saved="$tmp/etc/radio.json"
+lib="$tmp/lib"; home="$tmp/usr/local/bin"; rund="$tmp/run"; saved="$tmp/etc/radio.json"
 mkdir -p "$lib" "$tmp/etc" "$tmp/dev"
 cp "$repo/deploy/helpers/radio-config.py" "$lib/radio-config"
 cp "$repo/deploy/helpers/tcibridge-ports.sh" "$lib/tcibridge-ports"
@@ -20,8 +20,8 @@ chmod 755 "$lib"/*
 
 # The program: tci-bridge logs its arguments and what the launcher gave it,
 # then lives until it is ended. The card's Hamlib: rigctl logs its arguments
-# and answers as $tmp/rigctl.rc and $tmp/rigctl.out say. The build's own copy
-# of Hamlib is not made: nothing may need it.
+# and answers as $tmp/rigctl.rc and $tmp/rigctl.out say. No other copy of
+# Hamlib is made: nothing may need one.
 program() {
   mkdir -p "$home" "$lib/hamlib"
   cat > "$home/tci-bridge" <<F
@@ -63,28 +63,35 @@ MP='"rig_model":2060,"rig_name":"Lab599TX-500MP","serial_port":"'"$rund"'/ports/
 # ones: the ports helper and the settings helper are given the same places.
 save_mp() { printf '{"rig_model": 2060, "rig_name": "Lab599 TX-500MP", "serial_port": "%s", "baud_rate": 9600, "ptt_type": "RIG", "audio_device": "DigirigZero"}' "$tmp/dev/ttySC1" > "$saved"; }
 
+# --- the default place
+
+# Traced, because this machine's /usr/local/bin is only read.
+env -u TCIBRIDGE_HOME LINK705_LIB="$lib" bash -x "$repo/deploy/helpers/tcibridge-run.sh" check >"$tmp/out" 2>"$tmp/err"
+grep -q -x -F "+ bridge=/usr/local/bin/tci-bridge" "$tmp/err" || fail "the default: $(grep '^+ bridge=' "$tmp/err")"
+ok "the program is /usr/local/bin/tci-bridge when nothing names another folder"
+
 # --- check
 
 tci check
-run; [ $? -eq 1 ] || fail "check, nothing installed: not exit 1"
-grep -q -x "tcibridge-run: TCIBridge is not installed: install it on the TCI tab, or choose Link705 there" "$tmp/err" || fail "check, nothing installed: $(cat "$tmp/err")"
+run; [ $? -eq 1 ] || fail "check, no program: not exit 1"
+grep -q -x "tcibridge-run: TCIBridge's program is missing: run the installer, or choose Link705 on the TCI tab" "$tmp/err" || fail "check, no program: $(cat "$tmp/err")"
 program
-run || fail "check, installed: exit $?: $(cat "$tmp/err")"
-[ ! -s "$tmp/err" ] && [ ! -s "$tmp/out" ] || fail "check, installed: said something"
+run || fail "check, the program there: exit $?: $(cat "$tmp/err")"
+[ ! -s "$tmp/err" ] && [ ! -s "$tmp/out" ] || fail "check, the program there: said something"
 for f in "$home/tci-bridge" "$lib/hamlib/rigctl" "$lib/hamlib/rigctld"; do
-  case "$f" in "$home"/*) says="TCIBridge is not installed: install it on the TCI tab, or choose Link705 there" ;; *) says="the card's Hamlib is missing: run the installer" ;; esac
+  case "$f" in "$home"/*) says="TCIBridge's program is missing: run the installer, or choose Link705 on the TCI tab" ;; *) says="the card's Hamlib is missing: run the installer" ;; esac
   chmod 644 "$f"; run; [ $? -eq 1 ] || fail "check: not exit 1 with $f not executable"; chmod 755 "$f"
   [ "$(cat "$tmp/err")" = "tcibridge-run: $says" ] || fail "check, $f not executable: $(cat "$tmp/err")"
   mv "$f" "$f.away"; run; [ $? -eq 1 ] || fail "check: not exit 1 without $f"; mv "$f.away" "$f"
   [ "$(cat "$tmp/err")" = "tcibridge-run: $says" ] || fail "check, without $f: $(cat "$tmp/err")"
 done
-ok "check passes only with the build's tci-bridge and the card's own rigctl and rigctld executable, needs no Hamlib in the build, and says which is missing"
+ok "check passes only with tci-bridge and the card's own rigctl and rigctld executable, needs no other Hamlib, and says which is missing"
 
 # --- the start
 
 reset; tci; save_mp; before=$(cat "$saved")
 run TCI_PORT=40001 TCI_MAX_TX_SECONDS=120 || fail "start: exit $?: $(cat "$tmp/err")"
-[ "$(started tci-bridge)" = " --port 40001 --web-port 58080 --config-dir $rund/tcibridge" ] || fail "start: arguments: $(started tci-bridge)"
+[ "$(started tci-bridge)" = " --port 40001 --web-port 58081 --config-dir $rund/tcibridge" ] || fail "start: arguments: $(started tci-bridge)"
 [ "$(started PATH=)" = "$lib/tcibridge-bin:$lib/hamlib:/usr/bin:/bin" ] || fail "start: PATH $(started PATH=)"
 [ "$(started TCIBRIDGE_SERIAL_DIR=)" = "$rund/ports" ] || fail "start: TCIBRIDGE_SERIAL_DIR"
 [ "$(started LINK705_REAL_RIGCTLD=)" = "$lib/hamlib/rigctld" ] || fail "start: LINK705_REAL_RIGCTLD $(started LINK705_REAL_RIGCTLD=)"
@@ -99,7 +106,7 @@ ok "the start: the saved radio, its port and the hat's sound card as TCIBridge n
 reset
 run TCI_RADIO=tx500mp CAT_DRIVER=lab599 CAT_DEVICE="$tmp/dev/ttySC1" CAT_BAUD=9600 || fail "no radio saved: exit $?: $(cat "$tmp/err")"
 [ "$(started 'config: ')" = '{"rigctld_port":4532}' ] || fail "no radio saved: $(started 'config: ')"
-[ "$(started tci-bridge)" = " --port 40001 --web-port 58080 --config-dir $rund/tcibridge" ] || fail "defaults: $(started tci-bridge)"
+[ "$(started tci-bridge)" = " --port 40001 --web-port 58081 --config-dir $rund/tcibridge" ] || fail "defaults: $(started tci-bridge)"
 [ "$(started LINK705_MAX_TX=)" = 180 ] || fail "defaults: LINK705_MAX_TX $(started LINK705_MAX_TX=)"
 [ ! -e "$saved" ] || fail "no radio saved: the launcher saved one"
 ok "with no radio saved the settings name none, whatever the unit's environment names; the port is 40001 and the limit 180 s when the unit names neither"
@@ -148,9 +155,17 @@ pgrep -f "$script" >/dev/null && fail "refresh: the refresher outlived the progr
 rm -rf "$tmp/dev/serial"
 ok "a port plugged in while it serves appears in the folder; the program takes the launcher's place, and the refresher ends with it"
 
+p=$(sed -n 's/^exec .*--web-port \([0-9]*\) .*/\1/p' "$script")
+[ "$p" = 58081 ] || fail "the launcher's web port is $p"
+page=$(sed -n 's/^PORT = \([0-9]*\)$/\1/p' "$repo/deploy/helpers/tci-page.py")
+[ -n "$page" ] && [ "$page" != "$p" ] || fail "tci-page's port ($page) and TCIBridge's page ($p) must differ"
+[ "$(grep -c "\"$p\"\|= $p\$" "$repo/deploy/helpers/card-state.py")" = 2 ] || fail "card-state does not ask TCIBridge's page on $p"
+[ "$(sed -n 's/.*tcp dport \([0-9]*\) drop$/\1/p' "$repo/deploy/tcibridge-page.nft")" = "$p" ] || fail "the packet filter rule does not close TCIBridge's page on $p"
+ok "the launcher, card-state and the packet filter rule name the same port for TCIBridge's page, 58081"
+
 reset; rm -rf "$home"
-run; [ $? -eq 1 ] || fail "start, not installed: not exit 1"
-grep -q "TCIBridge is not installed" "$tmp/err" || fail "start, not installed: $(cat "$tmp/err")"
+run; [ $? -eq 1 ] || fail "start, no program: not exit 1"
+grep -q "TCIBridge's program is missing" "$tmp/err" || fail "start, no program: $(cat "$tmp/err")"
 program
 
 # --- rx
@@ -193,8 +208,8 @@ grep -q "could not be returned to receive" "$tmp/err" || fail "rx, failed: $(cat
 ok "rx tries a busy port again (10 more times), gives rigctl's exit, and says a failure"
 
 rm -rf "$home" "$tmp/calls"
-run || fail "rx, not installed: exit $?"
-[ ! -e "$tmp/calls" ] || fail "rx, not installed: $(calls)"
+run || fail "rx, no program: exit $?"
+[ ! -e "$tmp/calls" ] || fail "rx, no program: $(calls)"
 program; save_mp; rm "$lib/hamlib/rigctld"
 run || fail "rx, no Hamlib: exit $?"
 [ ! -e "$tmp/calls" ] || fail "rx, no Hamlib: $(calls)"

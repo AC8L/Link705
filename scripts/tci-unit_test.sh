@@ -33,6 +33,17 @@ has "$unit" "Restart=always"; has "$unit" "RestartSec=2"
 has "$unit" "SuccessExitStatus=143 129 130"
 ok "restarted after any exit; a stop by a signal is not a failure"
 
+# Port 58080 opens the Radio tab (tci-page), while this unit is on and with
+# either TCI server. Wants=, not Requires=: a redirector that fails stops no TCI.
+page="$deploy/link705-tci-page.service"
+has "$unit" "Wants=link705-tci-page.service"
+has "$page" "PartOf=link705-tci.service"; has "$page" "After=link705-tci.service"
+has "$page" "StartLimitIntervalSec=0"
+has "$page" "User=link705"; has "$page" "NoNewPrivileges=yes"
+has "$page" "ExecStart=$LIB/tci-page"; has "$page" "Restart=always"
+grep -q '^\[Install\]' "$page" && fail "link705-tci-page.service can be enabled"
+ok "the redirector is wanted by the TCI unit, stopped and restarted with it, starts after it, and is not enabled"
+
 env_example="$deploy/tci.env.example"
 keys=$(grep -v '^#' "$env_example" | grep -v '^$' | tr '\n' '|')
 [ "$keys" = "TCI_PORT=40001|TCI_MAX_TX_SECONDS=180|TCI_TX_BUFFER_MS=300|RIGCTLD_PORT=4532|" ] || fail "tci.env.example: $keys"

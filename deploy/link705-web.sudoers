@@ -31,11 +31,9 @@ link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/ssh-login
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/radio save *
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/radio detect
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/varanny-save
-# TCIBridge (beta), the second TCI server of the TCI tab: only these four
-# verbs. run-install is its unit's, save its path unit's, reset the factory
-# reset's: none of them is the pages'.
-link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tcibridge start-install
-link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tcibridge remove
+# TCIBridge (beta), the second TCI server of the TCI tab: only these two
+# verbs. save is its path unit's, reset the factory reset's: neither is the
+# pages'.
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tcibridge use-link705
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tcibridge use-tcibridge
 link705web ALL=(root) NOPASSWD: /usr/local/lib/link705/tailscale on

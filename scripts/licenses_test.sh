@@ -50,13 +50,17 @@ for p in link705d benchprobe capdump varanny xara rigctl rigctld; do
 done
 grep -q '^  Hamlib, for Hamlib Streaming (Experimental)' "$card" && grep -q 'deploy/hamlib-stream.source' "$card" &&
   grep -q 'hamlib-stream-COPYING.LIB' "$card" || fail "the list does not name the second Hamlib, its source and its licences"
-# stream_commit <list>: the commits its paragraph on the second Hamlib names.
-stream_commit() {
-  awk '/^  Hamlib, for Hamlib Streaming \(Experimental\)/ { on = 1 }
+# entry <list> <start>: the entry that begins with <start>, up to the next one
+# after its links.
+entry() {
+  awk -v start="$2" 'index($0, start) == 1 { on = 1; print; next }
     on && links && /^  [^ ]/ { exit }
+    on && /^[^ ]/ { exit }
     on && /^    https/ { links = 1 }
-    on' "$1" | grep -o -w -E '[0-9a-f]{40}'
+    on' "$1"
 }
+# stream_commit <list>: the commits its paragraph on the second Hamlib names.
+stream_commit() { entry "$1" '  Hamlib, for Hamlib Streaming (Experimental)' | grep -o -w -E '[0-9a-f]{40}'; }
 pin=$(sed -n 's/^COMMIT=//p' "$repo/deploy/hamlib-stream.source")
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "deploy/hamlib-stream.source names no commit"
 found=$(stream_commit "$card")
@@ -69,6 +73,40 @@ plant "another commit of the second Hamlib" "$tmp/other-commit"
 sed "s/$pin/a commit/" "$card" > "$tmp/no-commit"
 [ -z "$(stream_commit "$tmp/no-commit")" ] || fail "a paragraph that names no commit of the second Hamlib is not seen"
 ok "the list names the commit of the second Hamlib that deploy/hamlib-stream.source pins"
+# What this project changed in it, and Avahi's client library, linked into that
+# rigctld: where it comes from, its licence, whose text is the second Hamlib's
+# COPYING.LIB, and the two files with its version and its copyright notice.
+# Whole phrases, so that each fails when its own words go.
+stream_entry=$(entry "$card" '  Hamlib, for Hamlib Streaming (Experimental)' | tr '\n' ' ' | sed 's/   */ /g')
+for w in "a sound card stream source, a guard in rigctld and rigctld's announcement on the network by DNS-SD (--announce), added by this project" \
+  "Avahi's client library, LGPL-2.1-or-later, is linked into hamlib-stream/rigctld, from Debian 13's package libavahi-client-dev (source package avahi)" \
+  'its licence text is the LGPL in hamlib-stream-COPYING.LIB' \
+  'The version of Avahi linked in is named in hamlib-stream-AVAHI-VERSION' \
+  'its copyright notice is hamlib-stream-AVAHI-COPYRIGHT, both beside this file' \
+  "Debian's source for that version is at https://sources.debian.org/src/avahi/"; do
+  printf '%s\n' "$stream_entry" | grep -q -F -- "$w" || fail "the list's paragraph on the second Hamlib does not say: $w"
+done
+ok "the list says what was added to the second Hamlib, and names Avahi's client library as linked into its rigctld, from libavahi-client-dev, LGPL-2.1-or-later, with its version's and its copyright notice's files and Debian's source"
+# TCIBridge, which comes with the card: its entry, its licence and its pin.
+bridge_entry() { entry "$1" '  TCIBridge '; }
+bridge_commit() { bridge_entry "$1" | grep -o -w -E '[0-9a-f]{40}'; }
+[ -f "$repo/deploy/licenses/tcibridge-LICENSE" ] || fail "deploy/licenses/tcibridge-LICENSE is missing"
+[ "$(head -n 1 "$repo/deploy/licenses/tcibridge-LICENSE")" = 'BSD 3-Clause License' ] || fail "tcibridge-LICENSE does not begin 'BSD 3-Clause License'"
+grep -q -F 'Copyright (c) 2026, Chris Olson' "$repo/deploy/licenses/tcibridge-LICENSE" || fail "tcibridge-LICENSE does not name Chris Olson"
+for w in 'Chris Olson' AC9KH 'BSD 3-Clause' tcibridge-LICENSE deploy/tcibridge.source https://github.com/AC8L/TCIBridge 'branch link705' /usr/local/bin/tci-bridge; do
+  bridge_entry "$card" | tr '\n' ' ' | sed 's/   */ /g' | grep -q -F -- "$w" || fail "the list's entry on TCIBridge does not name $w"
+done
+awk '/^Not included; downloaded/ { on = 1; next } on && /^[^ ]/ { exit } on' "$card" | grep -q -i tcibridge &&
+  fail "the list still has TCIBridge under what is not included"
+pin=$(sed -n 's/^COMMIT=//p' "$repo/deploy/tcibridge.source")
+[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "deploy/tcibridge.source names no commit"
+found=$(bridge_commit "$card")
+[ "$found" = "$pin" ] || fail "the list's entry on TCIBridge names '$found', and deploy/tcibridge.source has $pin"
+other=$(printf '%s' "$pin" | tr '0-9a-f' '1-9a-f0')
+sed "s/$pin/$other/" "$card" > "$tmp/other-bridge"
+plant "another commit of TCIBridge" "$tmp/other-bridge"
+[ "$(bridge_commit "$tmp/other-bridge")" = "$other" ] || fail "another commit of TCIBridge is not seen"
+ok "the list has TCIBridge among the included programs, with its licence and the commit that deploy/tcibridge.source pins"
 # The modules of the card's own Go programs, with the versions of go.mod.
 awk '/^\t/ && $2 ~ /^v/ { print $1 " " $2 }' "$repo/go.mod" > "$tmp/modules"
 [ -s "$tmp/modules" ] || fail "go.mod's modules were not found"

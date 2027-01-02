@@ -165,7 +165,7 @@ test-sh-services:
 # stay as zombies and pass for running. Not part of make test: it needs Docker.
 test-linux:
 	image=$$(bash scripts/pinned-image.sh DEBIAN) && docker run --rm --init -v "$(CURDIR)":/src:ro "$$image" bash -c \
-		'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends make bash util-linux python3 procps git perl rsync xz-utils >/dev/null && useradd -m tester && cp -a /src /work && chown -R tester: /work && cd /work && runuser -u tester -- make test-sh'
+		'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends make bash util-linux python3 procps git perl rsync xz-utils curl >/dev/null && useradd -m tester && cp -a /src /work && chown -R tester: /work && cd /work && runuser -u tester -- make test-sh'
 
 build:
 	$(PINNED_GO) CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux-arm64/ ./cmd/...
